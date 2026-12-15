@@ -1708,7 +1708,7 @@ public partial class RelationalShapedQueryCompilingExpressionVisitor
                             elementFixup);
 
                         // A nullable collection stored as null is materialized as null, so it has no elements to fix up
-                        if (nestedStructuralProperty is INavigation { IsNullable: true })
+                        if (nestedStructuralProperty is INavigation { ForeignKey.IsRequiredDependent: false })
                         {
                             inverseFixup = IfThen(ReferenceNotEqual(shaperCollectionParameter, Constant(null)), inverseFixup);
                         }
@@ -1824,7 +1824,8 @@ public partial class RelationalShapedQueryCompilingExpressionVisitor
                             // Note that for complex JSON types we also perform fixup, even for tracking queries.
                             Constant(!_isTracking || structuralType is IComplexType),
                             // A nullable collection distinguishes a stored null from an empty collection
-                            Constant(structuralProperty is INavigation { IsNullable: true } && !structuralProperty.IsShadowProperty()));
+                            Constant(structuralProperty is INavigation { ForeignKey.IsRequiredDependent: false }
+                                && !structuralProperty.IsShadowProperty()));
 
                     return declaringClrType.IsAssignableFrom(containerEntityExpression.Type)
                         ? includeJsonEntityCollectionMethodCall

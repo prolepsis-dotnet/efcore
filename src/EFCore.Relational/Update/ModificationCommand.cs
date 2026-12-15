@@ -654,7 +654,7 @@ public class ModificationCommand : IModificationCommand, INonTrackedModification
 
                 foreach (var navigation in entry.EntityType.GetNavigations())
                 {
-                    if (navigation.IsNullable
+                    if (!navigation.ForeignKey.IsRequiredDependent
                         && entry.IsModified(navigation))
                     {
                         return true;
@@ -739,7 +739,7 @@ public class ModificationCommand : IModificationCommand, INonTrackedModification
                                  && n.TargetEntityType.IsMappedToJson()
                                  && entry.GetCurrentValue(n) as IEnumerable is var collection
                                  && (collection?.Any() == false
-                                     || (n.IsNullable
+                                     || (!n.ForeignKey.IsRequiredDependent
                                          // A replacement of an entity with the same key doesn't have its own modified flag.
                                          && (entry.IsModified(n)
                                              || (entry.SharedIdentityEntry != null && collection is null))))))

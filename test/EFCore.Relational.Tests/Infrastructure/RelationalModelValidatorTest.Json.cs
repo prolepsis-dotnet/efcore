@@ -318,9 +318,9 @@ public partial class RelationalModelValidatorTest
 
         var model = Validate(modelBuilder);
 
-        Assert.True(
+        Assert.False(
             model.FindEntityType(typeof(ValidatorJsonEntityBasic))!
-                .FindNavigation(nameof(ValidatorJsonEntityBasic.OwnedCollection))!.IsNullable);
+                .FindNavigation(nameof(ValidatorJsonEntityBasic.OwnedCollection))!.ForeignKey.IsRequiredDependent);
     }
 
     [Fact]

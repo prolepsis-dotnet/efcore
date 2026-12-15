@@ -1917,6 +1917,14 @@ public class CSharpSnapshotGenerator : ICSharpSnapshotGenerator
                 .AppendLine()
                 .Append(".IsRequired()");
         }
+        else if (navigation.IsCollection
+                 && navigation.ForeignKey.IsOwnership
+                 && !navigation.ForeignKey.IsRequiredDependent)
+        {
+            stringBuilder
+                .AppendLine()
+                .Append(".IsRequired(false)");
+        }
 
         GenerateNavigationAnnotations(navigationBuilderName, navigation, stringBuilder);
     }

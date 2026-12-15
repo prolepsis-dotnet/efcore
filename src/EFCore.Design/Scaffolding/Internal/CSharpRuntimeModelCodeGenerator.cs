@@ -2678,12 +2678,6 @@ public class CSharpRuntimeModelCodeGenerator : ICompiledModelCodeGenerator
                 .Append("lazyLoadingEnabled: ").Append(_code.Literal(false));
         }
 
-        if (navigation.IsNullable)
-        {
-            mainBuilder.AppendLine(",")
-                .Append("nullable: ").Append(_code.Literal(true));
-        }
-
         mainBuilder
             .AppendLine(");")
             .AppendLine()
