@@ -1,0 +1,33 @@
+<Project>
+  <!--
+    Prolepsis packaging. Imported from Directory.Build.targets so it sees AssemblyName, which the individual projects set.
+    Assembly names and namespaces are unchanged (drop-in replacement); only the NuGet package ID and description change.
+    ProjectReference dependencies in the .nuspec use the referenced project's PackageId, so the dependency graph is renamed too.
+  -->
+  <PropertyGroup>
+    <PackageId Condition="'$(PackageId)' == ''">Prolepsis.$(AssemblyName)</PackageId>
+    <!-- Authors: the MIT licence requires keeping the copyright notice (Copyright is unchanged), but the package is not by Microsoft. -->
+    <Authors>Prolepsis (unofficial community fork of Microsoft's Entity Framework Core)</Authors>
+    <PackageProjectUrl>https://prolepsis.oneunicorn.com</PackageProjectUrl>
+    <PackageDescription>Unofficial community build of Entity Framework Core. Not supported by Microsoft. A drop-in replacement for $(AssemblyName): reference this package or the Microsoft one, not both.</PackageDescription>
+  </PropertyGroup>
+
+  <!--
+    Version scheme: <upstream version>.<fork revision>, for example 11.0.1.1. Pass -p:ProlepsisVersion=11.0.1.1 to build a release;
+    without it Arcade's usual -dev / -ci version applies. Use revision .1 or higher, because NuGet drops a trailing .0.
+    The upstream part is the nearest upstream release, not a promise that the code matches it exactly.
+    Set here, after Arcade has computed Version, so the dependency ranges between the packages use the override too.
+  -->
+  <PropertyGroup Condition="'$(ProlepsisVersion)' != ''">
+    <Version>$(ProlepsisVersion)</Version>
+  </PropertyGroup>
+
+  <!--
+    NuGet requires the buildTransitive/build props and targets files to be named after the package ID. The projects ship them as
+    <AssemblyName>.props, so rename them in the package. Evaluated after the project's own items, so no project file is edited.
+  -->
+  <ItemGroup>
+    <None Update="buildTransitive\**\$(AssemblyName).props" PackagePath="buildTransitive\%(RecursiveDir)$(PackageId).props" />
+    <None Update="buildTransitive\**\$(AssemblyName).targets" PackagePath="buildTransitive\%(RecursiveDir)$(PackageId).targets" />
+  </ItemGroup>
+</Project>
