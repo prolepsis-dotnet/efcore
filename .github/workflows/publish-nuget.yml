@@ -1,0 +1,177 @@
+name: Publish NuGet
+
+# Fork-only workflow (Prolepsis). Lives on the prolepsis/<major>.<minor> branches, never on upstream branches.
+#
+# Push a tag <upstream-based version> to publish, for example:
+#   v11.0.1.1-preview.1   prerelease of upstream 11.0.1 plus our changes
+#   v11.0.1.1             release (the fork revision is the 4th number; start at 1, NuGet drops a trailing .0)
+#   v11.1.5.1             feature line: 11.1.<upstream patch merged>.<revision>, based on upstream 11.0.5
+# Upstream part: <major>.0.<patch> must be a published Microsoft.EntityFrameworkCore release, and its tag must be in our history.
+#
+# Publishing uses NuGet trusted publishing (OIDC): no API key is stored. It needs a trusted publishing policy on
+# nuget.org for this repository and this workflow file name, and the NUGET_USER repository variable (nuget.org username).
+
+on:
+  push:
+    tags:
+      - 'v*.*.*.*'
+
+permissions:
+  contents: write   # create the GitHub release
+  id-token: write   # NuGet trusted publishing (OIDC)
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+  # The first set of packages. Add projects here as more are published.
+  PROJECTS: >-
+    src/EFCore.Abstractions/EFCore.Abstractions.csproj
+    src/EFCore.Analyzers/EFCore.Analyzers.csproj
+    src/EFCore/EFCore.csproj
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if ! [[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$GITHUB_REF_NAME' is not v<major>.<minor>.<patch>.<revision>[-prerelease]"; exit 1
+          fi
+          MAJOR="${BASH_REMATCH[1]}"; MINOR="${BASH_REMATCH[2]}"; PATCH="${BASH_REMATCH[3]}"; REVISION="${BASH_REMATCH[4]}"
+          if [ "$REVISION" -lt 1 ]; then
+            echo "::error::The fork revision must be 1 or higher (NuGet drops a trailing .0)"; exit 1
+          fi
+          PRERELEASE=false
+          if [ -n "${BASH_REMATCH[5]}" ]; then PRERELEASE=true; fi
+          # The upstream release this build is based on. Upstream has no EF minor releases, so it is <major>.0.<patch>;
+          # on the feature line (minor 1 and up) the third number is the upstream patch release merged in.
+          UPSTREAM="$MAJOR.0.$PATCH"
+          {
+            echo "PROLEPSIS_VERSION=$VERSION"
+            echo "UPSTREAM_VERSION=$UPSTREAM"
+            echo "LINE_BRANCH=prolepsis/$MAJOR.$MINOR"
+            echo "IS_PRERELEASE=$PRERELEASE"
+          } >> "$GITHUB_ENV"
+          echo "Publishing $VERSION (upstream $UPSTREAM, prerelease=$PRERELEASE)"
+
+      - name: Check the commit is on the line branch
+        shell: bash
+        run: |
+          git fetch origin "$LINE_BRANCH"
+          if ! git merge-base --is-ancestor HEAD "origin/$LINE_BRANCH"; then
+            echo "::error::Tagged commit is not on $LINE_BRANCH"; exit 1
+          fi
+
+      - name: Check the upstream release exists and is in our history
+        shell: bash
+        run: |
+          # The upstream package must already be published on nuget.org.
+          curl -fsS https://api.nuget.org/v3-flatcontainer/microsoft.entityframeworkcore/index.json \
+            | grep -q "\"$UPSTREAM_VERSION\"" \
+            || { echo "::error::Microsoft.EntityFrameworkCore $UPSTREAM_VERSION is not on nuget.org"; exit 1; }
+          # The release is built from the upstream release tag plus our commits, never from unreleased upstream code.
+          git fetch --no-tags https://github.com/dotnet/efcore.git "refs/tags/v$UPSTREAM_VERSION:refs/tags/upstream-v$UPSTREAM_VERSION"
+          git merge-base --is-ancestor "upstream-v$UPSTREAM_VERSION" HEAD \
+            || { echo "::error::HEAD does not contain upstream tag v$UPSTREAM_VERSION"; exit 1; }
+          echo "Commits on top of upstream v$UPSTREAM_VERSION: $(git rev-list --count "upstream-v$UPSTREAM_VERSION..HEAD")"
+
+      - name: Build and run the unit tests
+        shell: bash
+        run: |
+          ./build.sh --configuration Release --projects test/EFCore.Tests/EFCore.Tests.csproj
+          dotnet test test/EFCore.Tests/EFCore.Tests.csproj -c Release --no-build
+
+      - name: Pack
+        shell: bash
+        run: |
+          for p in $PROJECTS; do
+            ./build.sh --pack --configuration Release --projects "$p" \
+              "/p:ProlepsisVersion=$PROLEPSIS_VERSION" "/p:DotNetUseShippingVersions=true"
+          done
+          ls -l artifacts/packages/Release/Shipping
+
+      - name: Verify the packages
+        shell: pwsh
+        run: |
+          $dir = 'artifacts/packages/Release/Shipping'
+          $pkgs = Get-ChildItem $dir -Filter '*.nupkg' | Where-Object Name -notlike '*.symbols.nupkg'
+          $expected = 'Abstractions', 'Analyzers', ''
+          foreach ($e in $expected) {
+            $id = if ($e) { "Prolepsis.Microsoft.EntityFrameworkCore.$e" } else { 'Prolepsis.Microsoft.EntityFrameworkCore' }
+            $name = "$id.$env:PROLEPSIS_VERSION.nupkg"
+            if (-not ($pkgs.Name -contains $name)) { throw "Missing package $name" }
+          }
+          if ($pkgs.Count -ne $expected.Count) { throw "Expected $($expected.Count) packages, found $($pkgs.Count): $($pkgs.Name -join ', ')" }
+          # The assemblies must carry the real upstream version, not Arcade's 42.42.42.42 placeholder.
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          foreach ($p in $pkgs) {
+            $zip = [IO.Compression.ZipFile]::OpenRead($p.FullName)
+            foreach ($entry in ($zip.Entries | Where-Object { $_.FullName -match '^lib/.*\.dll$' })) {
+              $tmp = Join-Path $env:RUNNER_TEMP ([IO.Path]::GetRandomFileName() + '.dll')
+              [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $tmp)
+              $n = [Reflection.AssemblyName]::GetAssemblyName($tmp)
+              Write-Host "$($p.Name): $($entry.FullName) $($n.Version)"
+              if ($n.Version.Major -ge 42) { throw "Placeholder assembly version in $($entry.FullName)" }
+              Remove-Item $tmp
+            }
+            $zip.Dispose()
+          }
+
+      - name: Upload packages as a workflow artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: packages
+          path: |
+            artifacts/packages/Release/Shipping/*.nupkg
+          if-no-files-found: error
+
+      # Trusted publishing: exchanges this run's OIDC token for a short-lived API key. The key is valid for one hour,
+      # so this step comes right before the push.
+      - name: NuGet login
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER }}
+
+      - name: Push to NuGet.org
+        shell: bash
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          for f in artifacts/packages/Release/Shipping/*.nupkg; do
+            case "$f" in *.symbols.nupkg) continue ;; esac
+            dotnet nuget push "$f" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
+          done
+
+      - name: Create the GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PRERELEASE_FLAG=""
+          if [ "$IS_PRERELEASE" = "true" ]; then PRERELEASE_FLAG="--prerelease"; fi
+          {
+            echo "Unofficial community build of Entity Framework Core, not supported by Microsoft."
+            echo
+            echo "Based on dotnet/efcore v$UPSTREAM_VERSION plus Prolepsis changes."
+            echo
+            echo "Packages: Prolepsis.Microsoft.EntityFrameworkCore, Prolepsis.Microsoft.EntityFrameworkCore.Abstractions,"
+            echo "Prolepsis.Microsoft.EntityFrameworkCore.Analyzers, version $PROLEPSIS_VERSION."
+            echo "Assembly names and namespaces are unchanged: reference these or the Microsoft packages, not both."
+          } > "$RUNNER_TEMP/notes.md"
+          FILES=()
+          for f in artifacts/packages/Release/Shipping/*.nupkg; do
+            case "$f" in *.symbols.nupkg) ;; *) FILES+=("$f") ;; esac
+          done
+          gh release create "$GITHUB_REF_NAME" "${FILES[@]}" \
+            --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" $PRERELEASE_FLAG
