@@ -34,6 +34,12 @@ public class ExeTest
             result);
     }
 
+    [Fact]
+    public void ToArguments_escapes_quotes_in_arguments_without_spaces()
+        => Assert.Equal(
+            "\"{\\\"tenant\\\":\\\"blue\\\"}\" \"say\\\\\\\"hi\" plain",
+            ToArguments(["{\"tenant\":\"blue\"}", "say\\\"hi", "plain"]));
+
     private static string ToArguments(IReadOnlyList<string> args)
         => (string)typeof(Exe).GetMethod("ToArguments", BindingFlags.Static | BindingFlags.Public)!
             .Invoke(null, [args])!;
