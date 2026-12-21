@@ -67,7 +67,7 @@ jobs:
           failed=0
           for proj in $(find test -maxdepth 2 \( -name '*.csproj' -o -name '*.fsproj' -o -name '*.vbproj' \) \
             | grep -v -E "$pattern"); do
-            dotnet test "$proj" || failed=1
+            .github/scripts/test-project.sh "$proj" || failed=1
           done
           exit $failed
 
@@ -84,7 +84,9 @@ jobs:
         if: always()
         with:
           name: test-results-main-${{ matrix.os }}
-          path: artifacts/log/Debug/*
+          path: |
+            artifacts/log/Debug/*
+            artifacts/TestResults/Debug/*.xml
 
   Cosmos:
     strategy:
@@ -107,19 +109,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Restore
+      - name: Build
         if: runner.os != 'Windows'
-        run: ./restore.sh
+        run: ./build.sh
 
-      - name: Restore
+      - name: Build
         if: runner.os == 'Windows'
         shell: cmd
-        run: restore.cmd
+        run: build.cmd
 
       - name: Test on Cosmos
         run: |
           mkdir -p artifacts/coverage
-          dotnet test test/EFCore.Cosmos.FunctionalTests/EFCore.Cosmos.FunctionalTests.csproj
+          .github/scripts/test-project.sh test/EFCore.Cosmos.FunctionalTests
         env:
           CollectCoverage: true
           Test__Cosmos__DefaultConnection: ${{ runner.os == 'Windows' && 'https://localhost:8081' || '' }}
@@ -138,7 +140,9 @@ jobs:
         if: always()
         with:
           name: test-results-cosmos-${{ matrix.os }}
-          path: artifacts/log/Debug/*
+          path: |
+            artifacts/log/Debug/*
+            artifacts/TestResults/Debug/*.xml
 
   SqlServer:
     runs-on: ubuntu-24.04
@@ -170,8 +174,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Restore
-        run: ./restore.sh
+      - name: Build
+        run: ./build.sh
 
       - name: Test on SQL Server
         env:
@@ -181,7 +185,7 @@ jobs:
           mkdir -p artifacts/coverage
           failed=0
           for proj in $SQLSERVER_TEST_PROJECTS; do
-            dotnet test "$proj" || failed=1
+            .github/scripts/test-project.sh "$proj" || failed=1
           done
           exit $failed
 
@@ -198,7 +202,9 @@ jobs:
         if: always()
         with:
           name: test-results-sqlserver-${{ matrix.sqlserver_version }}
-          path: artifacts/log/Debug/*
+          path: |
+            artifacts/log/Debug/*
+            artifacts/TestResults/Debug/*.xml
 
   Sqlite:
     strategy:
@@ -214,14 +220,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Restore
+      - name: Build
         if: runner.os != 'Windows'
-        run: ./restore.sh
+        run: ./build.sh
 
-      - name: Restore
+      - name: Build
         if: runner.os == 'Windows'
         shell: cmd
-        run: restore.cmd
+        run: build.cmd
 
       - name: Test EF Core Sqlite
         env:
@@ -230,7 +236,7 @@ jobs:
           mkdir -p artifacts/coverage
           failed=0
           for proj in test/EFCore.Sqlite.FunctionalTests test/EFCore.Sqlite.Tests test/EFCore.AspNet.Sqlite.FunctionalTests; do
-            dotnet test "$proj" || failed=1
+            .github/scripts/test-project.sh "$proj" || failed=1
           done
           exit $failed
 
@@ -247,7 +253,9 @@ jobs:
         if: always()
         with:
           name: test-results-sqlite-${{ matrix.os }}
-          path: artifacts/log/Debug/*
+          path: |
+            artifacts/log/Debug/*
+            artifacts/TestResults/Debug/*.xml
 
   microsoft-data-sqlite:
     name: Microsoft.Data.Sqlite
@@ -264,14 +272,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Restore
+      - name: Build
         if: runner.os != 'Windows'
-        run: ./restore.sh
+        run: ./build.sh
 
-      - name: Restore
+      - name: Build
         if: runner.os == 'Windows'
         shell: cmd
-        run: restore.cmd
+        run: build.cmd
 
       - name: Test Microsoft.Data.Sqlite
         env:
@@ -281,17 +289,7 @@ jobs:
           failed=0
           for proj in $(find test/Microsoft.Data.Sqlite.Tests -name '*.csproj' \
             | if [ "$RUNNER_OS" != "Windows" ]; then grep -v winsqlite3; else cat; fi); do
-            if dotnet test "$proj"; then
-              continue
-            else
-              test_exit_code=$?
-            fi
-
-            # The SDK aggregate runner reports zero-test exit code 8 after application-level
-            # ignored exit codes are applied.
-            if [ "$test_exit_code" -ne 8 ]; then
-              failed=1
-            fi
+            .github/scripts/test-project.sh "$proj" || failed=1
           done
           exit $failed
 
@@ -308,7 +306,9 @@ jobs:
         if: always()
         with:
           name: test-results-microsoft-data-sqlite-${{ matrix.os }}
-          path: artifacts/log/Debug/*
+          path: |
+            artifacts/log/Debug/*
+            artifacts/TestResults/Debug/*.xml
 
   ApiBaselines:
     name: API Baselines
@@ -318,11 +318,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Restore
-        run: ./restore.sh
+      - name: Build
+        run: ./build.sh
 
       - name: Test API Baselines
-        run: dotnet test test/EFCore.ApiBaseline.Tests
+        run: .github/scripts/test-project.sh test/EFCore.ApiBaseline.Tests
 
   coverage:
     name: Upload coverage
