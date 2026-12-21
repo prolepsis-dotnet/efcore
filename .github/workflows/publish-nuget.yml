@@ -102,7 +102,8 @@ jobs:
         # A rehearsal carries on after a test failure so the pack result is visible too. A real release does not.
         continue-on-error: ${{ startsWith(github.ref_name, 'rehearse/') }}
         run: |
-          ./build.sh --configuration Release --projects test/EFCore.Tests/EFCore.Tests.csproj
+          # Arcade's build.sh, unlike build.cmd, does not resolve --projects to full paths, so pass them absolute.
+          ./build.sh --configuration Release --projects "$GITHUB_WORKSPACE/test/EFCore.Tests/EFCore.Tests.csproj"
           # The repo's own SDK: global.json pins an exact version that a runner's preinstalled dotnet may not match.
           ./.dotnet/dotnet test test/EFCore.Tests/EFCore.Tests.csproj -c Release --no-build
 
@@ -110,7 +111,7 @@ jobs:
         shell: bash
         run: |
           for p in $PROJECTS; do
-            ./build.sh --pack --configuration Release --projects "$p" \
+            ./build.sh --pack --configuration Release --projects "$GITHUB_WORKSPACE/$p" \
               "/p:ProlepsisVersion=$PROLEPSIS_VERSION" "/p:DotNetUseShippingVersions=true"
           done
           ls -l artifacts/packages/Release/Shipping
