@@ -41,7 +41,6 @@ jobs:
         include:
           - os: windows-2025
           - os: ubuntu-24.04
-          - os: macos-15
 
     runs-on: ${{ matrix.os }}
 
