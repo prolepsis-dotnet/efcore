@@ -3,9 +3,13 @@
     Prolepsis packaging. Imported from Directory.Build.targets so it sees AssemblyName, which the individual projects set.
     Assembly names and namespaces are unchanged (drop-in replacement); only the NuGet package ID and description change.
     ProjectReference dependencies in the .nuspec use the referenced project's PackageId, so the dependency graph is renamed too.
+
+    The rename only applies to a Prolepsis release build (ProlepsisVersion set). NuGet matches a ProjectReference to a package
+    dependency by PackageId, so renaming all the time stops in-repo projects satisfying the dependency that third-party packages
+    (Identity, OData, ...) have on Microsoft.EntityFrameworkCore, and the real Microsoft package is restored next to the project.
   -->
   <PropertyGroup>
-    <PackageId Condition="'$(PackageId)' == ''">Prolepsis.$(AssemblyName)</PackageId>
+    <PackageId Condition="'$(PackageId)' == '' And '$(ProlepsisVersion)' != ''">Prolepsis.$(AssemblyName)</PackageId>
     <!-- Authors: the MIT licence requires keeping the copyright notice (Copyright is unchanged), but the package is not by Microsoft. -->
     <Authors>Prolepsis (unofficial community fork of Microsoft's Entity Framework Core)</Authors>
     <PackageProjectUrl>https://prolepsis.oneunicorn.com</PackageProjectUrl>
