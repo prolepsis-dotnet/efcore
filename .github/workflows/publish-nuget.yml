@@ -8,6 +8,12 @@ name: Publish NuGet
 #   v11.1.5.1             feature line: 11.1.<upstream patch merged>.<revision>, based on upstream 11.0.5
 # Upstream part: <major>.0.<patch> must be a published Microsoft.EntityFrameworkCore release, and its tag must be in our history.
 #
+# Rehearsal: push a tag rehearse/v<version> (for example rehearse/v11.0.1.1-preview.1) on a commit of the matching
+# prolepsis/<major>.<minor> branch. It does everything except the NuGet login, the push and the GitHub release, and a
+# failing unit test does not stop it, so one run shows both the test result and the pack result. The packages are
+# uploaded as a workflow artifact. (A tag, not workflow_dispatch: GitHub only offers a manual run for workflow files on
+# the default branch, and this file never goes there.) Delete the rehearsal tag afterwards.
+#
 # Publishing uses NuGet trusted publishing (OIDC): no API key is stored. It needs a trusted publishing policy on
 # nuget.org for this repository and this workflow file name, and the NUGET_USER repository variable (nuget.org username).
 
@@ -15,6 +21,7 @@ on:
   push:
     tags:
       - 'v*.*.*.*'
+      - 'rehearse/v*.*.*.*'
 
 permissions:
   contents: write   # create the GitHub release
@@ -43,9 +50,12 @@ jobs:
       - name: Resolve version
         shell: bash
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
+          REHEARSAL=false
+          REQUESTED="$GITHUB_REF_NAME"
+          if [[ "$REQUESTED" == rehearse/* ]]; then REHEARSAL=true; REQUESTED="${REQUESTED#rehearse/}"; fi
+          VERSION="${REQUESTED#v}"
           if ! [[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Tag '$GITHUB_REF_NAME' is not v<major>.<minor>.<patch>.<revision>[-prerelease]"; exit 1
+            echo "::error::Tag '$GITHUB_REF_NAME' is not [rehearse/]v<major>.<minor>.<patch>.<revision>[-prerelease]"; exit 1
           fi
           MAJOR="${BASH_REMATCH[1]}"; MINOR="${BASH_REMATCH[2]}"; PATCH="${BASH_REMATCH[3]}"; REVISION="${BASH_REMATCH[4]}"
           if [ "$REVISION" -lt 1 ]; then
@@ -61,8 +71,9 @@ jobs:
             echo "UPSTREAM_VERSION=$UPSTREAM"
             echo "LINE_BRANCH=prolepsis/$MAJOR.$MINOR"
             echo "IS_PRERELEASE=$PRERELEASE"
+            echo "REHEARSAL=$REHEARSAL"
           } >> "$GITHUB_ENV"
-          echo "Publishing $VERSION (upstream $UPSTREAM, prerelease=$PRERELEASE)"
+          echo "Version $VERSION (upstream $UPSTREAM, prerelease=$PRERELEASE, rehearsal=$REHEARSAL)"
 
       - name: Check the commit is on the line branch
         shell: bash
@@ -86,10 +97,14 @@ jobs:
           echo "Commits on top of upstream v$UPSTREAM_VERSION: $(git rev-list --count "upstream-v$UPSTREAM_VERSION..HEAD")"
 
       - name: Build and run the unit tests
+        id: tests
         shell: bash
+        # A rehearsal carries on after a test failure so the pack result is visible too. A real release does not.
+        continue-on-error: ${{ startsWith(github.ref_name, 'rehearse/') }}
         run: |
           ./build.sh --configuration Release --projects test/EFCore.Tests/EFCore.Tests.csproj
-          dotnet test test/EFCore.Tests/EFCore.Tests.csproj -c Release --no-build
+          # The repo's own SDK: global.json pins an exact version that a runner's preinstalled dotnet may not match.
+          ./.dotnet/dotnet test test/EFCore.Tests/EFCore.Tests.csproj -c Release --no-build
 
       - name: Pack
         shell: bash
@@ -138,22 +153,25 @@ jobs:
       # Trusted publishing: exchanges this run's OIDC token for a short-lived API key. The key is valid for one hour,
       # so this step comes right before the push.
       - name: NuGet login
+        if: env.REHEARSAL != 'true'
         id: login
         uses: NuGet/login@v1
         with:
           user: ${{ vars.NUGET_USER }}
 
       - name: Push to NuGet.org
+        if: env.REHEARSAL != 'true'
         shell: bash
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: |
           for f in artifacts/packages/Release/Shipping/*.nupkg; do
             case "$f" in *.symbols.nupkg) continue ;; esac
-            dotnet nuget push "$f" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
+            ./.dotnet/dotnet nuget push "$f" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
           done
 
       - name: Create the GitHub release
+        if: env.REHEARSAL != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -175,3 +193,16 @@ jobs:
           done
           gh release create "$GITHUB_REF_NAME" "${FILES[@]}" \
             --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" $PRERELEASE_FLAG
+
+      - name: Rehearsal summary
+        if: always() && env.REHEARSAL == 'true'
+        shell: bash
+        env:
+          TESTS_OUTCOME: ${{ steps.tests.outcome }}
+        run: |
+          {
+            echo "### Rehearsal of $PROLEPSIS_VERSION"
+            echo "- Unit tests (EFCore.Tests): **$TESTS_OUTCOME**"
+            echo "- Packages built and verified: see the steps above; the packages are in the 'packages' artifact"
+            echo "- Nothing was pushed to NuGet and no GitHub release was created"
+          } >> "$GITHUB_STEP_SUMMARY"
