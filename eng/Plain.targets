@@ -1,0 +1,24 @@
+<Project>
+  <!--
+    The counterpart of Plain.props for what must follow the project file: test packages for test projects, and the package icon.
+    The xunit and Microsoft.Testing.Platform versions come from eng/Versions.props. VersionOverride is needed because
+    Directory.Packages.props does not list these packages.
+  -->
+  <ItemGroup Condition="'$(IsTestProject)' == 'true'">
+    <PackageReference Include="xunit.v3.core" VersionOverride="$(XUnitV3Version)" PrivateAssets="all" />
+    <PackageReference Include="xunit.v3.assert" VersionOverride="$(XUnitV3Version)" PrivateAssets="all" />
+    <PackageReference Include="xunit.analyzers" VersionOverride="$(XUnitAnalyzersVersion)" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" VersionOverride="$(MicrosoftTestingPlatformVersion)" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Testing.Platform.MSBuild" VersionOverride="$(MicrosoftTestingPlatformVersion)" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Testing.Platform" VersionOverride="$(MicrosoftTestingPlatformVersion)" PrivateAssets="all" />
+    <None Include="$(MSBuildThisFileDirectory)xunit.runner.json" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
+  <!-- Package icon (Directory.Build.props sets PackageIconFullPath). -->
+  <PropertyGroup Condition="'$(PackageIconFullPath)' != ''">
+    <PackageIcon>Icon.png</PackageIcon>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PackageIconFullPath)' != '' and '$(IsPackable)' == 'true'">
+    <None Include="$(PackageIconFullPath)" Pack="true" PackagePath="\Icon.png" Visible="false" />
+  </ItemGroup>
+</Project>

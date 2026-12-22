@@ -18,7 +18,7 @@
   </ItemGroup>
 
   <Import Project="eng\Prolepsis.props" />
-  <Import Project="Sdk.targets" Sdk="Microsoft.DotNet.Arcade.Sdk" />
+  <Import Project="eng\Plain.targets" />
   <Import Project="eng\testing\linker\trimmingTests.targets" Condition="'$(IsPublishedAppTestProject)' == 'true'" />
 
   <Target Name="GetCustomAssemblyAttributes"

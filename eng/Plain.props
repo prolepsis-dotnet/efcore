@@ -1,0 +1,78 @@
+<Project>
+  <!--
+    Build settings shared by every project. This takes the place of the Arcade SDK's Sdk.props: it sets only what this repo uses, to the
+    values Arcade gave, so that the assemblies and packages stay the same. Imported by Directory.Build.props, whose later settings win.
+  -->
+  <Import Project="Versions.props" />
+
+  <!-- Directory.Build.props is evaluated before the .NET SDK defaults Configuration, and OutputPath below needs it. -->
+  <PropertyGroup>
+    <Configuration Condition="'$(Configuration)' == ''">Debug</Configuration>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <RepoRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..'))</RepoRoot>
+    <NetCurrent>net11.0</NetCurrent>
+    <NetMinimum>net10.0</NetMinimum>
+    <NetFrameworkToolCurrent>net472</NetFrameworkToolCurrent>
+  </PropertyGroup>
+
+  <!-- Output layout: artifacts/bin/<Project>/<Configuration>/<TargetFramework>/. Some projects refer to these directories. -->
+  <PropertyGroup>
+    <ArtifactsDir>$(RepoRoot)artifacts\</ArtifactsDir>
+    <ArtifactsBinDir>$(ArtifactsDir)bin\</ArtifactsBinDir>
+    <ArtifactsObjDir>$(ArtifactsDir)obj\</ArtifactsObjDir>
+    <BaseOutputPath>$(ArtifactsBinDir)$(MSBuildProjectName)\</BaseOutputPath>
+    <BaseIntermediateOutputPath>$(ArtifactsObjDir)$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+    <OutputPath>$(BaseOutputPath)$(Configuration)\</OutputPath>
+    <!-- Set here, not left to the .NET SDK, because some projects import targets that read it while they are evaluated. -->
+    <IntermediateOutputPath>$(BaseIntermediateOutputPath)$(Configuration)\</IntermediateOutputPath>
+    <PackageOutputPath>$(ArtifactsDir)packages\$(Configuration)\</PackageOutputPath>
+  </PropertyGroup>
+
+  <!-- The assembly version is upstream's <major>.<minor>.<patch>.0, in every build. eng/Prolepsis.props sets Version for a release. -->
+  <PropertyGroup>
+    <Version Condition="'$(Version)' == ''">$(VersionPrefix)-dev</Version>
+    <AssemblyVersion>$(VersionPrefix).0</AssemblyVersion>
+    <FileVersion>$(VersionPrefix).0</FileVersion>
+  </PropertyGroup>
+
+  <!--
+    Strong naming. .NET never validates the signature, but the compiler treats the public key token as part of an assembly's identity:
+    packages compiled against Microsoft's assemblies (the providers, Identity, ...) fail to compile against ours (CS0012) if the token
+    differs. Public signing with the ASP.NET Core public key gives upstream's token, adb9793829ddae60. The key file is the public half only.
+  -->
+  <PropertyGroup>
+    <SignAssembly>true</SignAssembly>
+    <PublicSign>true</PublicSign>
+    <AssemblyOriginatorKeyFile>$(MSBuildThisFileDirectory)AspNetCore.PublicKey.snk</AssemblyOriginatorKeyFile>
+  </PropertyGroup>
+
+  <!-- Assembly and package metadata. IsPackable is opt-in: src/Directory.Build.props turns it on. -->
+  <PropertyGroup>
+    <Company>Microsoft Corporation</Company>
+    <CopyrightMicrosoft>© Microsoft Corporation. All rights reserved.</CopyrightMicrosoft>
+    <NeutralLanguage>en-US</NeutralLanguage>
+    <Serviceable>true</Serviceable>
+    <IsPackable>false</IsPackable>
+    <PackageRequireLicenseAcceptance>true</PackageRequireLicenseAcceptance>
+    <RepositoryUrl>https://github.com/prolepsis-dotnet/efcore</RepositoryUrl>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+
+  <!-- Restore. A new vulnerability advisory is a warning, not a build break. An unreachable feed is skipped. -->
+  <PropertyGroup>
+    <NuGetAuditMode Condition="'$(NuGetAuditMode)' == ''">all</NuGetAuditMode>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+    <RestoreIgnoreFailedSources Condition="'$(RestoreIgnoreFailedSources)' == ''">true</RestoreIgnoreFailedSources>
+    <SuppressNETCoreSdkPreviewMessage>true</SuppressNETCoreSdkPreviewMessage>
+  </PropertyGroup>
+
+  <!-- Directory.Build.props decides IsUnitTestProject from the project name. -->
+  <PropertyGroup>
+    <IsTestProject>false</IsTestProject>
+    <IsTestProject Condition="'$(IsUnitTestProject)' == 'true'">true</IsTestProject>
+  </PropertyGroup>
+</Project>
