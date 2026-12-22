@@ -18,22 +18,13 @@
 
   <!--
     Version scheme: <upstream version>.<fork revision>, for example 11.0.1.1. Pass -p:ProlepsisVersion=11.0.1.1 to build a release;
-    without it Arcade's usual -dev / -ci version applies. Use revision .1 or higher, because NuGet drops a trailing .0.
+    without it the version is <VersionPrefix>-dev. Use revision .1 or higher, because NuGet drops a trailing .0.
     The upstream part is the nearest upstream release, not a promise that the code matches it exactly.
-    Set here, after Arcade has computed Version, so the dependency ranges between the packages use the override too.
+    Set here so the dependency ranges between the packages use the override too.
   -->
   <PropertyGroup Condition="'$(ProlepsisVersion)' != ''">
     <Version>$(ProlepsisVersion)</Version>
   </PropertyGroup>
-
-  <!--
-    Guard: Arcade stamps a placeholder assembly version of 42.42.42.42 unless DotNetUseShippingVersions=true. A release must carry the
-    real upstream assembly version (for example 11.0.1.0 for upstream 11.0.1), so refuse to pack one without the flag.
-  -->
-  <Target Name="ProlepsisRequireShippingVersions" BeforeTargets="GenerateNuspec"
-          Condition="'$(ProlepsisVersion)' != '' And '$(DotNetUseShippingVersions)' != 'true'">
-    <Error Text="ProlepsisVersion is set, so also pass /p:DotNetUseShippingVersions=true. Without it the assemblies get version 42.42.42.42." />
-  </Target>
 
   <!--
     NuGet requires the buildTransitive/build props and targets files to be named after the package ID. The projects ship them as
