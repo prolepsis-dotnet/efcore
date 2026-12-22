@@ -336,6 +336,10 @@ jobs:
       - name: Test API Baselines
         run: dotnet test test/EFCore.ApiBaseline.Tests
 
+      - name: Check binary compatibility with Microsoft's packages
+        if: always()
+        run: eng/check-binary-compat.sh
+
   coverage:
     name: Upload coverage
     needs: [Main, Cosmos, SqlServer, Sqlite, microsoft-data-sqlite]
