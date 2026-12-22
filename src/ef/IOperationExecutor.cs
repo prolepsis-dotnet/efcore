@@ -8,6 +8,7 @@ namespace Microsoft.EntityFrameworkCore.Tools;
 internal interface IOperationExecutor : IDisposable
 {
     string? EFCoreVersion { get; }
+    string DesignPackageId { get; }
 
     IDictionary AddMigration(string name, string? outputDir, string? contextType, string? @namespace);
     IDictionary RemoveMigration(string? contextType, bool force, bool offline, string? connectionString);

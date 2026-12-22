@@ -30,11 +30,6 @@ permissions:
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
   DOTNET_NOLOGO: 1
-  # The first set of packages. Add projects here as more are published.
-  PROJECTS: >-
-    src/EFCore.Abstractions/EFCore.Abstractions.csproj
-    src/EFCore.Analyzers/EFCore.Analyzers.csproj
-    src/EFCore/EFCore.csproj
 
 jobs:
   publish:
@@ -113,9 +108,8 @@ jobs:
       - name: Pack
         shell: bash
         run: |
-          for p in $PROJECTS; do
-            dotnet pack "$p" -c Release "-p:ProlepsisVersion=$PROLEPSIS_VERSION"
-          done
+          # The solution filter is the list of packages we ship.
+          dotnet pack EFCore.Prolepsis.slnf -c Release "-p:ProlepsisVersion=$PROLEPSIS_VERSION"
           ls -l artifacts/packages/Release
 
       - name: Verify the packages
@@ -123,17 +117,25 @@ jobs:
         run: |
           $dir = 'artifacts/packages/Release'
           $pkgs = Get-ChildItem $dir -Filter '*.nupkg' | Where-Object Name -notlike '*.symbols.nupkg'
-          $expected = 'Abstractions', 'Analyzers', ''
-          foreach ($e in $expected) {
-            $id = if ($e) { "Prolepsis.Microsoft.EntityFrameworkCore.$e" } else { 'Prolepsis.Microsoft.EntityFrameworkCore' }
-            $name = "$id.$env:PROLEPSIS_VERSION.nupkg"
-            if (-not ($pkgs.Name -contains $name)) { throw "Missing package $name" }
-          }
-          if ($pkgs.Count -ne $expected.Count) { throw "Expected $($expected.Count) packages, found $($pkgs.Count): $($pkgs.Name -join ', ')" }
+          $expected = @('Prolepsis.dotnet-ef', 'Prolepsis.Microsoft.EntityFrameworkCore') + @(
+            'Abstractions', 'Analyzers', 'Cosmos', 'Design', 'InMemory', 'Proxies', 'Relational', 'Relational.Specification.Tests',
+            'Specification.Tests', 'SqlServer', 'SqlServer.Abstractions', 'SqlServer.HierarchyId', 'SqlServer.NetTopologySuite',
+            'Sqlite', 'Sqlite.Core', 'Sqlite.NetTopologySuite', 'Tasks', 'Templates', 'Tools' |
+              ForEach-Object { "Prolepsis.Microsoft.EntityFrameworkCore.$_" })
+          $names = $expected | ForEach-Object { "$_.$env:PROLEPSIS_VERSION.nupkg" }
+          $diff = Compare-Object @($names) @($pkgs.Name)
+          if ($diff) { throw "Unexpected package set: $($diff | ForEach-Object { "$($_.InputObject) $($_.SideIndicator)" })" }
           # The assemblies must carry the real upstream version, not a 42.42.42.42 placeholder.
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           foreach ($p in $pkgs) {
             $zip = [IO.Compression.ZipFile]::OpenRead($p.FullName)
+            # Our packages must depend on each other, never on Microsoft's EF Core packages, and on a published Microsoft.Data.Sqlite.Core.
+            $reader = [IO.StreamReader]::new(($zip.Entries | Where-Object { $_.FullName -match '^[^/]+\.nuspec$' }).Open())
+            $nuspec = [xml]$reader.ReadToEnd(); $reader.Dispose()
+            foreach ($d in $nuspec.GetElementsByTagName('dependency')) {
+              if ($d.id -like 'Microsoft.EntityFrameworkCore*') { throw "$($p.Name) depends on $($d.id)" }
+              if ($d.id -like 'Microsoft.Data.Sqlite*' -and $d.version -notlike "``[$env:UPSTREAM_VERSION,*") { throw "$($p.Name) depends on $($d.id) $($d.version)" }
+            }
             foreach ($entry in ($zip.Entries | Where-Object { $_.FullName -match '^lib/.*\.dll$' })) {
               $tmp = Join-Path $env:RUNNER_TEMP ([IO.Path]::GetRandomFileName() + '.dll')
               [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $tmp)

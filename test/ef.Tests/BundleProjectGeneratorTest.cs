@@ -48,4 +48,29 @@ public class BundleProjectGeneratorTest
                     "'$(ManagePackageVersionsCentrally)' == 'true'",
                     StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void Uses_the_package_id_of_the_design_assembly()
+    {
+        var generator = new BundleProjectGenerator
+        {
+            DesignPackageId = "Prolepsis.Microsoft.EntityFrameworkCore.Design",
+            Session = new Dictionary<string, object>
+            {
+                ["TargetFramework"] = "net11.0",
+                ["EFCoreVersion"] = "11.1.1.1",
+                ["Project"] = "/src/project/project.csproj",
+                ["StartupProject"] = "/src/project/project.csproj"
+            }
+        };
+        generator.Initialize();
+
+        var packageIds = XDocument.Parse(generator.TransformText())
+            .Descendants("PackageReference")
+            .Select(e => (string?)e.Attribute("Include"));
+
+        Assert.Equal(
+            ["Prolepsis.Microsoft.EntityFrameworkCore.Design", "Prolepsis.Microsoft.EntityFrameworkCore.Design"],
+            packageIds);
+    }
 }
