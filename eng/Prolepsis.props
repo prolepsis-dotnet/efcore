@@ -58,4 +58,9 @@
     <None Update="build\**\$(UpstreamPackageId).props;buildTransitive\**\$(UpstreamPackageId).props" PackagePath="%(RelativeDir)$(PackageId).props" />
     <None Update="build\**\$(UpstreamPackageId).targets;buildTransitive\**\$(UpstreamPackageId).targets" PackagePath="%(RelativeDir)$(PackageId).targets" />
   </ItemGroup>
+
+  <!-- In a project that also gets Microsoft's EF Core packages, use ours. -->
+  <ItemGroup Condition="'$(ProlepsisVersion)' != '' And '$(AssemblyName)' == 'Microsoft.EntityFrameworkCore'">
+    <None Include="$(MSBuildThisFileDirectory)ReplaceMicrosoftPackages.targets" Pack="true" PackagePath="buildTransitive/net11.0/$(PackageId).targets" Visible="false" />
+  </ItemGroup>
 </Project>
