@@ -1,9 +1,9 @@
 <Project>
   <!--
-    Shipped in Prolepsis.Microsoft.EntityFrameworkCore, and imported by every project that uses it directly or through another package.
+    Shipped in Prolepsis.EntityFrameworkCore, and imported by every project that uses it directly or through another package.
     A library that depends on Microsoft's EF Core packages (Identity, for example) brings them in next to ours. The assemblies have the same
     names, so without this the build succeeds and the application silently runs on Microsoft's.
-    Where the Prolepsis package of the same name is present, use it and drop Microsoft's files. Where it is not, fail the build.
+    Where the matching Prolepsis package (Prolepsis.X for Microsoft.X) is present, use it and drop Microsoft's files. Where it is not, fail the build.
     Set ProlepsisReplaceMicrosoftEFCorePackages to false to turn both off.
   -->
   <Target Name="_ProlepsisReplaceMicrosoftEFCorePackages"
@@ -27,6 +27,9 @@
       <_ProlepsisShippedPackage Include="Microsoft.EntityFrameworkCore.Sqlite" />
       <_ProlepsisShippedPackage Include="Microsoft.EntityFrameworkCore.Sqlite.Core" />
       <_ProlepsisShippedPackage Include="Microsoft.EntityFrameworkCore.Sqlite.NetTopologySuite" />
+      <_ProlepsisShippedPackage>
+        <ProlepsisId>$([System.String]::Copy('%(Identity)').Replace('Microsoft.', 'Prolepsis.'))</ProlepsisId>
+      </_ProlepsisShippedPackage>
 
       <_ProlepsisResolvedPackage Include="@(ResolvedCompileFileDefinitions->'%(NuGetPackageId)')" />
       <_ProlepsisResolvedPackage Include="@(RuntimeCopyLocalItems->'%(NuGetPackageId)')" />
@@ -36,7 +39,7 @@
       <_ProlepsisResolvedPackages>;@(_ProlepsisResolvedPackage->Distinct());</_ProlepsisResolvedPackages>
     </PropertyGroup>
     <ItemGroup>
-      <_ProlepsisReplacedPackage Include="@(_ProlepsisShippedPackage)" Condition="$(_ProlepsisResolvedPackages.Contains(';Prolepsis.%(Identity);'))" />
+      <_ProlepsisReplacedPackage Include="@(_ProlepsisShippedPackage)" Condition="$(_ProlepsisResolvedPackages.Contains(';%(ProlepsisId);'))" />
       <_ProlepsisMissingPackage Include="@(_ProlepsisShippedPackage)" Exclude="@(_ProlepsisReplacedPackage)" Condition="$(_ProlepsisResolvedPackages.Contains(';%(Identity);'))" />
     </ItemGroup>
     <PropertyGroup>
@@ -63,6 +66,6 @@
     <Error Condition="'@(_ProlepsisMissingPackage)' != '' And '$(DesignTimeBuild)' != 'true'"
            Code="PROLEPSIS001"
            File="$(MSBuildProjectFullPath)"
-           Text="This project uses Prolepsis EF Core packages together with Microsoft's @(_ProlepsisMissingPackage, ', '), which it references directly or through another package. Add a reference to @(_ProlepsisMissingPackage->'Prolepsis.%(Identity)', ', '), which replaces Microsoft's." />
+           Text="This project uses Prolepsis EF Core packages together with Microsoft's @(_ProlepsisMissingPackage, ', '), which it references directly or through another package. Add a reference to @(_ProlepsisMissingPackage->'%(ProlepsisId)', ', '), which replaces Microsoft's." />
   </Target>
 </Project>

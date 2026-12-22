@@ -54,7 +54,7 @@ public class BundleProjectGeneratorTest
     {
         var generator = new BundleProjectGenerator
         {
-            DesignPackageId = "Prolepsis.Microsoft.EntityFrameworkCore.Design",
+            DesignPackageId = "Prolepsis.EntityFrameworkCore.Design",
             Session = new Dictionary<string, object>
             {
                 ["TargetFramework"] = "net11.0",
@@ -70,7 +70,7 @@ public class BundleProjectGeneratorTest
             .Select(e => (string?)e.Attribute("Include"));
 
         Assert.Equal(
-            ["Prolepsis.Microsoft.EntityFrameworkCore.Design", "Prolepsis.Microsoft.EntityFrameworkCore.Design"],
+            ["Prolepsis.EntityFrameworkCore.Design", "Prolepsis.EntityFrameworkCore.Design"],
             packageIds);
     }
 }

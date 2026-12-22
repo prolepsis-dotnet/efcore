@@ -117,11 +117,11 @@ jobs:
         run: |
           $dir = 'artifacts/packages/Release'
           $pkgs = Get-ChildItem $dir -Filter '*.nupkg' | Where-Object Name -notlike '*.symbols.nupkg'
-          $expected = @('Prolepsis.dotnet-ef', 'Prolepsis.Microsoft.EntityFrameworkCore') + @(
+          $expected = @('Prolepsis.dotnet-ef', 'Prolepsis.EntityFrameworkCore') + @(
             'Abstractions', 'Analyzers', 'Cosmos', 'Design', 'InMemory', 'Proxies', 'Relational', 'Relational.Specification.Tests',
             'Specification.Tests', 'SqlServer', 'SqlServer.Abstractions', 'SqlServer.HierarchyId', 'SqlServer.NetTopologySuite',
             'Sqlite', 'Sqlite.Core', 'Sqlite.NetTopologySuite', 'Tasks', 'Templates', 'Tools' |
-              ForEach-Object { "Prolepsis.Microsoft.EntityFrameworkCore.$_" })
+              ForEach-Object { "Prolepsis.EntityFrameworkCore.$_" })
           $names = $expected | ForEach-Object { "$_.$env:PROLEPSIS_VERSION.nupkg" }
           $diff = Compare-Object @($names) @($pkgs.Name)
           if ($diff) { throw "Unexpected package set: $($diff | ForEach-Object { "$($_.InputObject) $($_.SideIndicator)" })" }
@@ -188,8 +188,8 @@ jobs:
             echo
             echo "Based on dotnet/efcore v$UPSTREAM_VERSION plus Prolepsis changes."
             echo
-            echo "Packages: Prolepsis.Microsoft.EntityFrameworkCore, Prolepsis.Microsoft.EntityFrameworkCore.Abstractions,"
-            echo "Prolepsis.Microsoft.EntityFrameworkCore.Analyzers, version $PROLEPSIS_VERSION."
+            echo "Packages: Prolepsis.EntityFrameworkCore, Prolepsis.EntityFrameworkCore.Abstractions,"
+            echo "Prolepsis.EntityFrameworkCore.Analyzers, version $PROLEPSIS_VERSION."
             echo "Assembly names and namespaces are unchanged: reference these or the Microsoft packages, not both."
           } > "$RUNNER_TEMP/notes.md"
           FILES=()
