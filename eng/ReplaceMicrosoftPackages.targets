@@ -1,0 +1,68 @@
+<Project>
+  <!--
+    Shipped in Prolepsis.Microsoft.EntityFrameworkCore, and imported by every project that uses it directly or through another package.
+    A library that depends on Microsoft's EF Core packages (Identity, for example) brings them in next to ours. The assemblies have the same
+    names, so without this the build succeeds and the application silently runs on Microsoft's.
+    Where the Prolepsis package of the same name is present, use it and drop Microsoft's files. Where it is not, fail the build.
+    Set ProlepsisReplaceMicrosoftEFCorePackages to false to turn both off.
+  -->
+  <Target Name="_ProlepsisReplaceMicrosoftEFCorePackages"
+          AfterTargets="ResolvePackageAssets"
+          Condition="'$(ProlepsisReplaceMicrosoftEFCorePackages)' != 'false'">
+    <ItemGroup>
+      <_ProlepsisShippedPackage Include="Microsoft.EntityFrameworkCore" />
+      <_ProlepsisShippedPackage Include="Microsoft.EntityFrameworkCore.Abstractions" />
+      <_ProlepsisShippedPackage Include="Microsoft.EntityFrameworkCore.Analyzers" />
+      <_ProlepsisShippedPackage Include="Microsoft.EntityFrameworkCore.Cosmos" />
+      <_ProlepsisShippedPackage Include="Microsoft.EntityFrameworkCore.Design" />
+      <_ProlepsisShippedPackage Include="Microsoft.EntityFrameworkCore.InMemory" />
+      <_ProlepsisShippedPackage Include="Microsoft.EntityFrameworkCore.Proxies" />
+      <_ProlepsisShippedPackage Include="Microsoft.EntityFrameworkCore.Relational" />
+      <_ProlepsisShippedPackage Include="Microsoft.EntityFrameworkCore.Relational.Specification.Tests" />
+      <_ProlepsisShippedPackage Include="Microsoft.EntityFrameworkCore.Specification.Tests" />
+      <_ProlepsisShippedPackage Include="Microsoft.EntityFrameworkCore.SqlServer" />
+      <_ProlepsisShippedPackage Include="Microsoft.EntityFrameworkCore.SqlServer.Abstractions" />
+      <_ProlepsisShippedPackage Include="Microsoft.EntityFrameworkCore.SqlServer.HierarchyId" />
+      <_ProlepsisShippedPackage Include="Microsoft.EntityFrameworkCore.SqlServer.NetTopologySuite" />
+      <_ProlepsisShippedPackage Include="Microsoft.EntityFrameworkCore.Sqlite" />
+      <_ProlepsisShippedPackage Include="Microsoft.EntityFrameworkCore.Sqlite.Core" />
+      <_ProlepsisShippedPackage Include="Microsoft.EntityFrameworkCore.Sqlite.NetTopologySuite" />
+
+      <_ProlepsisResolvedPackage Include="@(ResolvedCompileFileDefinitions->'%(NuGetPackageId)')" />
+      <_ProlepsisResolvedPackage Include="@(RuntimeCopyLocalItems->'%(NuGetPackageId)')" />
+      <_ProlepsisResolvedPackage Include="@(ResolvedAnalyzers->'%(NuGetPackageId)')" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_ProlepsisResolvedPackages>;@(_ProlepsisResolvedPackage->Distinct());</_ProlepsisResolvedPackages>
+    </PropertyGroup>
+    <ItemGroup>
+      <_ProlepsisReplacedPackage Include="@(_ProlepsisShippedPackage)" Condition="$(_ProlepsisResolvedPackages.Contains(';Prolepsis.%(Identity);'))" />
+      <_ProlepsisMissingPackage Include="@(_ProlepsisShippedPackage)" Exclude="@(_ProlepsisReplacedPackage)" Condition="$(_ProlepsisResolvedPackages.Contains(';%(Identity);'))" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_ProlepsisReplacedPackages>;@(_ProlepsisReplacedPackage);</_ProlepsisReplacedPackages>
+    </PropertyGroup>
+    <ItemGroup>
+      <_ProlepsisMicrosoftAsset Remove="@(_ProlepsisMicrosoftAsset)" />
+      <_ProlepsisMicrosoftAsset Include="@(ResolvedCompileFileDefinitions)" Condition="'%(NuGetPackageId)' != '' And $(_ProlepsisReplacedPackages.Contains(';%(NuGetPackageId);'))" />
+      <ResolvedCompileFileDefinitions Remove="@(_ProlepsisMicrosoftAsset)" />
+
+      <_ProlepsisMicrosoftAsset Remove="@(_ProlepsisMicrosoftAsset)" />
+      <_ProlepsisMicrosoftAsset Include="@(RuntimeCopyLocalItems)" Condition="'%(NuGetPackageId)' != '' And $(_ProlepsisReplacedPackages.Contains(';%(NuGetPackageId);'))" />
+      <RuntimeCopyLocalItems Remove="@(_ProlepsisMicrosoftAsset)" />
+
+      <_ProlepsisMicrosoftAsset Remove="@(_ProlepsisMicrosoftAsset)" />
+      <_ProlepsisMicrosoftAsset Include="@(ResourceCopyLocalItems)" Condition="'%(NuGetPackageId)' != '' And $(_ProlepsisReplacedPackages.Contains(';%(NuGetPackageId);'))" />
+      <ResourceCopyLocalItems Remove="@(_ProlepsisMicrosoftAsset)" />
+
+      <_ProlepsisMicrosoftAsset Remove="@(_ProlepsisMicrosoftAsset)" />
+      <_ProlepsisMicrosoftAsset Include="@(ResolvedAnalyzers)" Condition="'%(NuGetPackageId)' != '' And $(_ProlepsisReplacedPackages.Contains(';%(NuGetPackageId);'))" />
+      <ResolvedAnalyzers Remove="@(_ProlepsisMicrosoftAsset)" />
+    </ItemGroup>
+
+    <Error Condition="'@(_ProlepsisMissingPackage)' != '' And '$(DesignTimeBuild)' != 'true'"
+           Code="PROLEPSIS001"
+           File="$(MSBuildProjectFullPath)"
+           Text="This project uses Prolepsis EF Core packages together with Microsoft's @(_ProlepsisMissingPackage, ', '), which it references directly or through another package. Add a reference to @(_ProlepsisMissingPackage->'Prolepsis.%(Identity)', ', '), which replaces Microsoft's." />
+  </Target>
+</Project>
