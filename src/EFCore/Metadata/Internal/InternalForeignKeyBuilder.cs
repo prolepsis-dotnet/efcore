@@ -941,7 +941,8 @@ public class InternalForeignKeyBuilder : AnnotatableBuilder<ForeignKey, Internal
         }
 
         if (required == true
-            && !Metadata.IsUnique)
+            && !Metadata.IsUnique
+            && !Metadata.IsOwnership)
         {
             IsUnique(null, configurationSource);
         }
@@ -961,6 +962,7 @@ public class InternalForeignKeyBuilder : AnnotatableBuilder<ForeignKey, Internal
         => Metadata.IsRequiredDependent == required
             || ((required != true
                     || Metadata.IsUnique
+                    || Metadata.IsOwnership
                     || configurationSource!.Value.Overrides(Metadata.GetIsUniqueConfigurationSource()))
                 && configurationSource.Overrides(Metadata.GetIsRequiredDependentConfigurationSource()));
 
@@ -1241,6 +1243,7 @@ public class InternalForeignKeyBuilder : AnnotatableBuilder<ForeignKey, Internal
         }
 
         if (unique == false
+            && !Metadata.IsOwnership
             && Metadata.IsRequiredDependent)
         {
             builder.IsRequiredDependent(null, configurationSource);
@@ -1275,6 +1278,7 @@ public class InternalForeignKeyBuilder : AnnotatableBuilder<ForeignKey, Internal
         }
 
         if (unique == false
+            && !Metadata.IsOwnership
             && Metadata.IsRequiredDependent
             && !configurationSource.Value.Overrides(Metadata.GetIsRequiredDependentConfigurationSource()))
         {
@@ -2498,47 +2502,6 @@ public class InternalForeignKeyBuilder : AnnotatableBuilder<ForeignKey, Internal
             }
         }
 
-        if (isRequiredDependent.HasValue)
-        {
-            var isRequiredDependentConfigurationSource = configurationSource;
-            if (isRequiredDependent.Value == Metadata.IsRequiredDependent)
-            {
-                isRequiredDependentConfigurationSource = isRequiredDependentConfigurationSource.Max(
-                    Metadata.GetIsRequiredDependentConfigurationSource());
-            }
-
-            newRelationshipBuilder = newRelationshipBuilder.IsRequiredDependent(
-                    isRequiredDependent.Value,
-                    isRequiredDependentConfigurationSource)
-                ?? newRelationshipBuilder;
-        }
-        else
-        {
-            if (!oldRelationshipInverted)
-            {
-                if (Metadata.GetIsRequiredDependentConfigurationSource() is { } isRequiredDependentConfigurationSource
-                    && !newRelationshipBuilder.Metadata.GetIsRequiredDependentConfigurationSource().HasValue)
-                {
-                    newRelationshipBuilder = newRelationshipBuilder.IsRequiredDependent(
-                            Metadata.IsRequiredDependent,
-                            isRequiredDependentConfigurationSource)
-                        ?? newRelationshipBuilder;
-                }
-            }
-            else
-            {
-                if (Metadata.GetIsRequiredConfigurationSource() is { } isRequiredConfigurationSource
-                    && isRequiredConfigurationSource.Overrides(ConfigurationSource.Explicit)
-                    && !newRelationshipBuilder.Metadata.GetIsRequiredDependentConfigurationSource().HasValue)
-                {
-                    newRelationshipBuilder = newRelationshipBuilder.IsRequiredDependent(
-                            Metadata.IsRequired,
-                            isRequiredConfigurationSource)
-                        ?? newRelationshipBuilder;
-                }
-            }
-        }
-
         if (deleteBehavior.HasValue)
         {
             var deleteBehaviorConfigurationSource = configurationSource;
@@ -2681,6 +2644,47 @@ public class InternalForeignKeyBuilder : AnnotatableBuilder<ForeignKey, Internal
                     Metadata.IsOwnership,
                     getIsOwnershipConfigurationSource)
                 ?? newRelationshipBuilder;
+        }
+
+        if (isRequiredDependent.HasValue)
+        {
+            var isRequiredDependentConfigurationSource = configurationSource;
+            if (isRequiredDependent.Value == Metadata.IsRequiredDependent)
+            {
+                isRequiredDependentConfigurationSource = isRequiredDependentConfigurationSource.Max(
+                    Metadata.GetIsRequiredDependentConfigurationSource());
+            }
+
+            newRelationshipBuilder = newRelationshipBuilder.IsRequiredDependent(
+                    isRequiredDependent.Value,
+                    isRequiredDependentConfigurationSource)
+                ?? newRelationshipBuilder;
+        }
+        else
+        {
+            if (!oldRelationshipInverted)
+            {
+                if (Metadata.GetIsRequiredDependentConfigurationSource() is { } isRequiredDependentConfigurationSource
+                    && !newRelationshipBuilder.Metadata.GetIsRequiredDependentConfigurationSource().HasValue)
+                {
+                    newRelationshipBuilder = newRelationshipBuilder.IsRequiredDependent(
+                            Metadata.IsRequiredDependent,
+                            isRequiredDependentConfigurationSource)
+                        ?? newRelationshipBuilder;
+                }
+            }
+            else
+            {
+                if (Metadata.GetIsRequiredConfigurationSource() is { } isRequiredConfigurationSource
+                    && isRequiredConfigurationSource.Overrides(ConfigurationSource.Explicit)
+                    && !newRelationshipBuilder.Metadata.GetIsRequiredDependentConfigurationSource().HasValue)
+                {
+                    newRelationshipBuilder = newRelationshipBuilder.IsRequiredDependent(
+                            Metadata.IsRequired,
+                            isRequiredConfigurationSource)
+                        ?? newRelationshipBuilder;
+                }
+            }
         }
 
         if (referencingSkipNavigations != null)

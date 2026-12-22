@@ -5,6 +5,7 @@
 
 using System.Data;
 using System.Runtime.CompilerServices;
+using Microsoft.EntityFrameworkCore.Metadata.Internal;
 using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
 
 namespace Microsoft.EntityFrameworkCore.Scaffolding;
@@ -76,6 +77,12 @@ public abstract class CompiledModelRelationalTestBase(NonSharedFixture fixture) 
                         ob.ToTable("ManyOwned");
                     }
                 });
+
+            if (jsonColumns)
+            {
+                // Distinguishes a null collection from an empty one, Issue #33452
+                eb.Navigation("ManyOwned").IsRequired(false);
+            }
 
             eb.HasOne(e => e.Dependent).WithOne(e => e.Principal)
                 .HasForeignKey<DependentBase<byte?>>()
@@ -243,6 +250,9 @@ public abstract class CompiledModelRelationalTestBase(NonSharedFixture fixture) 
         var referenceOwnership = referenceOwnedNavigation.ForeignKey;
         var ownedCollectionNavigation = principalDerived.GetDeclaredNavigations().Last();
         var collectionOwnership = ownedCollectionNavigation.ForeignKey;
+        Assert.Equal(jsonColumns ? 1 : 0, ((IRuntimeEntityType)principalDerived).NullableCollectionCount);
+        Assert.Equal(0, ((IRuntimeEntityType)principalBase).NullableCollectionCount);
+        Assert.Equal(jsonColumns, ownedCollectionNavigation.GetOriginalValueIndex() >= 0);
 
         var tptForeignKey = principalDerived.GetForeignKeys().SingleOrDefault();
         if (jsonColumns)
@@ -852,7 +862,12 @@ public abstract class CompiledModelRelationalTestBase(NonSharedFixture fixture) 
         Assert.Equal("PIX", alternateIndex.GetDatabaseName());
         Assert.Equal("AlternateId <> NULL", alternateIndex.GetFilter());
 
-        Assert.Equal([alternateIndex], principalBaseId.GetContainingIndexes());
+        // The filter excludes rows that a lookup on the foreign key needs, so the foreign key also has an index of its own
+        var foreignKeyIndex = Assert.Single(principalBaseId.GetContainingIndexes(), i => i != alternateIndex);
+        Assert.Same(principalBaseId, foreignKeyIndex.Properties.Single());
+        Assert.Null(foreignKeyIndex.Name);
+        Assert.Null(foreignKeyIndex.GetFilter());
+        Assert.Equal([foreignKeyIndex, alternateIndex], principalBaseId.GetContainingIndexes());
 
         var insertSproc = principalBase.GetInsertStoredProcedure()!;
         Assert.Equal("PrincipalBase_Insert", insertSproc.Name);

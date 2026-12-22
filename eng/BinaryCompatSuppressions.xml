@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- https://learn.microsoft.com/dotnet/fundamentals/package-validation/diagnostic-ids -->
+<Suppressions xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Microsoft.EntityFrameworkCore.Design.Internal.MigrationsOperations.RemoveMigration(System.String,System.Boolean,System.Boolean,System.Boolean,System.String)</Target>
+    <Left>microsoft/Microsoft.EntityFrameworkCore.Design.dll</Left>
+    <Right>ours/Microsoft.EntityFrameworkCore.Design.dll</Right>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Microsoft.EntityFrameworkCore.Diagnostics.CoreStrings.NonUniqueRequiredDependentNavigation(System.Object,System.Object)</Target>
+    <Left>microsoft/Microsoft.EntityFrameworkCore.dll</Left>
+    <Right>ours/Microsoft.EntityFrameworkCore.dll</Right>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Microsoft.EntityFrameworkCore.Query.RelationalShapedQueryCompilingExpressionVisitor.ShaperProcessingExpressionVisitor.IncludeJsonEntityCollection``2(Microsoft.EntityFrameworkCore.Query.QueryContext,System.Object[],Microsoft.EntityFrameworkCore.Storage.Json.JsonReaderData,``0,System.Func{Microsoft.EntityFrameworkCore.Query.QueryContext,System.Object[],Microsoft.EntityFrameworkCore.Storage.Json.JsonReaderData,``1},System.Action{``0},System.Action{``0,``1},System.Boolean)</Target>
+    <Left>microsoft/Microsoft.EntityFrameworkCore.Relational.dll</Left>
+    <Right>ours/Microsoft.EntityFrameworkCore.Relational.dll</Right>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0006</DiagnosticId>
+    <Target>M:Microsoft.EntityFrameworkCore.ChangeTracking.Internal.IChangeDetector.DetectCollectionNullnessChange(Microsoft.EntityFrameworkCore.ChangeTracking.Internal.InternalEntityEntry,Microsoft.EntityFrameworkCore.Metadata.INavigation)</Target>
+    <Left>microsoft/Microsoft.EntityFrameworkCore.dll</Left>
+    <Right>ours/Microsoft.EntityFrameworkCore.dll</Right>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0006</DiagnosticId>
+    <Target>M:Microsoft.EntityFrameworkCore.ChangeTracking.Internal.IIdentityMap.AddUsingRelationshipSnapshot(Microsoft.EntityFrameworkCore.ChangeTracking.Internal.InternalEntityEntry)</Target>
+    <Left>microsoft/Microsoft.EntityFrameworkCore.dll</Left>
+    <Right>ours/Microsoft.EntityFrameworkCore.dll</Right>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0006</DiagnosticId>
+    <Target>M:Microsoft.EntityFrameworkCore.ChangeTracking.Internal.IStateManager.CancelChangingState(Microsoft.EntityFrameworkCore.ChangeTracking.Internal.InternalEntityEntry,Microsoft.EntityFrameworkCore.EntityState)</Target>
+    <Left>microsoft/Microsoft.EntityFrameworkCore.dll</Left>
+    <Right>ours/Microsoft.EntityFrameworkCore.dll</Right>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0006</DiagnosticId>
+    <Target>M:Microsoft.EntityFrameworkCore.ChangeTracking.Internal.IStateManager.CancelIdentityMapUpdate(Microsoft.EntityFrameworkCore.ChangeTracking.Internal.InternalEntityEntry,Microsoft.EntityFrameworkCore.Metadata.IKey)</Target>
+    <Left>microsoft/Microsoft.EntityFrameworkCore.dll</Left>
+    <Right>ours/Microsoft.EntityFrameworkCore.dll</Right>
+  </Suppression>
+</Suppressions>

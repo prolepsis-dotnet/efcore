@@ -109,6 +109,11 @@ public class ModelValidator(ModelValidatorDependencies dependencies) : IModelVal
             ValidateProperty(property, entityType, logger);
         }
 
+        foreach (var navigation in entityType.GetDeclaredNavigations())
+        {
+            ValidateNavigation(navigation, logger);
+        }
+
         foreach (var skipNavigation in entityType.GetDeclaredSkipNavigations())
         {
             ValidateSkipNavigation(skipNavigation, logger);
@@ -447,6 +452,28 @@ public class ModelValidator(ModelValidatorDependencies dependencies) : IModelVal
         ValidateSkipNavigationIsCollection(skipNavigation, logger);
         ValidateSkipNavigationForeignKey(skipNavigation, logger);
         ValidateSkipNavigationInverse(skipNavigation, logger);
+    }
+
+    /// <summary>
+    ///     Validates a navigation.
+    /// </summary>
+    /// <param name="navigation">The navigation to validate.</param>
+    /// <param name="logger">The logger to use.</param>
+    protected virtual void ValidateNavigation(
+        INavigation navigation,
+        IDiagnosticsLogger<DbLoggerCategory.Model.Validation> logger)
+    {
+        if (!navigation.IsNullableCollection())
+        {
+            return;
+        }
+
+        // A stored null is materialized by setting the navigation to null, which a getter-only collection can't do
+        if (!navigation.HasMaterializationSetter())
+        {
+            throw new InvalidOperationException(
+                CoreStrings.NullableCollectionNavigationNoSetter(navigation.Name, navigation.DeclaringEntityType.DisplayName()));
+        }
     }
 
     /// <summary>

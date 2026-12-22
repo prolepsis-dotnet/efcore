@@ -599,7 +599,7 @@ public partial class OwnedType0EntityType
             IList<CompiledModelTestBase.OwnedType> (IInternalEntry entry) => entry.GetCurrentValue<IList<CompiledModelTestBase.OwnedType>>(manyOwned));
         manyOwned.SetPropertyIndexes(
             index: 3,
-            originalValueIndex: -1,
+            originalValueIndex: 16,
             shadowIndex: -1,
             relationshipIndex: 5,
             storeGenerationIndex: -1);

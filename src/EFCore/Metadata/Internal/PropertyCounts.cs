@@ -17,6 +17,7 @@ public class PropertyCounts
     ///     any release. You should only use it directly in your code with extreme caution and knowing that
     ///     doing so can result in application failures when updating to a new Entity Framework Core release.
     /// </summary>
+    // Called by compiled models that were built against 11.0.
     public PropertyCounts(
         int propertyCount,
         int navigationCount,
@@ -26,6 +27,35 @@ public class PropertyCounts
         int shadowCount,
         int relationshipCount,
         int storeGeneratedCount)
+        : this(
+            propertyCount,
+            navigationCount,
+            complexPropertyCount,
+            complexCollectionCount,
+            originalValueCount,
+            shadowCount,
+            relationshipCount,
+            storeGeneratedCount,
+            nullableCollectionCount: 0)
+    {
+    }
+
+    /// <summary>
+    ///     This is an internal API that supports the Entity Framework Core infrastructure and not subject to
+    ///     the same compatibility standards as public APIs. It may be changed or removed without notice in
+    ///     any release. You should only use it directly in your code with extreme caution and knowing that
+    ///     doing so can result in application failures when updating to a new Entity Framework Core release.
+    /// </summary>
+    public PropertyCounts(
+        int propertyCount,
+        int navigationCount,
+        int complexPropertyCount,
+        int complexCollectionCount,
+        int originalValueCount,
+        int shadowCount,
+        int relationshipCount,
+        int storeGeneratedCount,
+        int nullableCollectionCount)
     {
         PropertyCount = propertyCount;
         NavigationCount = navigationCount;
@@ -35,6 +65,7 @@ public class PropertyCounts
         ShadowCount = shadowCount;
         RelationshipCount = relationshipCount;
         StoreGeneratedCount = storeGeneratedCount;
+        NullableCollectionCount = nullableCollectionCount;
     }
 
     /// <summary>
@@ -100,4 +131,12 @@ public class PropertyCounts
     ///     doing so can result in application failures when updating to a new Entity Framework Core release.
     /// </summary>
     public virtual int StoreGeneratedCount { get; }
+
+    /// <summary>
+    ///     This is an internal API that supports the Entity Framework Core infrastructure and not subject to
+    ///     the same compatibility standards as public APIs. It may be changed or removed without notice in
+    ///     any release. You should only use it directly in your code with extreme caution and knowing that
+    ///     doing so can result in application failures when updating to a new Entity Framework Core release.
+    /// </summary>
+    public virtual int NullableCollectionCount { get; }
 }
