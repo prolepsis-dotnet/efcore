@@ -5,6 +5,27 @@
   -->
   <Import Project="Versions.props" />
 
+  <!--
+    Upstream's release/11.0 branch is already at 11.0.2, but Microsoft has not released 11.0.2 yet: these packages are only on a temporary
+    build feed. Stay on 11.0.1, so that our packages depend on published ones. Remove this group when merging upstream's v11.0.2 tag.
+  -->
+  <PropertyGroup Condition="'$(VersionPrefix)' == '11.0.2'">
+    <VersionPrefix>11.0.1</VersionPrefix>
+    <MicrosoftExtensionsCachingMemoryVersion>11.0.1</MicrosoftExtensionsCachingMemoryVersion>
+    <MicrosoftExtensionsConfigurationVersion>11.0.1</MicrosoftExtensionsConfigurationVersion>
+    <MicrosoftExtensionsConfigurationEnvironmentVariablesVersion>11.0.1</MicrosoftExtensionsConfigurationEnvironmentVariablesVersion>
+    <MicrosoftExtensionsConfigurationJsonVersion>11.0.1</MicrosoftExtensionsConfigurationJsonVersion>
+    <MicrosoftExtensionsDependencyInjectionVersion>11.0.1</MicrosoftExtensionsDependencyInjectionVersion>
+    <MicrosoftExtensionsDependencyModelVersion>11.0.1</MicrosoftExtensionsDependencyModelVersion>
+    <MicrosoftExtensionsLoggingVersion>11.0.1</MicrosoftExtensionsLoggingVersion>
+    <MicrosoftNETCoreAppRefVersion>11.0.1</MicrosoftNETCoreAppRefVersion>
+    <SystemFormatsAsn1Version>11.0.1</SystemFormatsAsn1Version>
+    <SystemRuntimeCachingVersion>11.0.1</SystemRuntimeCachingVersion>
+    <SystemSecurityCryptographyPkcsVersion>11.0.1</SystemSecurityCryptographyPkcsVersion>
+    <SystemTextEncodingsWebVersion>11.0.1</SystemTextEncodingsWebVersion>
+    <SystemTextJsonVersion>11.0.1</SystemTextJsonVersion>
+  </PropertyGroup>
+
   <!-- Directory.Build.props is evaluated before the .NET SDK defaults Configuration, and OutputPath below needs it. -->
   <PropertyGroup>
     <Configuration Condition="'$(Configuration)' == ''">Debug</Configuration>
