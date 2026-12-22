@@ -125,21 +125,28 @@ internal class ReflectionOperationExecutor : OperationExecutorBase
                 return _efcoreVersion;
             }
 
-            Assembly? assembly = null;
-#if NET
-            assembly = DesignAssemblyPath != null
-                ? AssemblyLoadContext.LoadFromAssemblyPath(DesignAssemblyPath)
-                : AssemblyLoadContext.LoadFromAssemblyName(new AssemblyName(DesignAssemblyName));
-#else
-            assembly = DesignAssemblyPath != null
-                ? Assembly.LoadFrom(DesignAssemblyPath)
-                : Assembly.Load(DesignAssemblyName);
-#endif
-            _efcoreVersion = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+            _efcoreVersion = LoadDesignAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()
                 ?.InformationalVersion;
             return _efcoreVersion;
         }
     }
+
+    // A Prolepsis build of the Design assembly records its package ID (see eng/Prolepsis.props). Microsoft's does not.
+    public override string DesignPackageId
+        => LoadDesignAssembly().GetCustomAttributes<AssemblyMetadataAttribute>()
+                .FirstOrDefault(a => a.Key == "PackageId")?.Value
+            ?? DesignAssemblyName;
+
+    private Assembly LoadDesignAssembly()
+#if NET
+        => DesignAssemblyPath != null
+            ? AssemblyLoadContext.LoadFromAssemblyPath(DesignAssemblyPath)
+            : AssemblyLoadContext.LoadFromAssemblyName(new AssemblyName(DesignAssemblyName));
+#else
+        => DesignAssemblyPath != null
+            ? Assembly.LoadFrom(DesignAssemblyPath)
+            : Assembly.Load(DesignAssemblyName);
+#endif
 
     protected override object CreateResultHandler()
         => Activator.CreateInstance(_resultHandlerType)!;

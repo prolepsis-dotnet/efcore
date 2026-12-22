@@ -30,11 +30,6 @@ permissions:
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
   DOTNET_NOLOGO: 1
-  # The first set of packages. Add projects here as more are published.
-  PROJECTS: >-
-    src/EFCore.Abstractions/EFCore.Abstractions.csproj
-    src/EFCore.Analyzers/EFCore.Analyzers.csproj
-    src/EFCore/EFCore.csproj
 
 jobs:
   publish:
@@ -96,42 +91,51 @@ jobs:
             || { echo "::error::HEAD does not contain upstream tag v$UPSTREAM_VERSION"; exit 1; }
           echo "Commits on top of upstream v$UPSTREAM_VERSION: $(git rev-list --count "upstream-v$UPSTREAM_VERSION..HEAD")"
 
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
       - name: Build and run the unit tests
         id: tests
         shell: bash
         # A rehearsal carries on after a test failure so the pack result is visible too. A real release does not.
         continue-on-error: ${{ startsWith(github.ref_name, 'rehearse/') }}
         run: |
-          # Arcade's build.sh, unlike build.cmd, does not resolve --projects to full paths, so pass them absolute.
-          ./build.sh --configuration Release --projects "$GITHUB_WORKSPACE/test/EFCore.Tests/EFCore.Tests.csproj"
-          # The repo's own SDK: global.json pins an exact version that a runner's preinstalled dotnet may not match.
-          ./.dotnet/dotnet test test/EFCore.Tests/EFCore.Tests.csproj -c Release --no-build
+          dotnet build test/EFCore.Tests/EFCore.Tests.csproj -c Release
+          dotnet test --project test/EFCore.Tests/EFCore.Tests.csproj -c Release --no-build
 
       - name: Pack
         shell: bash
         run: |
-          for p in $PROJECTS; do
-            ./build.sh --pack --configuration Release --projects "$GITHUB_WORKSPACE/$p" \
-              "/p:ProlepsisVersion=$PROLEPSIS_VERSION" "/p:DotNetUseShippingVersions=true"
-          done
-          ls -l artifacts/packages/Release/Shipping
+          # The solution filter is the list of packages we ship.
+          dotnet pack EFCore.Prolepsis.slnf -c Release "-p:ProlepsisVersion=$PROLEPSIS_VERSION"
+          ls -l artifacts/packages/Release
 
       - name: Verify the packages
         shell: pwsh
         run: |
-          $dir = 'artifacts/packages/Release/Shipping'
+          $dir = 'artifacts/packages/Release'
           $pkgs = Get-ChildItem $dir -Filter '*.nupkg' | Where-Object Name -notlike '*.symbols.nupkg'
-          $expected = 'Abstractions', 'Analyzers', ''
-          foreach ($e in $expected) {
-            $id = if ($e) { "Prolepsis.Microsoft.EntityFrameworkCore.$e" } else { 'Prolepsis.Microsoft.EntityFrameworkCore' }
-            $name = "$id.$env:PROLEPSIS_VERSION.nupkg"
-            if (-not ($pkgs.Name -contains $name)) { throw "Missing package $name" }
-          }
-          if ($pkgs.Count -ne $expected.Count) { throw "Expected $($expected.Count) packages, found $($pkgs.Count): $($pkgs.Name -join ', ')" }
-          # The assemblies must carry the real upstream version, not Arcade's 42.42.42.42 placeholder.
+          $expected = @('Prolepsis.dotnet-ef', 'Prolepsis.Microsoft.EntityFrameworkCore') + @(
+            'Abstractions', 'Analyzers', 'Cosmos', 'Design', 'InMemory', 'Proxies', 'Relational', 'Relational.Specification.Tests',
+            'Specification.Tests', 'SqlServer', 'SqlServer.Abstractions', 'SqlServer.HierarchyId', 'SqlServer.NetTopologySuite',
+            'Sqlite', 'Sqlite.Core', 'Sqlite.NetTopologySuite', 'Tasks', 'Templates', 'Tools' |
+              ForEach-Object { "Prolepsis.Microsoft.EntityFrameworkCore.$_" })
+          $names = $expected | ForEach-Object { "$_.$env:PROLEPSIS_VERSION.nupkg" }
+          $diff = Compare-Object @($names) @($pkgs.Name)
+          if ($diff) { throw "Unexpected package set: $($diff | ForEach-Object { "$($_.InputObject) $($_.SideIndicator)" })" }
+          # The assemblies must carry the real upstream version, not a 42.42.42.42 placeholder.
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           foreach ($p in $pkgs) {
             $zip = [IO.Compression.ZipFile]::OpenRead($p.FullName)
+            # Our packages must depend on each other, never on Microsoft's EF Core packages, and on a published Microsoft.Data.Sqlite.Core.
+            $reader = [IO.StreamReader]::new(($zip.Entries | Where-Object { $_.FullName -match '^[^/]+\.nuspec$' }).Open())
+            $nuspec = [xml]$reader.ReadToEnd(); $reader.Dispose()
+            foreach ($d in $nuspec.GetElementsByTagName('dependency')) {
+              if ($d.id -like 'Microsoft.EntityFrameworkCore*') { throw "$($p.Name) depends on $($d.id)" }
+              if ($d.id -like 'Microsoft.Data.Sqlite*' -and $d.version -notlike "``[$env:UPSTREAM_VERSION,*") { throw "$($p.Name) depends on $($d.id) $($d.version)" }
+            }
             foreach ($entry in ($zip.Entries | Where-Object { $_.FullName -match '^lib/.*\.dll$' })) {
               $tmp = Join-Path $env:RUNNER_TEMP ([IO.Path]::GetRandomFileName() + '.dll')
               [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $tmp)
@@ -148,7 +152,7 @@ jobs:
         with:
           name: packages
           path: |
-            artifacts/packages/Release/Shipping/*.nupkg
+            artifacts/packages/Release/*.nupkg
           if-no-files-found: error
 
       # Trusted publishing: exchanges this run's OIDC token for a short-lived API key. The key is valid for one hour,
@@ -166,9 +170,9 @@ jobs:
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: |
-          for f in artifacts/packages/Release/Shipping/*.nupkg; do
+          for f in artifacts/packages/Release/*.nupkg; do
             case "$f" in *.symbols.nupkg) continue ;; esac
-            ./.dotnet/dotnet nuget push "$f" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
+            dotnet nuget push "$f" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
           done
 
       - name: Create the GitHub release
@@ -189,7 +193,7 @@ jobs:
             echo "Assembly names and namespaces are unchanged: reference these or the Microsoft packages, not both."
           } > "$RUNNER_TEMP/notes.md"
           FILES=()
-          for f in artifacts/packages/Release/Shipping/*.nupkg; do
+          for f in artifacts/packages/Release/*.nupkg; do
             case "$f" in *.symbols.nupkg) ;; *) FILES+=("$f") ;; esac
           done
           gh release create "$GITHUB_REF_NAME" "${FILES[@]}" \

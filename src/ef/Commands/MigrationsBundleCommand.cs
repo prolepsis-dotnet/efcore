@@ -32,6 +32,7 @@ internal partial class MigrationsBundleCommand
     protected override int Execute(string[] args)
     {
         string? version;
+        string designPackageId;
         string context;
         using (var executor = CreateExecutor(args))
         {
@@ -46,6 +47,7 @@ internal partial class MigrationsBundleCommand
                 throw new CommandException(Resources.WildcardNotSupported);
             }
 
+            designPackageId = executor.DesignPackageId;
             context = (string)executor.GetContextInfo(Context!.Value())["Type"]!;
         }
 
@@ -53,6 +55,7 @@ internal partial class MigrationsBundleCommand
 
         var projectGenerator = new BundleProjectGenerator
         {
+            DesignPackageId = designPackageId,
             Session = new Dictionary<string, object>
             {
                 ["TargetFramework"] = Framework!.Value()!,

@@ -48,14 +48,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Build
-        if: runner.os != 'Windows'
-        run: ./build.sh
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
 
       - name: Build
-        if: runner.os == 'Windows'
-        shell: cmd
-        run: build.cmd
+        run: dotnet build EFCore.slnx
 
       - name: Test
         env:
@@ -106,14 +105,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Restore
-        if: runner.os != 'Windows'
-        run: ./restore.sh
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
 
       - name: Restore
-        if: runner.os == 'Windows'
-        shell: cmd
-        run: restore.cmd
+        run: dotnet restore EFCore.slnx
 
       - name: Test on Cosmos
         run: |
@@ -169,8 +167,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
       - name: Restore
-        run: ./restore.sh
+        run: dotnet restore EFCore.slnx
 
       - name: Test on SQL Server
         env:
@@ -213,14 +216,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Restore
-        if: runner.os != 'Windows'
-        run: ./restore.sh
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
 
       - name: Restore
-        if: runner.os == 'Windows'
-        shell: cmd
-        run: restore.cmd
+        run: dotnet restore EFCore.slnx
 
       - name: Test EF Core Sqlite
         env:
@@ -263,14 +265,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Restore
-        if: runner.os != 'Windows'
-        run: ./restore.sh
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
 
       - name: Restore
-        if: runner.os == 'Windows'
-        shell: cmd
-        run: restore.cmd
+        run: dotnet restore EFCore.slnx
 
       - name: Test Microsoft.Data.Sqlite
         env:
@@ -317,8 +318,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
       - name: Restore
-        run: ./restore.sh
+        run: dotnet restore EFCore.slnx
 
       - name: Test API Baselines
         run: dotnet test test/EFCore.ApiBaseline.Tests
