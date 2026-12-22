@@ -52,6 +52,18 @@ INSERT ZeroKey VALUES (NULL)
         await context.SaveChangesAsync();
     }
 
+    public override async Task Projection_cast_between_time_types_with_same_store_type(bool async)
+    {
+        await base.Projection_cast_between_time_types_with_same_store_type(async);
+
+        AssertSql(
+            """
+SELECT [e].[Time]
+FROM [Events] AS [e]
+ORDER BY [e].[Id]
+""");
+    }
+
     #region 5456
 
     [Fact]
@@ -2704,6 +2716,25 @@ SELECT CAST([u].[Role] AS nvarchar(max))
 FROM [Users] AS [u]
 WHERE [u].[Role] = N'Admin'
 ORDER BY [u].[Id]
+""");
+    }
+
+    public override async Task Project_json_complex_collection_inside_collection_with_identity_resolution(bool async)
+    {
+        await base.Project_json_complex_collection_inside_collection_with_identity_resolution(async);
+
+        AssertSql(
+            """
+SELECT [p0].[Id], CASE
+    WHEN JSON_VALUE([c].[Content], '$.Label') IS NULL THEN CAST(1 AS bit)
+    ELSE CAST(0 AS bit)
+END, JSON_VALUE([c].[Content], '$.Label'), JSON_QUERY([c].[Content], '$.Addresses'), [c].[Id]
+FROM (
+    SELECT TOP(2) [p].[Id]
+    FROM [Parents] AS [p]
+) AS [p0]
+LEFT JOIN [Child] AS [c] ON [p0].[Id] = [c].[ParentId]
+ORDER BY [p0].[Id]
 """);
     }
 

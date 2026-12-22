@@ -20,6 +20,9 @@ namespace Microsoft.EntityFrameworkCore.Query;
 /// </remarks>
 public abstract class QueryContext
 {
+    internal static readonly bool UseOldBehavior39717 =
+        AppContext.TryGetSwitch("Microsoft.EntityFrameworkCore.Issue39717", out var enabled) && enabled;
+
     private IStateManager? _stateManager;
 
     /// <summary>
@@ -124,9 +127,17 @@ public abstract class QueryContext
 
         // An entity returned by a tracking query provably exists in the store, so an entry that is being tracked as
         // Added (e.g. a new entity whose key matches an existing row, possibly created during an Add graph traversal)
-        // must be corrected to Unchanged. Otherwise it would be re-inserted, causing a duplicate key. See #35762.
-        if (entry is { EntityState: EntityState.Added })
+        // must be corrected to Unchanged unless it replaces a deleted entry. Otherwise it would be re-inserted,
+        // causing a duplicate key. See #35762.
+        if (entry is { EntityState: EntityState.Added, SharedIdentityEntry: not { EntityState: EntityState.Deleted } })
         {
+            if (!UseOldBehavior39717
+                && entry.EntityType.FindOwnership() is { IsUnique: true })
+            {
+                // A shared row's key does not establish that an optional owned reference exists in the store.
+                return null;
+            }
+
             entry.SetEntityState(EntityState.Unchanged);
         }
 
@@ -144,8 +155,17 @@ public abstract class QueryContext
             IEntityType entityType,
             object entity,
             in ISnapshot snapshot)
+    {
         // InitializeStateManager will populate the field before calling here
-        => _stateManager!.StartTrackingFromQuery(entityType, entity, snapshot);
+        var entry = _stateManager!.StartTrackingFromQuery(entityType, entity, snapshot);
+
+        return !UseOldBehavior39717
+            && entry.EntityState == EntityState.Deleted
+            && entry.EntityType.FindOwnership() is { IsUnique: true }
+            && entry.SharedIdentityEntry is { EntityState: EntityState.Added } addedEntry
+            ? addedEntry
+            : entry;
+    }
 
     /// <summary>
     ///     This is an internal API that supports the Entity Framework Core infrastructure and not subject to
