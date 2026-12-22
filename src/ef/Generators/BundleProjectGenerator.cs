@@ -28,13 +28,25 @@ namespace Microsoft.EntityFrameworkCore.Tools.Generators
             
             #line default
             #line hidden
-            this.Write("</TargetFramework>\r\n    <PublishSingleFile>True</PublishSingleFile>\r\n    <IncludeNativeLibrariesForSelfExtract>True</IncludeNativeLibrariesForSelfExtract>\r\n    <ValidateExecutableReferencesMatchSelfContained>False</ValidateExecutableReferencesMatchSelfContained>\r\n  </PropertyGroup>\r\n\r\n  <ItemGroup>\r\n    <PackageReference Include=\"Microsoft.EntityFrameworkCore.Design\" Version=\"");
+            this.Write("</TargetFramework>\r\n    <PublishSingleFile>True</PublishSingleFile>\r\n    <IncludeNativeLibrariesForSelfExtract>True</IncludeNativeLibrariesForSelfExtract>\r\n    <ValidateExecutableReferencesMatchSelfContained>False</ValidateExecutableReferencesMatchSelfContained>\r\n  </PropertyGroup>\r\n\r\n  <ItemGroup>\r\n    <PackageReference Include=\"");
+            
+            this.Write(this.ToStringHelper.ToStringWithCulture(DesignPackageId));
+            
+            #line default
+            #line hidden
+            this.Write("\" Version=\"");
             
             this.Write(this.ToStringHelper.ToStringWithCulture(EFCoreVersion));
             
             #line default
             #line hidden
-            this.Write("\" Condition=\"'$(ManagePackageVersionsCentrally)' != 'true'\" />\r\n    <PackageReference Include=\"Microsoft.EntityFrameworkCore.Design\" Condition=\"'$(ManagePackageVersionsCentrally)' == 'true'\" />\r\n  </ItemGroup>\r\n\r\n  <ItemGroup>\r\n    <ProjectReference Include=\"");
+            this.Write("\" Condition=\"'$(ManagePackageVersionsCentrally)' != 'true'\" />\r\n    <PackageReference Include=\"");
+            
+            this.Write(this.ToStringHelper.ToStringWithCulture(DesignPackageId));
+            
+            #line default
+            #line hidden
+            this.Write("\" Condition=\"'$(ManagePackageVersionsCentrally)' == 'true'\" />\r\n  </ItemGroup>\r\n\r\n  <ItemGroup>\r\n    <ProjectReference Include=\"");
             
             this.Write(this.ToStringHelper.ToStringWithCulture(StartupProject));
             

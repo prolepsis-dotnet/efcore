@@ -66,6 +66,8 @@ internal abstract class OperationExecutorBase : IOperationExecutor
 
     public abstract string? EFCoreVersion { get; }
 
+    public abstract string DesignPackageId { get; }
+
     public virtual void Dispose()
     {
     }

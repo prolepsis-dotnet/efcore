@@ -9,11 +9,17 @@
     (Identity, OData, ...) have on Microsoft.EntityFrameworkCore, and the real Microsoft package is restored next to the project.
   -->
   <PropertyGroup>
-    <PackageId Condition="'$(PackageId)' == '' And '$(ProlepsisVersion)' != ''">Prolepsis.$(AssemblyName)</PackageId>
+    <!-- Upstream's package ID: what the project sets, or the assembly name. -->
+    <UpstreamPackageId>$(PackageId)</UpstreamPackageId>
+    <UpstreamPackageId Condition="'$(UpstreamPackageId)' == ''">$(AssemblyName)</UpstreamPackageId>
+    <!-- Microsoft.Data.Sqlite does not depend on EF Core, so it is not re-shipped: it keeps its ID and is never packed for a release. -->
+    <IsMicrosoftDataSqlite Condition="$(MSBuildProjectName.StartsWith('Microsoft.Data.Sqlite'))">true</IsMicrosoftDataSqlite>
+    <PackageId Condition="'$(ProlepsisVersion)' != '' And '$(IsMicrosoftDataSqlite)' != 'true'">Prolepsis.$(UpstreamPackageId)</PackageId>
+    <IsPackable Condition="'$(ProlepsisVersion)' != '' And '$(IsMicrosoftDataSqlite)' == 'true'">false</IsPackable>
     <!-- Authors: the MIT licence requires keeping the copyright notice (Copyright is unchanged), but the package is not by Microsoft. -->
     <Authors>Prolepsis (unofficial community fork of Microsoft's Entity Framework Core)</Authors>
     <PackageProjectUrl>https://prolepsis.oneunicorn.com</PackageProjectUrl>
-    <PackageDescription>Unofficial community build of Entity Framework Core. Not supported by Microsoft. A drop-in replacement for $(AssemblyName): reference this package or the Microsoft one, not both.</PackageDescription>
+    <PackageDescription>Unofficial community build of Entity Framework Core. Not supported by Microsoft. A drop-in replacement for $(UpstreamPackageId): reference this package or the Microsoft one, not both.</PackageDescription>
   </PropertyGroup>
 
   <!--
@@ -27,11 +33,29 @@
   </PropertyGroup>
 
   <!--
-    NuGet requires the buildTransitive/build props and targets files to be named after the package ID. The projects ship them as
-    <AssemblyName>.props, so rename them in the package. Evaluated after the project's own items, so no project file is edited.
+    `dotnet ef migrations bundle` generates a project that references the Design package, so the Design assembly records which one it is from.
   -->
-  <ItemGroup>
-    <None Update="buildTransitive\**\$(AssemblyName).props" PackagePath="buildTransitive\%(RecursiveDir)$(PackageId).props" />
-    <None Update="buildTransitive\**\$(AssemblyName).targets" PackagePath="buildTransitive\%(RecursiveDir)$(PackageId).targets" />
+  <ItemGroup Condition="'$(ProlepsisVersion)' != '' And '$(AssemblyName)' == 'Microsoft.EntityFrameworkCore.Design'">
+    <AssemblyMetadata Include="PackageId" Value="$(PackageId)" />
+  </ItemGroup>
+
+  <!--
+    Our SQLite provider depends on Microsoft's published Microsoft.Data.Sqlite.Core, so ask for the upstream version, not ours.
+  -->
+  <Target Name="UseUpstreamMicrosoftDataSqliteVersion" AfterTargets="UseExplicitPackageVersions" Condition="'$(ProlepsisVersion)' != ''">
+    <ItemGroup>
+      <_ProjectReferencesWithVersions Condition="'%(Filename)' == 'Microsoft.Data.Sqlite.Core'">
+        <ProjectVersion>[$(VersionPrefix), $(NextMajorVersion))</ProjectVersion>
+      </_ProjectReferencesWithVersions>
+    </ItemGroup>
+  </Target>
+
+  <!--
+    NuGet requires the build and buildTransitive props and targets files to be named after the package ID. The projects ship them as
+    <upstream package ID>.props, so rename them in the package. Evaluated after the project's own items, so no project file is edited.
+  -->
+  <ItemGroup Condition="'$(ProlepsisVersion)' != ''">
+    <None Update="build\**\$(UpstreamPackageId).props;buildTransitive\**\$(UpstreamPackageId).props" PackagePath="%(RelativeDir)$(PackageId).props" />
+    <None Update="build\**\$(UpstreamPackageId).targets;buildTransitive\**\$(UpstreamPackageId).targets" PackagePath="%(RelativeDir)$(PackageId).targets" />
   </ItemGroup>
 </Project>

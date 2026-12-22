@@ -14,8 +14,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="<#= EFCoreVersion #>" Condition="'$(ManagePackageVersionsCentrally)' != 'true'" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Condition="'$(ManagePackageVersionsCentrally)' == 'true'" />
+    <PackageReference Include="<#= DesignPackageId #>" Version="<#= EFCoreVersion #>" Condition="'$(ManagePackageVersionsCentrally)' != 'true'" />
+    <PackageReference Include="<#= DesignPackageId #>" Condition="'$(ManagePackageVersionsCentrally)' == 'true'" />
   </ItemGroup>
 
   <ItemGroup>
