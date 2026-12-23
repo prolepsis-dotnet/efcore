@@ -1298,7 +1298,8 @@ public class ModificationCommand : IModificationCommand, INonTrackedModification
             var shouldPropagate = entry.EntityState switch
             {
                 EntityState.Unchanged => true,
-                EntityState.Modified => !Update.ColumnModification.IsModified(entry, property),
+                EntityState.Modified => !Update.ColumnModification.IsModified(entry, property)
+                    && !IsReplacedDiscriminator(mapping, entry, property),
                 EntityState.Added => ShouldPropagateForAddedEntry(mapping, entry, property),
                 _ => false
             };
@@ -1329,6 +1330,15 @@ public class ModificationCommand : IModificationCommand, INonTrackedModification
             }
 
             return true;
+
+            // A discriminator can't be marked as modified, but when a Modified entry replaces a Deleted entry of a different type,
+            // the row still has the discriminator value of the deleted entry.
+            bool IsReplacedDiscriminator(IColumnMappingBase mapping, IUpdateEntry entry, IProperty property)
+                => entry.SharedIdentityEntry is { EntityState: EntityState.Deleted }
+                    && property == entry.EntityType.FindDiscriminatorProperty()
+                    && !mapping.Column.ProviderValueComparer.Equals(
+                        Update.ColumnModification.GetCurrentProviderValue(entry, property),
+                        _originalValue);
 
             bool ShouldPropagateForAddedEntry(IColumnMappingBase mapping, IUpdateEntry entry, IProperty property)
             {
