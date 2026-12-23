@@ -683,7 +683,13 @@ public abstract class ShapedQueryCompilingExpressionVisitor : ExpressionVisitor
                                         concreteEntityTypeVariable,
                                         instanceVariable,
                                         shadowValuesVariable)),
-                                Assign(instanceVariable, Convert(MakeMemberAccess(entryVariable!, EntityMemberInfo), returnType)),
+                                // A provider can override StartTracking to track the entity later, in which case there is no entry yet.
+                                Assign(
+                                    instanceVariable,
+                                    Condition(
+                                        Equal(entryVariable!, Default(typeof(InternalEntityEntry))),
+                                        instanceVariable,
+                                        Convert(MakeMemberAccess(entryVariable!, EntityMemberInfo), returnType))),
                                 entryVariable!))));
             }
 
