@@ -14,7 +14,8 @@
     <UpstreamPackageId Condition="'$(UpstreamPackageId)' == ''">$(AssemblyName)</UpstreamPackageId>
     <!-- Microsoft.Data.Sqlite does not depend on EF Core, so it is not re-shipped: it keeps its ID and is never packed for a release. -->
     <IsMicrosoftDataSqlite Condition="$(MSBuildProjectName.StartsWith('Microsoft.Data.Sqlite'))">true</IsMicrosoftDataSqlite>
-    <PackageId Condition="'$(ProlepsisVersion)' != '' And '$(IsMicrosoftDataSqlite)' != 'true'">Prolepsis.$(UpstreamPackageId)</PackageId>
+    <!-- Prolepsis takes the place of Microsoft in the ID, so that nobody takes the package for one of Microsoft's. An ID without it (dotnet-ef) gets the prefix. -->
+    <PackageId Condition="'$(ProlepsisVersion)' != '' And '$(IsMicrosoftDataSqlite)' != 'true'">Prolepsis.$([System.Text.RegularExpressions.Regex]::Replace('$(UpstreamPackageId)', '^Microsoft\.', ''))</PackageId>
     <IsPackable Condition="'$(ProlepsisVersion)' != '' And '$(IsMicrosoftDataSqlite)' == 'true'">false</IsPackable>
     <!-- Authors: the MIT licence requires keeping the copyright notice (Copyright is unchanged), but the package is not by Microsoft. -->
     <Authors>Prolepsis (unofficial community fork of Microsoft's Entity Framework Core)</Authors>
