@@ -1,13 +1,15 @@
+> **Unofficial.** This package is a community build of Entity Framework Core from [Prolepsis](https://prolepsis.oneunicorn.com). It is not affiliated with, endorsed by, or supported by Microsoft. Use it instead of the matching Microsoft package, not together with it.
+
 The Entity Framework Core tools help with design-time development tasks. They're primarily used to manage Migrations and to scaffold a `DbContext` and entity types by reverse engineering the schema of a database.
 
-This package, `dotnet-ef` is for cross-platform command line tooling that can be used anywhere.
+This package, `Prolepsis.dotnet-ef`, is for cross-platform command line tooling that can be used anywhere.
 
 ## Usage
 
 Install the tool package using:
 
 ```dotnetcli
-dotnet tool install --global dotnet-ef
+dotnet tool install --global Prolepsis.dotnet-ef
 ```
 
 The available commands are listed in the following table.
@@ -31,8 +33,8 @@ The available commands are listed in the following table.
 
 ## Getting started with EF Core
 
-See [Getting started with EF Core](https://learn.microsoft.com/ef/core/get-started/overview/install) for more information about EF NuGet packages, including which to install when getting started.
+See [Getting started with EF Core](https://learn.microsoft.com/ef/core/get-started/overview/install) for more information about EF NuGet packages, including which to install when getting started. That page uses Microsoft's package names: for these packages, use `Prolepsis.` in place of `Microsoft.`, and `Prolepsis.dotnet-ef` in place of `dotnet-ef`.
 
 ## Feedback
 
-If you encounter a bug or issues with this package,you can [open an Github issue](https://github.com/dotnet/efcore/issues/new/choose). For more details, see [getting support](https://github.com/dotnet/efcore/blob/main/.github/SUPPORT.md).
+If you find a bug or have a problem with this package, please [open an issue](https://github.com/prolepsis-dotnet/efcore/issues) in the Prolepsis repository. Please don't report it to Microsoft.
