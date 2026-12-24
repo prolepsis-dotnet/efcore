@@ -249,6 +249,290 @@ SET "ComplexThing_Prop1" = @p
     protected override DbContextOptionsBuilder AddNonSharedOptions(DbContextOptionsBuilder builder)
         => base.AddNonSharedOptions(builder).ConfigureWarnings(wcb => wcb.Log(SqliteEventId.CompositeKeyWithValueGeneration));
 
+    public override async Task Update_with_join_on_nullable_key(bool async)
+    {
+        await base.Update_with_join_on_nullable_key(async);
+
+        AssertExecuteUpdateSql(
+            """
+@p='New' (Size = 3)
+
+UPDATE "Blogs" AS "b"
+SET "Name" = @p
+FROM "Posts" AS "p"
+WHERE "b"."OwnerId" = "p"."AuthorId"
+""");
+    }
+
+    public override async Task Update_with_join_on_nullable_key_and_setter_from_other_table(bool async)
+    {
+        await base.Update_with_join_on_nullable_key_and_setter_from_other_table(async);
+
+        AssertExecuteUpdateSql(
+            """
+UPDATE "Blogs" AS "b"
+SET "Name" = "p"."Title"
+FROM "Posts" AS "p"
+WHERE "b"."OwnerId" = "p"."AuthorId"
+""");
+    }
+
+    public override async Task Update_with_join_on_nullable_key_when_target_is_inner(bool async)
+    {
+        await base.Update_with_join_on_nullable_key_when_target_is_inner(async);
+
+        AssertExecuteUpdateSql(
+            """
+@p='New' (Size = 3)
+
+UPDATE "Blogs" AS "b"
+SET "Name" = @p
+FROM "Posts" AS "p"
+WHERE "p"."AuthorId" = "b"."OwnerId"
+""");
+    }
+
+    public override async Task Update_with_two_joins_on_nullable_key(bool async)
+    {
+        await base.Update_with_two_joins_on_nullable_key(async);
+
+        AssertExecuteUpdateSql(
+            """
+@p='New' (Size = 3)
+
+UPDATE "Blogs" AS "b"
+SET "Name" = @p
+FROM "Posts" AS "p"
+CROSS JOIN "Posts" AS "p0"
+WHERE "b"."OwnerId" = "p"."AuthorId" AND "b"."Lang" = "p0"."Lang"
+""");
+    }
+
+    public override async Task Update_with_join_to_subquery_on_nullable_key(bool async)
+    {
+        await base.Update_with_join_to_subquery_on_nullable_key(async);
+
+        AssertExecuteUpdateSql(
+            """
+@p1='New' (Size = 3)
+@p='3'
+
+UPDATE "Blogs" AS "b"
+SET "Name" = @p1
+FROM (
+    SELECT "p"."AuthorId"
+    FROM "Posts" AS "p"
+    ORDER BY "p"."Id"
+    LIMIT @p
+) AS "p0"
+WHERE "b"."OwnerId" = "p0"."AuthorId"
+""");
+    }
+
+    public override async Task Update_with_join_and_left_join_on_nullable_keys(bool async)
+    {
+        await base.Update_with_join_and_left_join_on_nullable_keys(async);
+
+        AssertExecuteUpdateSql(
+            """
+@p='New' (Size = 3)
+
+UPDATE "Blogs" AS "b"
+SET "Name" = @p
+FROM "Posts" AS "p"
+LEFT JOIN "Posts" AS "p0" ON "p"."Lang" = "p0"."Lang"
+WHERE "b"."OwnerId" = "p"."AuthorId"
+""");
+    }
+
+    public override async Task Update_with_join_on_nullable_key_and_equality_on_nullable_columns_in_Where(bool async)
+    {
+        await base.Update_with_join_on_nullable_key_and_equality_on_nullable_columns_in_Where(async);
+
+        AssertExecuteUpdateSql(
+            """
+@p='New' (Size = 3)
+
+UPDATE "Blogs" AS "b"
+SET "Name" = @p
+FROM "Posts" AS "p"
+WHERE ("b"."Lang" = "p"."Lang" OR ("b"."Lang" IS NULL AND "p"."Lang" IS NULL)) AND "b"."OwnerId" = "p"."AuthorId"
+""");
+    }
+
+    public override async Task Update_with_left_join_on_nullable_key(bool async)
+    {
+        await base.Update_with_left_join_on_nullable_key(async);
+
+        AssertExecuteUpdateSql(
+            """
+@p='New' (Size = 3)
+
+UPDATE "Blogs" AS "b0"
+SET "Name" = @p
+FROM (
+    SELECT "b"."Id"
+    FROM "Blogs" AS "b"
+    LEFT JOIN "Posts" AS "p" ON "b"."OwnerId" = "p"."AuthorId"
+    WHERE "p"."Id" IS NOT NULL
+) AS "s"
+WHERE "b0"."Id" = "s"."Id"
+""");
+    }
+
+    public override async Task Update_with_join_on_anonymous_nullable_key(bool async)
+    {
+        await base.Update_with_join_on_anonymous_nullable_key(async);
+
+        AssertExecuteUpdateSql(
+            """
+@p='New' (Size = 3)
+
+UPDATE "Blogs" AS "b"
+SET "Name" = @p
+FROM "Posts" AS "p"
+WHERE "b"."OwnerId" = "p"."AuthorId" OR ("b"."OwnerId" IS NULL AND "p"."AuthorId" IS NULL)
+""");
+    }
+
+    public override async Task Update_with_join_on_composite_nullable_key(bool async)
+    {
+        await base.Update_with_join_on_composite_nullable_key(async);
+
+        AssertExecuteUpdateSql(
+            """
+@p='New' (Size = 3)
+
+UPDATE "Blogs" AS "b"
+SET "Name" = @p
+FROM "Posts" AS "p"
+WHERE ("b"."OwnerId" = "p"."AuthorId" OR ("b"."OwnerId" IS NULL AND "p"."AuthorId" IS NULL)) AND ("b"."Lang" = "p"."Lang" OR ("b"."Lang" IS NULL AND "p"."Lang" IS NULL))
+""");
+    }
+
+    public override async Task Update_with_join_on_composite_key_with_one_nullable_part(bool async)
+    {
+        await base.Update_with_join_on_composite_key_with_one_nullable_part(async);
+
+        AssertExecuteUpdateSql(
+            """
+@p='New' (Size = 3)
+
+UPDATE "Blogs" AS "b"
+SET "Name" = @p
+FROM "Posts" AS "p"
+WHERE ("b"."OwnerId" = "p"."AuthorId" OR ("b"."OwnerId" IS NULL AND "p"."AuthorId" IS NULL)) AND "b"."Id" = "p"."Id"
+""");
+    }
+
+    public override async Task Update_with_cross_join_and_equality_on_nullable_columns(bool async)
+    {
+        await base.Update_with_cross_join_and_equality_on_nullable_columns(async);
+
+        AssertExecuteUpdateSql(
+            """
+@p='New' (Size = 3)
+
+UPDATE "Blogs" AS "b"
+SET "Name" = @p
+FROM "Posts" AS "p"
+WHERE "b"."OwnerId" = "p"."AuthorId" OR ("b"."OwnerId" IS NULL AND "p"."AuthorId" IS NULL)
+""");
+    }
+
+    public override async Task Update_with_SelectMany_filtered_by_equality_on_nullable_columns_updates_rows_returned_by_query(bool async)
+    {
+        await base.Update_with_SelectMany_filtered_by_equality_on_nullable_columns_updates_rows_returned_by_query(async);
+
+        AssertExecuteUpdateSql(
+            """
+@p='New' (Size = 3)
+
+UPDATE "Blogs" AS "b"
+SET "Name" = @p
+FROM "Posts" AS "p"
+WHERE "b"."OwnerId" = "p"."AuthorId"
+""");
+    }
+
+    public override async Task Delete_with_join_on_nullable_key(bool async)
+    {
+        await base.Delete_with_join_on_nullable_key(async);
+
+        AssertExecuteUpdateSql(
+            """
+DELETE FROM "Blogs" AS "b"
+WHERE "b"."Id" IN (
+    SELECT "b0"."Id"
+    FROM "Blogs" AS "b0"
+    INNER JOIN "Posts" AS "p" ON "b0"."OwnerId" = "p"."AuthorId"
+)
+""");
+    }
+
+    public override async Task Update_with_join_on_anonymous_nullable_key_using_relational_nulls(bool async)
+    {
+        await base.Update_with_join_on_anonymous_nullable_key_using_relational_nulls(async);
+
+        AssertExecuteUpdateSql(
+            """
+@p='New' (Size = 3)
+
+UPDATE "Blogs" AS "b"
+SET "Name" = @p
+FROM "Posts" AS "p"
+WHERE "b"."OwnerId" = "p"."AuthorId"
+""");
+    }
+
+    public override async Task Update_with_two_joins_on_anonymous_nullable_keys_and_OR_in_Where(bool async)
+    {
+        await base.Update_with_two_joins_on_anonymous_nullable_keys_and_OR_in_Where(async);
+
+        AssertExecuteUpdateSql(
+            """
+@p='New' (Size = 3)
+
+UPDATE "Blogs" AS "b"
+SET "Name" = @p
+FROM "Posts" AS "p"
+CROSS JOIN "Posts" AS "p0"
+WHERE ("b"."Id" = 2 OR "b"."OwnerId" = 30) AND ("b"."OwnerId" = "p"."AuthorId" OR ("b"."OwnerId" IS NULL AND "p"."AuthorId" IS NULL)) AND ("b"."Lang" = "p0"."Lang" OR ("b"."Lang" IS NULL AND "p0"."Lang" IS NULL))
+""");
+    }
+
+    public override async Task Update_with_unused_join_to_required_principal_and_uncorrelated_left_join(bool async)
+    {
+        await base.Update_with_unused_join_to_required_principal_and_uncorrelated_left_join(async);
+
+        AssertExecuteUpdateSql(
+            """
+@value='10' (Nullable = true)
+
+UPDATE "Posts" AS "p"
+SET "Title" = COALESCE("s"."Name", 'New')
+FROM "Blogs" AS "b"
+LEFT JOIN "Settings" AS "s" ON @value = "s"."Value"
+WHERE "p"."BlogId" = "b"."Id"
+""");
+    }
+
+    public override async Task Update_main_table_in_entity_with_entity_splitting_and_uncorrelated_left_join(bool async)
+    {
+        await base.Update_main_table_in_entity_with_entity_splitting_and_uncorrelated_left_join(async);
+
+        AssertSql(
+            """
+@title='SomeOwner' (Size = 9)
+
+UPDATE "Blogs" AS "b"
+SET "CreationTimestamp" = '2020-01-01 00:00:00'
+FROM "BlogsPart1" AS "b0"
+LEFT JOIN "Owner" AS "o" ON @title = "o"."Title"
+WHERE "b"."Id" = "b0"."Id"
+""");
+    }
+
     private void AssertSql(params string[] expected)
         => TestSqlLoggerFactory.AssertBaseline(expected);
 

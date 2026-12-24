@@ -94,41 +94,30 @@ public class SqliteQueryableMethodTranslatingExpressionVisitor : RelationalQuery
     {
         var updateExpression = base.TranslateExecuteUpdate(source, setters);
 
-        // SQLite doesn't support referencing the UPDATE target table alias in JOIN ON clauses.
-        // Detect such joins and replace them with cross joins, lifting their predicates to WHERE.
+        // SQLite doesn't support referencing the UPDATE target table alias in JOIN ON clauses. SqliteQuerySqlGenerator lifts the predicates
+        // of such joins to WHERE, but until then the joins must not be pruned: the table after the target must stay an inner or cross join,
+        // since the target itself isn't part of the FROM clause, and e.g. a left join can't come first there.
         var selectExpression = updateExpression.SelectExpression;
-        if (selectExpression.Tables.Count <= 1)
-        {
-            return updateExpression;
-        }
+        List<TableExpressionBase>? tables = null;
 
-        var targetAlias = updateExpression.Table.Alias;
-        var tables = selectExpression.Tables.ToList();
-        var predicate = selectExpression.Predicate;
-        var changed = false;
-
-        for (var i = 0; i < tables.Count; i++)
+        for (var i = 0; i < selectExpression.Tables.Count; i++)
         {
-            if (tables[i] is InnerJoinExpression innerJoin
-                && ContainsTargetReference(innerJoin.JoinPredicate, targetAlias))
+            if (selectExpression.Tables[i] is InnerJoinExpression { IsPrunable: true } innerJoin
+                && SqliteQuerySqlGenerator.ContainsTargetReference(innerJoin.JoinPredicate, updateExpression.Table.Alias))
             {
-                predicate = predicate == null
-                    ? innerJoin.JoinPredicate
-                    : _sqlExpressionFactory.AndAlso(predicate, innerJoin.JoinPredicate);
-
-                tables[i] = new CrossJoinExpression(innerJoin.Table);
-                changed = true;
+                tables ??= selectExpression.Tables.ToList();
+                tables[i] = new InnerJoinExpression(innerJoin.Table, innerJoin.JoinPredicate);
             }
         }
 
-        if (!changed)
+        if (tables is null)
         {
             return updateExpression;
         }
 
         var newSelect = selectExpression.Update(
             tables,
-            predicate,
+            selectExpression.Predicate,
             selectExpression.GroupBy,
             selectExpression.Having,
             selectExpression.Projection,
@@ -137,35 +126,6 @@ public class SqliteQueryableMethodTranslatingExpressionVisitor : RelationalQuery
             selectExpression.Limit);
 
         return updateExpression.Update(newSelect, updateExpression.ColumnValueSetters);
-
-        static bool ContainsTargetReference(SqlExpression expression, string targetAlias)
-        {
-            var visitor = new TargetReferenceCheckingVisitor(targetAlias);
-            visitor.Visit(expression);
-            return visitor.Found;
-        }
-    }
-
-    private sealed class TargetReferenceCheckingVisitor(string targetAlias) : ExpressionVisitor
-    {
-        public bool Found { get; private set; }
-
-        [return: NotNullIfNotNull(nameof(node))]
-        public override Expression? Visit(Expression? node)
-        {
-            if (Found)
-            {
-                return node;
-            }
-
-            if (node is ColumnExpression col && col.TableAlias == targetAlias)
-            {
-                Found = true;
-                return node;
-            }
-
-            return base.Visit(node);
-        }
     }
 
     /// <summary>
