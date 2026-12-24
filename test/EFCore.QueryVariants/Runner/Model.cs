@@ -191,6 +191,13 @@ public record Row<TA, TB>(TA A, TB B) : IRow
         => [A, B];
 }
 
+/// <summary>The result of a left join: <see cref="B" /> is null when there is no match.</summary>
+public record OptionalRow<TA, TB>(TA A, TB? B) : IRow
+{
+    public object?[] Values
+        => [A, B];
+}
+
 public record Row<TA, TB, TC>(TA A, TB B, TC C) : IRow
 {
     public object?[] Values

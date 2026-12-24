@@ -47,13 +47,14 @@ public static class Seeds
             4 => typeof(Row<,,,>),
             _ => throw new ArgumentException($"A row can't have {values.Count} values.")
         };
-        var type = definition.MakeGenericType(values.Select(v => v.Type).ToArray());
+        return NewRow(definition.MakeGenericType(values.Select(v => v.Type).ToArray()), values);
+    }
 
-        return Expression.New(
+    public static NewExpression NewRow(Type type, IReadOnlyList<Expression> values)
+        => Expression.New(
             type.GetConstructors().Single(c => c.GetParameters().Length == values.Count),
             values,
             "ABCD"[..values.Count].Select(name => (MemberInfo)type.GetProperty(name.ToString())!));
-    }
 
     private static Expression<Func<IQueryable<Ticket>, IQueryable>> Seed(Expression<Func<IQueryable<Ticket>, IQueryable>> query)
         => (Expression<Func<IQueryable<Ticket>, IQueryable>>)NameRowMembers(query);

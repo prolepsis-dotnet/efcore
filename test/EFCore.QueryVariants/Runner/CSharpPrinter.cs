@@ -52,7 +52,9 @@ public static class CSharpPrinter
                 case MemberExpression { Expression: { } instance } member:
                     return ($"{Print(instance, Primary)}.{member.Member.Name}", Primary);
                 case LambdaExpression lambda:
-                    return ($"{lambda.Parameters.Single().Name} => {Print(lambda.Body)}", Lowest);
+                    return (
+                        (lambda.Parameters is [var single] ? single.Name : $"({string.Join(", ", lambda.Parameters.Select(p => p.Name))})")
+                        + $" => {Print(lambda.Body)}", Lowest);
                 case UnaryExpression { NodeType: ExpressionType.Quote } quote:
                     return PrintNode(quote.Operand);
                 case UnaryExpression { NodeType: ExpressionType.Not } not when not.Type == typeof(bool):

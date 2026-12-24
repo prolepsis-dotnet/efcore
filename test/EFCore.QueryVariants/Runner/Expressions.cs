@@ -1,6 +1,7 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Linq.Expressions;
@@ -54,12 +55,18 @@ public class Expressions(Random random)
         => Pick(Scalars(root).Where(s => types.Length == 0 || types.Contains(s.Type)).ToList());
 
     public static IEnumerable<Expression> Scalars(Expression root)
-        => typeof(IRow).IsAssignableFrom(root.Type)
-            ? root.Type.GetProperties().Where(p => IsScalar(p.PropertyType)).Select(p => Expression.Property(root, p))
-            : References(root, isOptional: false, depth: 2).SelectMany(
+        => RowValues(root).Concat(
+            References(root, isOptional: false, depth: 2).SelectMany(
                 r => r.Path.Type.GetProperties()
                     .Where(p => IsScalar(p.PropertyType) && p.Name != nameof(Order.Hidden))
-                    .Select(p => r.IsOptional ? MakeNullable(Expression.Property(r.Path, p)) : Expression.Property(r.Path, p)));
+                    .Select(p => r.IsOptional ? MakeNullable(Expression.Property(r.Path, p)) : Expression.Property(r.Path, p))));
+
+    // The values in a row, and in the rows inside of it.
+    private static IEnumerable<Expression> RowValues(Expression root)
+        => typeof(IRow).IsAssignableFrom(root.Type)
+            ? root.Type.GetProperties().Select(p => Expression.Property(root, p))
+                .SelectMany(p => IsScalar(p.Type) ? [p] : RowValues(p))
+            : [];
 
     public Expression Int(Expression root, int depth)
     {
@@ -440,23 +447,40 @@ public class Expressions(Random random)
     private static Expression ToInt(Expression expression)
         => expression.Type == typeof(int) ? expression : Expression.Coalesce(expression, Expression.Constant(-1));
 
+    /// <summary>The entities that can be reached: the root itself or the ones in a row, and what they refer to.</summary>
     private static IEnumerable<(Expression Path, bool IsOptional)> References(Expression root, bool isOptional, int depth)
     {
-        yield return (root, isOptional);
-        if (depth > 0)
+        var isRow = typeof(IRow).IsAssignableFrom(root.Type);
+        if (!isRow)
         {
-            foreach (var property in root.Type.GetProperties().Where(p => HelpDesk.IsEntity(p.PropertyType)))
+            yield return (root, isOptional);
+        }
+
+        if (depth > 0 || isRow)
+        {
+            foreach (var property in root.Type.GetProperties()
+                         .Where(p => HelpDesk.IsEntity(p.PropertyType) || isRow && typeof(IRow).IsAssignableFrom(p.PropertyType)))
             {
-                // NullabilityInfoContext can't be shared between threads.
-                var isNullable = OptionalReferences.GetOrAdd(
-                    property, p => new NullabilityInfoContext().Create(p).ReadState == NullabilityState.Nullable);
-                foreach (var nested in References(Expression.Property(root, property), isOptional || isNullable, depth - 1))
+                foreach (var nested in References(
+                             Expression.Property(root, property), isOptional || IsOptional(property), isRow ? depth : depth - 1))
                 {
                     yield return nested;
                 }
             }
         }
     }
+
+    /// <summary>Whether an entity can be missing: the inner side of a left join, an optional reference, or anything that is read from one.</summary>
+    public static bool IsOptional(Expression path)
+        => path is MemberExpression { Expression: { } instance, Member: PropertyInfo property }
+            && HelpDesk.IsEntity(property.PropertyType)
+            && (IsOptional(property) || IsOptional(instance));
+
+    private static bool IsOptional(PropertyInfo property)
+        => property.DeclaringType is { IsGenericType: true } type
+            ? type.GetGenericTypeDefinition() == typeof(OptionalRow<,>) && property.Name == nameof(OptionalRow<,>.B)
+            // NullabilityInfoContext can't be shared between threads.
+            : OptionalReferences.GetOrAdd(property, p => new NullabilityInfoContext().Create(p).ReadState == NullabilityState.Nullable);
 
     private Expression? Collection(Expression root)
     {
@@ -475,8 +499,9 @@ public class Expressions(Random random)
     private Expression Constant(Type type)
         => Expression.Constant(Value(type), type);
 
-    private static Type Element(Expression sequence)
-        => sequence.Type.GetGenericArguments()[^1];
+    public static Type Element(Expression sequence)
+        => !typeof(IEnumerable).IsAssignableFrom(sequence.Type) ? throw new ArgumentException($"{sequence} has no elements.")
+            : sequence.Type.IsArray ? sequence.Type.GetElementType()! : sequence.Type.GetGenericArguments()[^1];
 
     private static Expression Call(string method, Type[] types, params Expression[] arguments)
         => Expression.Call(GetOperators(arguments[0]), method, types, arguments);

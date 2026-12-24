@@ -139,13 +139,18 @@ public static class Mutators
     {
         var index = PickIndex(chain, expressions);
         var element = expressions.Parameter(chain.ElementTypes[index]);
-        var keys = Expressions.Supports(element.Type) ? chain.GetUniqueValues(index, element).ToList() : [];
-        return keys.Count == 0
-            ? null
-            : chain.Insert(
-                index,
-                new Step(expressions.Pick("OrderBy", "OrderByDescending"), [Expression.Lambda(expressions.Pick(keys), element)]),
-                new Step(expressions.Pick("Skip", "Take"), [Expression.Constant(expressions.Pick(1, 2, 9))]));
+        var keys = Expressions.Supports(element.Type) ? chain.GetKeys(index, element).ToList() : [];
+        if (keys.Count == 0)
+        {
+            return null;
+        }
+
+        var orderings = expressions.Pick(keys).Select(
+            (value, i) => new Step(
+                i == 0 ? expressions.Pick("OrderBy", "OrderByDescending") : expressions.Pick("ThenBy", "ThenByDescending"),
+                [Expression.Lambda(value, element)]));
+        return chain.Insert(
+            index, [.. orderings, new Step(expressions.Pick("Skip", "Take"), [Expression.Constant(expressions.Pick(1, 2, 9))])]);
     }
 
     private static QueryChain? AddDistinct(QueryChain chain, Expressions expressions)

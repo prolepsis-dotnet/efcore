@@ -166,7 +166,8 @@ public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
 
         return node.Update(
             node.Object == null ? null : Coerce(Visit(node.Object), node.Object.Type),
-            node.Arguments.Select(a => a is LambdaExpression or { NodeType: ExpressionType.Quote } ? Visit(a) : Coerce(Visit(a), a.Type)));
+            node.Arguments.Select(
+                a => a is LambdaExpression or { NodeType: ExpressionType.Quote } || IsOnTable(a) ? Visit(a) : Coerce(Visit(a), a.Type)));
     }
 
     public static LambdaExpression Unquote(Expression expression)
