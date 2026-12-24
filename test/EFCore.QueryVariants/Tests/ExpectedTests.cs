@@ -7,7 +7,8 @@ namespace Microsoft.EntityFrameworkCore.QueryVariants;
 
 public class ExpectedTests
 {
-    private static readonly List<Ticket> Tickets = Data.Graph(ModelKind.Plain);
+    private static readonly Graph Graph = Data.Graph(ModelKind.Plain);
+    private static readonly List<Ticket> Tickets = Graph.Tickets;
 
     [Fact]
     public void Reading_through_a_null_reference_gives_null()
@@ -71,7 +72,7 @@ public class ExpectedTests
 
     private static List<T> Run<T>(Expression<Func<IQueryable<Ticket>, IQueryable<T>>> query)
     {
-        var body = new Expected(query.Parameters[0], Tickets).Visit(query.Body);
+        var body = new Expected(query.Parameters[0], Graph).Visit(query.Body);
         return Tickets.AsQueryable().Provider.CreateQuery<T>(body).ToList();
     }
 }

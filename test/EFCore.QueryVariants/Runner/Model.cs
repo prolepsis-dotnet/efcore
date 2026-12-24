@@ -110,6 +110,27 @@ public class HelpDesk(ModelKind kind, Action<DbContextOptionsBuilder> configure)
     public DbSet<Ticket> Tickets
         => Set<Ticket>();
 
+    public DbSet<Order> Orders
+        => Set<Order>();
+
+    public DbSet<Region> Regions
+        => Set<Region>();
+
+    public DbSet<Line> Lines
+        => Set<Line>();
+
+    public DbSet<Agent> Agents
+        => Set<Agent>();
+
+    public DbSet<Skill> Skills
+        => Set<Skill>();
+
+    public DbSet<Comment> Comments
+        => Set<Comment>();
+
+    /// <summary>All entity types except the one that queries start with.</summary>
+    public static IReadOnlyList<Type> OtherTypes { get; } = EntityTypes[1..];
+
     public static bool IsEntity(Type type)
         => EntityTypes.Contains(type);
 

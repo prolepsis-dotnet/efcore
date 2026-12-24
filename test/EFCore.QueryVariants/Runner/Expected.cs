@@ -9,13 +9,13 @@ namespace Microsoft.EntityFrameworkCore.QueryVariants;
 ///     Rewrites a query to run on objects in memory. Reading through a null reference gives null, as it does in SQL, and a collection of a
 ///     null reference is empty.
 /// </summary>
-public class Expected(ParameterExpression root, List<Ticket> data) : ExpressionVisitor
+public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
 {
     // Values read through a reference have the nullable type here, so the type of a visited expression can differ from the original one.
     // Every method below either handles that or converts back.
 
     protected override Expression VisitParameter(ParameterExpression node)
-        => node == root ? Expression.Constant(data.AsQueryable()) : node;
+        => node == root ? Expression.Constant(data.Tickets.AsQueryable()) : node;
 
     protected override Expression VisitMember(MemberExpression node)
     {
@@ -104,6 +104,21 @@ public class Expected(ParameterExpression root, List<Ticket> data) : ExpressionV
             return Visit(node.Arguments[0]);
         }
 
+        if (node.Method.DeclaringType == typeof(Tables))
+        {
+            var type = node.Method.GetGenericArguments()[0];
+            return Expression.Constant(data.All(type), typeof(IEnumerable<>).MakeGenericType(type));
+        }
+
+        if (node.Method.DeclaringType == typeof(Queryable) && IsOnTable(node))
+        {
+            // A subquery on a table. As a query of its own, it would be compiled again for each row of the outer query.
+            return Visit(
+                Expression.Call(
+                    typeof(Enumerable), node.Method.Name, node.Method.GetGenericArguments(),
+                    [Visit(node.Arguments[0]), .. node.Arguments.Skip(1).Select(a => a is UnaryExpression { NodeType: ExpressionType.Quote } ? Unquote(a) : a)]));
+        }
+
         if (node.Method.Name is "OrderBy" or "OrderByDescending" or "ThenBy" or "ThenByDescending")
         {
             // Order by the nullable value. Converting it back would order null as zero.
@@ -156,6 +171,10 @@ public class Expected(ParameterExpression root, List<Ticket> data) : ExpressionV
 
     public static LambdaExpression Unquote(Expression expression)
         => (LambdaExpression)(expression is UnaryExpression { NodeType: ExpressionType.Quote } quote ? quote.Operand : expression);
+
+    private static bool IsOnTable(Expression query)
+        => query is MethodCallExpression call
+            && (call.Method.DeclaringType == typeof(Tables) || call.Method.DeclaringType == typeof(Queryable) && IsOnTable(call.Arguments[0]));
 
     private static bool IsList(Type type)
         => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>);

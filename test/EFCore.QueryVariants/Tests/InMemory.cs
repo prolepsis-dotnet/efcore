@@ -7,6 +7,6 @@ namespace Microsoft.EntityFrameworkCore.QueryVariants;
 
 internal static class InMemory
 {
-    public static List<object?> Run(Expression body, ParameterExpression root, List<Ticket> tickets)
-        => tickets.AsQueryable().Provider.CreateQuery(new Expected(root, tickets).Visit(body)).Cast<object?>().ToList();
+    public static List<object?> Run(Expression body, ParameterExpression root, Graph graph)
+        => graph.Tickets.AsQueryable().Provider.CreateQuery(new Expected(root, graph).Visit(body)).Cast<object?>().ToList();
 }

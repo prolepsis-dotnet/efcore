@@ -8,10 +8,17 @@
   },
   {
     "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/74",
-    "Error": null,
+    "Error": "Operand data type NULL is invalid for count operator",
     "CSharp": null,
-    "Sql": "COUNT\\(NULL\\)",
+    "Sql": null,
     "Database": "sqlserver"
+  },
+  {
+    "Issue": "https://redirect.github.com/dotnet/efcore/issues/39801",
+    "Error": "misuse of aggregate|An aggregate may not appear in the WHERE clause",
+    "CSharp": "GroupBy.*\\.(Skip|Take)\\(.*\\.(Where|OrderBy|OrderByDescending)\\(",
+    "Sql": null,
+    "Database": null
   },
   {
     "Issue": "https://redirect.github.com/dotnet/efcore/issues/39759",

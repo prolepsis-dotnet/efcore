@@ -1,6 +1,7 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.Collections;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.RegularExpressions;
@@ -42,13 +43,18 @@ public class GeneratorTests
     [Theory, MemberData(nameof(SeedNames))]
     public void Results_do_not_depend_on_the_order_of_the_rows(string seed)
     {
-        var tickets = Data.Graph(ModelKind.Plain);
-        var reversed = Enumerable.Reverse(Data.Graph(ModelKind.Plain)).ToList();
+        var graph = Data.Graph(ModelKind.Plain);
+        var reversed = Data.Graph(ModelKind.Plain);
+        reversed.Tickets.Reverse();
+        foreach (var type in HelpDesk.OtherTypes)
+        {
+            ArrayList.Adapter(reversed.All(type)).Reverse();
+        }
 
         Assert.All(
             Variants[seed],
             v => Assert.Equal(
-                InMemory.Run(v.Body, v.Root, tickets).Select(Describe).Order(StringComparer.Ordinal),
+                InMemory.Run(v.Body, v.Root, graph).Select(Describe).Order(StringComparer.Ordinal),
                 InMemory.Run(v.Body, v.Root, reversed).Select(Describe).Order(StringComparer.Ordinal)));
 
         static string Describe(object? item)
@@ -84,11 +90,21 @@ public class GeneratorTests
 
     private sealed class NestedOrderingChecker : ExpressionVisitor
     {
+        private int _depth;
+
+        protected override Expression VisitLambda<T>(Expression<T> node)
+        {
+            _depth++;
+            base.VisitLambda(node);
+            _depth--;
+            return node;
+        }
+
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
-            if (node.Method.DeclaringType == typeof(Enumerable) && node.Method.Name.StartsWith("OrderBy"))
+            if (_depth > 0 && node.Method.Name.StartsWith("OrderBy"))
             {
-                Assert.Equal(nameof(Ticket.Id), Assert.IsAssignableFrom<MemberExpression>(((LambdaExpression)node.Arguments[1]).Body).Member.Name);
+                Assert.Equal(nameof(Ticket.Id), Assert.IsAssignableFrom<MemberExpression>(Expected.Unquote(node.Arguments[1]).Body).Member.Name);
             }
 
             return base.VisitMethodCall(node);

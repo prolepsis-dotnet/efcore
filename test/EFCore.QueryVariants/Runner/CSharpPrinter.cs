@@ -69,6 +69,8 @@ public static class CSharpPrinter
                     return ($"new {{ {string.Join(", ", row.Arguments.Select((a, i) => $"{"ABCD"[i]} = {Print(a)}"))} }}", Primary);
                 case NewArrayExpression { NodeType: ExpressionType.NewArrayInit } array:
                     return (Array(array.Type.GetElementType()!, array.Expressions.Select(e => Print(WithoutConversion(e)))), Primary);
+                case MethodCallExpression { Method: { DeclaringType: var type } method } when type == typeof(Tables):
+                    return ($"db.{method.GetGenericArguments()[0].Name}s", Primary);
                 case MethodCallExpression { Method: { DeclaringType: var type, Name: var name } } call when type == typeof(Values):
                     return ($"EF.{(name == nameof(Values.AsConstant) ? "Constant" : "Parameter")}({Print(call.Arguments[0])})", Primary);
                 case MethodCallExpression { Object: { } instance } call:

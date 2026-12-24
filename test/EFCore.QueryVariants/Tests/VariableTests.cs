@@ -127,7 +127,8 @@ public class VariableTests
      InlineData(@"= new \w+\??\[\] \{ [^,}]+, [^,}]+, [^,}]+ \}"), InlineData(@"Range\(0, 2500\)"), // the counts
      InlineData(@"= new \w+\??\[\] \{[^}]*null[^}]*\}"),
      InlineData(@"\.Contains\([^)]*\?"), InlineData(@"p\d\.Any\(\w+ => "), InlineData(@"EF\.Constant\(p"), InlineData(@"EF\.Parameter\("),
-     InlineData(@"p\d == null \|\| ")]
+     InlineData(@"p\d == null \|\| "),
+     InlineData(@"new int\??\[\] \{ [^}]*\bp\d[^}]*\}\.Contains\("), InlineData(@"new int\??\[\] \{ [^}]*\b[a-z]\d*\.[^}]*\}\.Contains\(")]
     public void Every_list_shape_is_generated(string pattern)
     {
         var count = Generated.Count(text => Regex.IsMatch(text, pattern));

@@ -24,13 +24,13 @@ public class ModelTests
             .Include(t => t.Comments).ThenInclude(c => c.Author)
             .AsSplitQuery().ToList();
 
-        Assert.Equal(Data.Graph(kind).Select(Describe).Order(), actual.Select(Describe).Order());
+        Assert.Equal(Data.Graph(kind).Tickets.Select(Describe).Order(), actual.Select(Describe).Order());
     }
 
     [Fact]
     public void Data_has_the_awkward_cases()
     {
-        var tickets = Data.Graph(ModelKind.Plain);
+        var tickets = Data.Graph(ModelKind.Plain).Tickets;
 
         Assert.Contains(tickets, t => t.Order == null);
         Assert.Contains(tickets, t => t.Order is { Region: null });
@@ -44,8 +44,8 @@ public class ModelTests
     [Fact]
     public void Filters_hide_something()
     {
-        var plain = Data.Graph(ModelKind.Plain);
-        var filtered = Data.Graph(ModelKind.Filtered);
+        var plain = Data.Graph(ModelKind.Plain).Tickets;
+        var filtered = Data.Graph(ModelKind.Filtered).Tickets;
 
         Assert.True(filtered.Count(t => t.Order == null) > plain.Count(t => t.Order == null));
         Assert.True(filtered.Sum(t => t.Comments.Count) < plain.Sum(t => t.Comments.Count));

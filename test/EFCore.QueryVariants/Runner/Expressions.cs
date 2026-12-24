@@ -63,6 +63,11 @@ public class Expressions(Random random)
 
     public Expression Int(Expression root, int depth)
     {
+        if (depth > 0 && OneIn(6))
+        {
+            return Subquery(root, typeof(int));
+        }
+
         var collection = Collection(root);
         return random.Next(collection == null ? 3 : 6) switch
         {
@@ -78,7 +83,8 @@ public class Expressions(Random random)
     }
 
     public Expression NullableInt(Expression root)
-        => Collection(root) is { } collection && OneIn(3)
+        => OneIn(6) ? Subquery(root, typeof(int?))
+            : Collection(root) is { } collection && OneIn(3)
             ? Call(Pick("Max", "Min"), collection, x => MakeNullable(Scalar(x, typeof(int))))
             : MakeNullable(Scalar(root, typeof(int), typeof(int?)));
 
@@ -94,6 +100,11 @@ public class Expressions(Random random)
         if (typeof(IRow).IsAssignableFrom(root.Type))
         {
             return Scalars(root).Any() ? Compare(Scalar(root)) : Expression.Constant(true);
+        }
+
+        if (depth > 0 && OneIn(6))
+        {
+            return Subquery(root, typeof(bool));
         }
 
         var collection = Collection(root);
@@ -175,13 +186,29 @@ public class Expressions(Random random)
             return canBeNull ? MakeNullable(operand) : operand;
         }
 
+        // Values of the same element, which EF Core can't tell apart from the others in the list.
+        List<Expression> Columns()
+        {
+            var root = value;
+            while (root is UnaryExpression or MemberExpression { Expression: not null })
+            {
+                root = root is UnaryExpression unary ? unary.Operand : ((MemberExpression)root).Expression!;
+            }
+
+            return root is ParameterExpression && type != typeof(Channel)
+                ? Scalars(root).Where(s => s.Type == type || s.Type == value.Type).ToList()
+                : [];
+        }
+
         IEnumerable<Expression> List()
         {
             for (var i = 0; i < 2; i++)
             {
-                yield return canBeNull && OneIn(5)
-                    ? Expression.Constant(null, value.Type)
-                    : value.Type == type ? Constant(type) : Expression.Convert(Constant(type), value.Type);
+                var item = canBeNull && OneIn(5) ? Expression.Constant(null, value.Type)
+                    : OneIn(5) ? Variable(Value(type), type)
+                    : OneIn(5) && Columns() is [_, ..] columns ? Pick(columns)
+                    : Constant(type);
+                yield return item.Type == value.Type ? item : Expression.Convert(item, value.Type);
             }
         }
     }
@@ -306,10 +333,73 @@ public class Expressions(Random random)
             typeof(Values), value is ConstantExpression ? nameof(Values.AsParameter) : Pick(nameof(Values.AsConstant), nameof(Values.AsParameter)),
             [value.Type], value);
 
+    // ---- Other tables ----
+
+    /// <summary>
+    ///     A subquery on another table, with a condition that compares a value of its rows with one of the element, or with the key of the
+    ///     group. The type is that of the result: int, int? or bool.
+    /// </summary>
+    public Expression Subquery(Expression root, Type type)
+    {
+        var table = Expression.Call(typeof(Tables), nameof(Tables.All), [Pick(HelpDesk.OtherTypes)]);
+        if (type == typeof(int))
+        {
+            return Call("Count", table, Matches);
+        }
+
+        if (type == typeof(bool))
+        {
+            return Call("Any", table, Matches);
+        }
+
+        var rows = Call("Where", table, Matches);
+        return OneIn(2)
+            ? Call(Pick("Max", "Min"), rows, NullableScalar)
+            : Call("FirstOrDefault", [typeof(int?)], Call("Select", Call("OrderBy", rows, r => Expression.Property(r, "Id")), NullableScalar));
+
+        Expression NullableScalar(ParameterExpression row)
+            => MakeNullable(Scalar(row, typeof(int), typeof(int?)));
+
+        Expression Matches(ParameterExpression row)
+        {
+            var pairs = (from inner in Scalars(row).Where(CanMatch)
+                         from outer in OuterValues().Where(CanMatch)
+                         where (Nullable.GetUnderlyingType(inner.Type) ?? inner.Type) == (Nullable.GetUnderlyingType(outer.Type) ?? outer.Type)
+                         select (inner, outer)).ToList();
+            if (pairs.Count == 0)
+            {
+                return Compare(Scalar(row));
+            }
+
+            var (left, right) = Pick(pairs);
+            return OneIn(4) ? Expression.AndAlso(AreEqual(left, right), Compare(Scalar(row))) : AreEqual(left, right);
+        }
+
+        IEnumerable<Expression> OuterValues()
+        {
+            if (!IsGrouping(root.Type))
+            {
+                return Scalars(root);
+            }
+
+            var key = Expression.Property(root, "Key");
+            return IsScalar(key.Type) ? [key] : typeof(IRow).IsAssignableFrom(key.Type) ? Scalars(key) : [];
+        }
+
+        // EF Core doesn't support comparing two columns that are stored in different ways.
+        static bool CanMatch(Expression value)
+            => (Nullable.GetUnderlyingType(value.Type) ?? value.Type) is var t && t != typeof(bool) && t != typeof(Channel);
+    }
+
     // ---- Aggregates ----
 
     public Expression Aggregate(ParameterExpression grouping)
     {
+        if (OneIn(6))
+        {
+            return Subquery(grouping, Pick(typeof(int), typeof(int?), typeof(bool)));
+        }
+
         Expression source = OneIn(4) ? Call("Where", grouping, t => Bool(t, 1)) : grouping;
         switch (random.Next(11))
         {
@@ -389,13 +479,17 @@ public class Expressions(Random random)
         => sequence.Type.GetGenericArguments()[^1];
 
     private static Expression Call(string method, Type[] types, params Expression[] arguments)
-        => Expression.Call(typeof(Enumerable), method, types, arguments);
+        => Expression.Call(GetOperators(arguments[0]), method, types, arguments);
+
+    // On a table, the compiler takes the operators for queries.
+    private static Type GetOperators(Expression source)
+        => typeof(IQueryable).IsAssignableFrom(source.Type) ? typeof(Queryable) : typeof(Enumerable);
 
     private Expression Call(string method, Expression source, Func<ParameterExpression, Expression> body)
     {
         var parameter = Parameter(Element(source));
         var lambda = Expression.Lambda(body(parameter), parameter);
-        Type[] types = method is "Select" or "OrderBy" ? [parameter.Type, lambda.ReturnType] : [parameter.Type];
-        return Expression.Call(typeof(Enumerable), method, types, source, lambda);
+        Type[] types = method is "Select" or "OrderBy" || method is "Max" or "Min" && source.Type.IsAssignableTo(typeof(IQueryable)) ? [parameter.Type, lambda.ReturnType] : [parameter.Type];
+        return Expression.Call(GetOperators(source), method, types, source, lambda);
     }
 }

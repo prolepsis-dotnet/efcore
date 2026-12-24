@@ -1,7 +1,22 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.Collections;
+
 namespace Microsoft.EntityFrameworkCore.QueryVariants;
+
+/// <summary>The visible rows of each table, as objects that refer to each other.</summary>
+public class Graph(IReadOnlyDictionary<Type, IList> tables)
+{
+    public List<Ticket> Tickets
+        => All<Ticket>();
+
+    public List<T> All<T>()
+        => (List<T>)tables[typeof(T)];
+
+    public IList All(Type type)
+        => tables[type];
+}
 
 /// <summary>
 ///     The rows, as an object graph. They are chosen so that a wrong query gives a wrong answer: nulls, empty collections, duplicate values,
@@ -14,7 +29,7 @@ public static class Data
     /// <summary>
     ///     What a query should see. For <see cref="ModelKind.Filtered" />, a reference to a hidden row is null and hidden children are missing.
     /// </summary>
-    public static List<Ticket> Graph(ModelKind kind)
+    public static Graph Graph(ModelKind kind)
     {
         var regions = new[] { new Region { Id = 1, Name = "north" }, new Region { Id = 2, Name = "south" } };
         var agents = new[]
@@ -74,6 +89,18 @@ public static class Data
                 };
             }).ToList();
 
+        // The tables, before a filter changes a navigation: a row can be visible when the row that refers to it is hidden.
+        var tables = new Dictionary<Type, IList>
+        {
+            [typeof(Ticket)] = tickets,
+            [typeof(Order)] = orders.Where(o => kind != ModelKind.Filtered || !o.Hidden).ToList(),
+            [typeof(Region)] = regions.ToList(),
+            [typeof(Line)] = orders.SelectMany(o => o.Lines).Where(l => kind != ModelKind.Filtered || l.Quantity != HiddenQuantity).ToList(),
+            [typeof(Agent)] = agents.Where(a => kind != ModelKind.RequiredFiltered || a.Level != 3).ToList(),
+            [typeof(Skill)] = agents.SelectMany(a => a.Skills).ToList(),
+            [typeof(Comment)] = tickets.SelectMany(t => t.Comments).Where(c => kind != ModelKind.Filtered || !c.Hidden).ToList()
+        };
+
         if (kind == ModelKind.Filtered)
         {
             foreach (var ticket in tickets)
@@ -84,11 +111,15 @@ public static class Data
                     ticket.Order = null;
                 }
 
-                ticket.Order?.Lines.RemoveAll(l => l.Quantity == HiddenQuantity);
+            }
+
+            foreach (var order in orders)
+            {
+                order.Lines.RemoveAll(l => l.Quantity == HiddenQuantity);
             }
         }
 
-        return tickets;
+        return new Graph(tables);
 
         static Skill Skill(int id, int agentId, int rank)
             => new() { Id = id, AgentId = agentId, Rank = rank };
@@ -99,7 +130,7 @@ public static class Data
     {
         db.Database.EnsureCreated();
         db.ChangeTracker.AutoDetectChangesEnabled = false;
-        db.AddRange(Graph(ModelKind.Plain));
+        db.AddRange(Graph(ModelKind.Plain).Tickets);
         db.SaveChanges();
     }
 }

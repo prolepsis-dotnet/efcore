@@ -13,7 +13,7 @@ namespace Microsoft.EntityFrameworkCore.QueryVariants;
 /// <summary>Runs queries on this build of EF Core and compares the results with the same query on objects in memory.</summary>
 public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure)
 {
-    private readonly List<Ticket> _graph = Data.Graph(kind);
+    private readonly Graph _graph = Data.Graph(kind);
 
     public RunLine Run(Variant variant)
     {
@@ -27,7 +27,7 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure)
         {
             try
             {
-                var expected = Execute(_graph.AsQueryable().Provider, new Expected(variant.Root, _graph).Visit(variant.Body));
+                var expected = Execute(_graph.Tickets.AsQueryable().Provider, new Expected(variant.Root, _graph).Visit(variant.Body));
                 expectedRows = expected.Select(Format).ToList();
                 expectedKeys = GetKeys(expected, orderings, variant.Root);
             }
@@ -41,7 +41,7 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure)
         using var db = new HelpDesk(kind, configure);
         db.Database.SetCommandTimeout(10);
         var set = (IQueryable)db.Tickets;
-        var query = new QueryPreparer(variant.Root, set.Expression).Visit(variant.Body);
+        var query = new QueryPreparer(variant.Root, db).Visit(variant.Body);
         string? sql = null, sqlError = null;
         try
         {
@@ -137,7 +137,7 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure)
             item =>
             {
                 // Entities from the database don't have their navigations loaded, so use the same one from the graph.
-                var source = item is Ticket ticket ? _graph.Single(t => t.Id == ticket.Id) : item;
+                var source = item is Ticket ticket ? _graph.Tickets.Single(t => t.Id == ticket.Id) : item;
                 return string.Join("|", selectors.Select(s => Format(s.DynamicInvoke(source))));
             }).ToList();
     }
@@ -203,10 +203,16 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure)
     }
 
     /// <summary>Replaces what stands for a part of EF Core by the real one.</summary>
-    private sealed class QueryPreparer(ParameterExpression root, Expression replacement) : ExpressionVisitor
+    private sealed class QueryPreparer(ParameterExpression root, HelpDesk db) : ExpressionVisitor
     {
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
+            if (node.Method.DeclaringType == typeof(Tables))
+            {
+                var set = typeof(HelpDesk).GetMethod(nameof(DbContext.Set), [])!.MakeGenericMethod(node.Method.GetGenericArguments());
+                return ((IQueryable)set.Invoke(db, null)!).Expression;
+            }
+
             if (node.Method.DeclaringType != typeof(Values))
             {
                 return base.VisitMethodCall(node);
@@ -218,6 +224,6 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure)
         }
 
         protected override Expression VisitParameter(ParameterExpression node)
-            => node == root ? replacement : node;
+            => node == root ? ((IQueryable)db.Tickets).Expression : node;
     }
 }

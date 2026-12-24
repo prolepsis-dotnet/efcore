@@ -157,7 +157,8 @@ public static class Shrinker
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
-            if (node.Method.DeclaringType == typeof(Enumerable) && node.Arguments is [var source, LambdaExpression])
+            if ((node.Method.DeclaringType == typeof(Enumerable) || node.Method.DeclaringType == typeof(Queryable))
+                && node.Arguments is [var source, LambdaExpression or UnaryExpression { NodeType: ExpressionType.Quote }])
             {
                 switch (node.Method.Name)
                 {
@@ -165,7 +166,7 @@ public static class Shrinker
                         Found.Add((node, source));
                         break;
                     case "Count" or "Any":
-                        Found.Add((node, Expression.Call(typeof(Enumerable), node.Method.Name, node.Method.GetGenericArguments(), source)));
+                        Found.Add((node, Expression.Call(node.Method.DeclaringType, node.Method.Name, node.Method.GetGenericArguments(), source)));
                         break;
                 }
             }

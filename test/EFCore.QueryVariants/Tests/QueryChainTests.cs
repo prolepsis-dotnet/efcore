@@ -7,7 +7,8 @@ namespace Microsoft.EntityFrameworkCore.QueryVariants;
 
 public class QueryChainTests
 {
-    private static readonly List<Ticket> Tickets = Data.Graph(ModelKind.Plain);
+    private static readonly Graph Graph = Data.Graph(ModelKind.Plain);
+    private static readonly List<Ticket> Tickets = Graph.Tickets;
 
     [Fact]
     public void Parse_and_ToExpression_round_trip()
@@ -33,7 +34,7 @@ public class QueryChainTests
 
         Assert.Equal(
             Tickets.GroupBy(t => t.Title).Select(g => new Row<string?, int>(g.Key, g.Count())).OrderBy(r => r.A),
-            InMemory.Run(changed.ToExpression(), changed.Root, Tickets));
+            InMemory.Run(changed.ToExpression(), changed.Root, Graph));
     }
 
     [Fact]

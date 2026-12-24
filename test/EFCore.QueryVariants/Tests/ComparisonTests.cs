@@ -158,7 +158,14 @@ public class ComparisonTests
             Find("db.Tickets.Where(t => t.Channel == Channel.Web && t.Channel.Equals(Channel.Web))", "WHERE 0 = 1", "sqlserver"));
         Assert.Equal(
             "https://github.com/prolepsis-dotnet/efcore/issues/74",
-            Find("db.Tickets.GroupBy(t => 1).Select(g => new { A = g.Count(t => t.Id == 1 && t.Id == 2) })", "SELECT COUNT(NULL) AS [A]", "sqlserver"));
+            Find(
+                "db.Tickets.GroupBy(t => 1).Select(g => new { A = g.Count(t => t.Id == 1 && t.Id == 2) })", "SELECT COUNT(NULL) AS [A]", "sqlserver",
+                "SqlException: Operand data type NULL is invalid for count operator."));
+        Assert.Equal(
+            "https://redirect.github.com/dotnet/efcore/issues/39801",
+            Find(
+                "db.Tickets.GroupBy(t => t.Channel).OrderBy(g => g.Key).Skip(9).Where(g => g.Count() == 1).Select(g => new { A = g.Count() })",
+                "WHERE COUNT(*) = 1", "sqlite", "SqliteException: SQLite Error 1: 'misuse of aggregate: COUNT()'."));
         Assert.Equal(
             "https://redirect.github.com/dotnet/efcore/issues/39759",
             Find("db.Tickets.GroupBy(t => 1).Select(g => new { A = g.Select(t => t.Score).Distinct().Count() })", "COUNT(DISTINCT \"t\".\"Score\")", "sqlite"));
@@ -170,9 +177,9 @@ public class ComparisonTests
         Assert.Null(
             Find("db.Tickets.GroupBy(t => 1).Select(g => new { A = g.Select(t => t.Score).Distinct().Count() })", "COUNT([s].[value])", "sqlserver"));
 
-        string? Find(string csharp, string sql, string database)
+        string? Find(string csharp, string sql, string database, string? error = null)
         {
-            var line = Line(Outcome.Wrong) with { CSharp = csharp, Sql = sql };
+            var line = Line(error == null ? Outcome.Wrong : Outcome.SqlError) with { CSharp = csharp, Sql = sql, Error = error };
             return Comparison.Compare([Run([line], database)], [Run([line], database)], [Run([line], database)], issues).Single().KnownIssue?.Issue;
         }
     }

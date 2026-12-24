@@ -128,18 +128,20 @@ public class ShrinkerTests
         try
         {
             var build = await Builds.PrepareAsync("11.0.1");
-            var variant = Generator.Generate("WhereEnum", 300).First(
-                v => CSharpPrinter.Print(v.Body) is var c && c.Contains("t.Channel == Channel.Web && ") && c.Contains(".Contains(t.Channel)"));
+            // Our issue 73, in a query with something else to remove.
+            using var database = new TestDatabase();
+            var variant = Generator.Generate("WhereEnum", 500).First(
+                v => IsWrong(v.Body, v.Root) && Shrinker.Candidates(v.Body).Any(c => IsWrong(c, v.Root)));
             var noKnownIssues = Path.Combine(folder.FullName, "none.json");
             await File.WriteAllTextAsync(noKnownIssues, "[]", TestContext.Current.CancellationToken);
-            var request = new RunRequest("WhereEnum", "Plain", "sqlite", 300, Path.Combine(folder.FullName, "shrink.jsonl"));
+            var request = new RunRequest("WhereEnum", "Plain", "sqlite", 500, Path.Combine(folder.FullName, "shrink.jsonl"));
 
             var lines = await new RunnerProcess().ShrinkAsync(
                 build, request with { ExtraOptions = ["--known-issues", noKnownIssues] }, variant.Id, []);
             var last = lines[^1];
             Assert.Equal(Outcome.Wrong, last.Outcome);
             Assert.StartsWith(variant.Id + "/", last.Id);
-            Assert.Matches(@"^db\.Tickets\.Where\(t => t\.Channel == Channel\.Web && new Channel\[\] \{[^}]*\}\.Contains\(t\.Channel\)\)$", last.CSharp);
+            Assert.True(last.CSharp.Length < CSharpPrinter.Print(variant.Body).Length);
 
             var replayed = await new RunnerProcess().RunAsync(
                 build, request with { OutputFile = Path.Combine(folder.FullName, "replay.jsonl"), Paths = [lines[0].Id, last.Id] });
@@ -149,6 +151,9 @@ public class ShrinkerTests
             var others = await new RunnerProcess().ShrinkAsync(
                 build, request with { ExtraOptions = ["--known-issues", noKnownIssues] }, variant.Id, [lines[0].Id]);
             Assert.DoesNotContain(others, l => l.Id == lines[0].Id || l.Id.StartsWith(lines[0].Id + "/"));
+
+            bool IsWrong(Expression body, ParameterExpression root)
+                => database.Run(body, root).Outcome == Outcome.Wrong;
         }
         finally
         {
