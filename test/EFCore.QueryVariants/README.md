@@ -82,6 +82,9 @@ New ways to change a query go in `Runner/Mutators.cs`. Three rules keep false al
 When a failure is a bug that is tracked somewhere, add it to `known-issues.json`. The error, C# and SQL are regular expressions, and all of them must
 match. Make them narrow: a wide one hides other bugs. A known issue never hides a query that is newly broken.
 
+A null matches anything. For a bug that gives a wrong result, use the error `^$`, so that the entry doesn't match queries that throw. Add an example to
+`Shipped_known_issues_match_their_bugs`, and when the bug is fixed in every build that you compare, remove its entry.
+
 ## What it can't find
 
 - Bugs in operators that it doesn't generate, such as set operations and `Include`, and in mappings that the model lacks, such as

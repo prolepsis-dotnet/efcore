@@ -154,9 +154,6 @@ public class ComparisonTests
         var issues = KnownIssues.Load();
 
         Assert.Equal(
-            "https://github.com/prolepsis-dotnet/efcore/issues/73",
-            Find("db.Tickets.Where(t => t.Channel == Channel.Web && t.Channel.Equals(Channel.Web))", "WHERE 0 = 1", "sqlserver"));
-        Assert.Equal(
             "https://github.com/prolepsis-dotnet/efcore/issues/74",
             Find(
                 "db.Tickets.GroupBy(t => 1).Select(g => new { A = g.Count(t => t.Id == 1 && t.Id == 2) })", "SELECT COUNT(NULL) AS [A]", "sqlserver",
@@ -176,6 +173,68 @@ public class ComparisonTests
                 "SELECT COUNT([s].[value]) AS [A]\nFROM [Tickets] AS [t]\nOUTER APPLY (\n    SELECT DISTINCT (CASE", "sqlserver"));
         Assert.Null(
             Find("db.Tickets.GroupBy(t => 1).Select(g => new { A = g.Select(t => t.Score).Distinct().Count() })", "COUNT([s].[value])", "sqlserver"));
+        Assert.Equal(
+            "https://github.com/prolepsis-dotnet/efcore/issues/74",
+            Find(
+                "db.Tickets.GroupBy(t => 1).Select(g => new { A = g.Where(t => t.Id == 1 && t.Id == 2).Min(t => t.Id) })", "SELECT MIN(NULL) AS [A]", "sqlserver",
+                "SqlException: Operand data type NULL is invalid for min operator."));
+        Assert.Equal(
+            "https://github.com/prolepsis-dotnet/efcore/issues/77",
+            Find(
+                "db.Tickets.SelectMany(t1 => db.Comments.Where(c2 => c2.AuthorId == t1.AgentId), (t1, c) => new { A = t1, B = c })",
+                "SELECT 1\nFROM [Tickets] AS [t]\nINNER JOIN [Comments] AS [c] ON [t].[AgentId] = [c].[AuthorId]", "sqlserver"));
+        Assert.Equal(
+            "https://github.com/prolepsis-dotnet/efcore/issues/79",
+            Find(
+                "var p0 = Enumerable.Range(0, 2500);\ndb.Tickets.GroupBy(t => 1).Select(g => new { A = g.Count(t => p0.Contains(t.Id)) })",
+                "SELECT COUNT(CASE WHEN [t].[Id] IN (SELECT [p0].[value] FROM OPENJSON(@p0)", "sqlserver",
+                "SqlException: Cannot perform an aggregate function on an expression containing an aggregate or a subquery."));
+        Assert.Equal(
+            "https://redirect.github.com/dotnet/efcore/issues/24263",
+            Find(
+                "db.Tickets.Join(db.Comments, t => t.Id, c => c.TicketId, (t, c) => new { A = t, B = c }).Distinct().Select(r => new { A = r.A.Order.RegionId ?? -1 })",
+                "SELECT DISTINCT", "sqlite"));
+        Assert.Equal(
+            "https://redirect.github.com/dotnet/efcore/issues/30915",
+            Find(
+                "db.Tickets.SelectMany(t1 => t1.Order.Lines.Select(l3 => l3.Id).DefaultIfEmpty(), (t1, i) => new { A = t1, B = i })",
+                "LEFT JOIN", "sqlite",
+                "InvalidOperationException: Cannot read the Value property of a Nullable object that has no value. Check HasValue before reading Value."));
+        Assert.Equal(
+            "https://redirect.github.com/dotnet/efcore/issues/40032",
+            Find("db.Tickets.SelectMany(t1 => t1.Order.Lines.Select(l2 => 2).DefaultIfEmpty(), (t1, i) => new { A = t1, B = i })", "LEFT JOIN", "sqlite"));
+        Assert.Equal(
+            "https://redirect.github.com/dotnet/efcore/issues/39690",
+            Find(
+                "db.Tickets.GroupBy(t => t.Channel).Select(g => new { A = db.Lines.Count(), B = g.Count(t => t.Order.Status == Status.Shipped) })",
+                "SELECT COUNT(*)", "sqlite"));
+        Assert.Equal(
+            "https://redirect.github.com/dotnet/efcore/pull/39952",
+            Find(
+                "db.Tickets.Select(t => new { A = t, B = db.Comments.OrderByDescending(c => c.Id).FirstOrDefault(c => !(c.TicketId == t.Id)) }).Select(r => new { A = (int?)r.B.Length, B = r.B.AuthorId })",
+                "", "sqlite", "InvalidOperationException: Translating this query requires the SQL APPLY operation, which is not supported on SQLite."));
+
+        Assert.Equal(
+            "https://github.com/prolepsis-dotnet/efcore/issues/77",
+            Find(
+                "db.Tickets.SelectMany(t1 => db.Orders.Where(o2 => o2.RegionId == t1.OrderId), (t1, o) => new { A = t1, B = o }).Distinct()",
+                "    ) AS [o0] ON [t].[OrderId] = [o0].[Id]\n    INNER JOIN (\n        SELECT 1\n    ) AS [o2] ON [o0].[Total] = [o2].[RegionId]\n) AS [s]",
+                "sqlserver"));
+        Assert.Equal(
+            "https://redirect.github.com/dotnet/efcore/issues/40032",
+            Find(
+                "db.Tickets.SelectMany(t1 => t1.Order.Lines.Select(l2 => l2.Quantity != 2 ? l2.OrderId : 2).DefaultIfEmpty(), (t1, i) => new { A = t1, B = i })",
+                "LEFT JOIN", "sqlite"));
+
+        // Close to a known issue, but not the same bug.
+        Assert.Null(
+            Find(
+                "db.Tickets.SelectMany(t1 => db.Comments.Where(c2 => c2.AuthorId == t1.AgentId), (t1, c) => new { A = t1, B = c })",
+                "INNER JOIN [Comments] AS [c] ON [t].[AgentId] = [c].[AuthorId] OR ([t].[AgentId] IS NULL AND [c].[AuthorId] IS NULL)", "sqlserver"));
+        Assert.Null(Find("db.Tickets.Distinct().Select(t => new { A = t.Order.Total }).Select(r => new { A = r.A })", "SELECT DISTINCT", "sqlite"));
+        Assert.Null(
+            Find("db.Tickets.SelectMany(t1 => t1.Order.Lines.Select(l2 => l2.Id).DefaultIfEmpty(), (t1, i) => new { A = t1, B = i })", "LEFT JOIN", "sqlite"));
+        Assert.Null(Find("db.Tickets.GroupBy(t => t.Channel).Select(g => new { A = g.Count(t => db.Agents.Any()) })", "SELECT COUNT(*)", "sqlite"));
 
         string? Find(string csharp, string sql, string database, string? error = null)
         {

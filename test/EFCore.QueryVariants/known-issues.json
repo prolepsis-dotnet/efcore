@@ -1,21 +1,28 @@
 [
   {
-    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/73",
-    "Error": null,
-    "CSharp": "(\\b\\w+(\\.\\w+)*\\.(Channel|Status|Source))\\b.*\\1\\b",
-    "Sql": "WHERE 0\\b|\\b0 = 1",
-    "Database": null
-  },
-  {
     "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/74",
-    "Error": "Operand data type NULL is invalid for count operator",
+    "Error": "Operand data type NULL is invalid for (count|min|max|sum|avg) operator",
     "CSharp": null,
     "Sql": null,
     "Database": "sqlserver"
   },
   {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/77",
+    "Error": "^$",
+    "CSharp": "\\.SelectMany\\((\\w+) => db\\.\\w+\\.Where\\(\\w+ => [^{}]*==",
+    "Sql": "JOIN [^\\n]* ON (?![^\\n]* IS NULL)|\\n\\s*\\) AS \\S+ ON (?![^\\n]* IS NULL)",
+    "Database": null
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/79",
+    "Error": "Cannot perform an aggregate function on an expression containing an aggregate or a subquery",
+    "CSharp": "Enumerable\\.Range\\(0, 2500\\)",
+    "Sql": "OPENJSON",
+    "Database": "sqlserver"
+  },
+  {
     "Issue": "https://redirect.github.com/dotnet/efcore/issues/39801",
-    "Error": "misuse of aggregate|An aggregate may not appear in the WHERE clause",
+    "Error": "misuse of aggregate|An aggregate may not appear in the WHERE clause|no such column|is invalid in the select list because it is not contained in",
     "CSharp": "GroupBy.*\\.(Skip|Take)\\(.*\\.(Where|OrderBy|OrderByDescending)\\(",
     "Sql": null,
     "Database": null
@@ -33,5 +40,40 @@
     "CSharp": "\\.Distinct\\(\\)\\.(Count|Sum|Average)\\(\\)",
     "Sql": "OUTER APPLY \\(\\s+SELECT DISTINCT",
     "Database": "sqlserver"
+  },
+  {
+    "Issue": "https://redirect.github.com/dotnet/efcore/issues/24263",
+    "Error": "^$|Value cannot be null|could not be translated",
+    "CSharp": "\\.Distinct\\(\\).*\\.Select\\((\\w+) => .*\\b\\1(\\.[AB])+\\.(Order|Agent|Author|Region|Ticket|Comments|Lines|Skills)\\b",
+    "Sql": null,
+    "Database": null
+  },
+  {
+    "Issue": "https://redirect.github.com/dotnet/efcore/issues/30915",
+    "Error": "Cannot read the Value property of a Nullable object|Nullable object must have a value",
+    "CSharp": "\\.SelectMany\\(.*\\.Select\\(.*\\.DefaultIfEmpty\\(\\)",
+    "Sql": null,
+    "Database": null
+  },
+  {
+    "Issue": "https://redirect.github.com/dotnet/efcore/issues/40032",
+    "Error": "^$",
+    "CSharp": "\\.SelectMany\\(.*\\.Select\\(\\w+ => (-?\\d+|\"[^\"]*\"|true|false|[^{}]* \\? [^{}]* : [^{}]*)\\)\\.DefaultIfEmpty\\(\\)",
+    "Sql": "LEFT JOIN|OUTER APPLY",
+    "Database": null
+  },
+  {
+    "Issue": "https://redirect.github.com/dotnet/efcore/issues/39690",
+    "Error": "^$|could not be translated|requires the SQL APPLY operation",
+    "CSharp": "\\.GroupBy\\(.*\\.Select\\(\\w+ => new \\{.* \\w+ = (\\([\\w?]+\\))?db\\.",
+    "Sql": null,
+    "Database": null
+  },
+  {
+    "Issue": "https://redirect.github.com/dotnet/efcore/pull/39952",
+    "Error": "requires the SQL APPLY operation",
+    "CSharp": "= db\\.\\w+\\.OrderBy(Descending)?\\(.*\\.FirstOrDefault\\(",
+    "Sql": null,
+    "Database": "sqlite"
   }
 ]
