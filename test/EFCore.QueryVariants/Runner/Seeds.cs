@@ -51,7 +51,11 @@ public static class Seeds
     }
 
     private static Expression<Func<IQueryable<Ticket>, IQueryable>> Seed(Expression<Func<IQueryable<Ticket>, IQueryable>> query)
-        => (Expression<Func<IQueryable<Ticket>, IQueryable>>)new RowMemberAdder().Visit(query);
+        => (Expression<Func<IQueryable<Ticket>, IQueryable>>)NameRowMembers(query);
+
+    /// <summary>The compiler does this only for anonymous types.</summary>
+    public static Expression NameRowMembers(Expression expression)
+        => new RowMemberAdder().Visit(expression);
 
     private sealed class RowMemberAdder : ExpressionVisitor
     {

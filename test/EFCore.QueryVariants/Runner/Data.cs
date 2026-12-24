@@ -47,7 +47,7 @@ public static class Data
                 return new Ticket
                 {
                     Id = i,
-                    Channel = i == 14 ? Channel.Phone : (Channel)(i % 2),
+                    Channel = i == 14 ? Channel.Phone : i % 2 == 0 ? Channel.Email : Channel.Web,
                     Source = (Channel)(i % 3),
                     IsOpen = i % 3 != 0,
                     Priority = i % 4,

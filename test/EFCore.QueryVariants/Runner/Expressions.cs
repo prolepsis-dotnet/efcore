@@ -1,0 +1,275 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+
+using System.Collections.Concurrent;
+using System.Linq.Expressions;
+using System.Reflection;
+
+namespace Microsoft.EntityFrameworkCore.QueryVariants;
+
+/// <summary>
+///     Creates random expressions over an entity, a row or a group. The trees are the ones that the C# compiler creates, because bugs can
+///     depend on it: for example, it compares enums with == as integers, but passes the enum value to Equals.
+/// </summary>
+/// <remarks>
+///     Two rules keep out results that differ between C# and SQL by design. Values read through an optional reference are always nullable, and
+///     values that can be null are only compared with == and !=.
+/// </remarks>
+public class Expressions(Random random)
+{
+    private static readonly ConcurrentDictionary<PropertyInfo, bool> OptionalReferences = new();
+    private static readonly string[] Texts = ["a", "b", "north", "bob"];
+
+    private int _names;
+
+    public T Pick<T>(params IReadOnlyList<T> items)
+        => items[random.Next(items.Count)];
+
+    public bool OneIn(int n)
+        => random.Next(n) == 0;
+
+    public ParameterExpression Parameter(Type type)
+        => Expression.Parameter(
+            type,
+            (typeof(IRow).IsAssignableFrom(type) ? "r" : IsGrouping(type) ? "g" : type.Name[..1].ToLowerInvariant()) + ++_names);
+
+    public static bool IsGrouping(Type type)
+        => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IGrouping<,>);
+
+    /// <summary>Whether there is a predicate for elements of this type.</summary>
+    public static bool Supports(Type type)
+        => HelpDesk.IsEntity(type) || typeof(IRow).IsAssignableFrom(type) || IsGrouping(type);
+
+    // ---- Values ----
+
+    /// <summary>A mapped scalar, maybe through references. It is nullable when a reference on the way to it is optional.</summary>
+    public Expression Scalar(Expression root, params Type[] types)
+        => Pick(Scalars(root).Where(s => types.Length == 0 || types.Contains(s.Type)).ToList());
+
+    public static IEnumerable<Expression> Scalars(Expression root)
+        => typeof(IRow).IsAssignableFrom(root.Type)
+            ? root.Type.GetProperties().Where(p => IsScalar(p.PropertyType)).Select(p => Expression.Property(root, p))
+            : References(root, isOptional: false, depth: 2).SelectMany(
+                r => r.Path.Type.GetProperties()
+                    .Where(p => IsScalar(p.PropertyType) && p.Name != nameof(Order.Hidden))
+                    .Select(p => r.IsOptional ? MakeNullable(Expression.Property(r.Path, p)) : Expression.Property(r.Path, p)));
+
+    public Expression Int(Expression root, int depth)
+    {
+        var collection = Collection(root);
+        return random.Next(collection == null ? 3 : 6) switch
+        {
+            2 when depth > 0 => Expression.Condition(Bool(root, depth - 1), SimpleInt(), Expression.Constant(random.Next(3))),
+            3 => Call("Count", [Element(collection!)], collection!),
+            4 => Call("Sum", collection!, x => ToInt(Scalar(x, typeof(int)))),
+            5 when depth > 0 => Call("Count", collection!, x => Bool(x, depth - 1)),
+            _ => SimpleInt()
+        };
+
+        Expression SimpleInt()
+            => ToInt(Scalar(root, typeof(int), typeof(int?)));
+    }
+
+    public Expression NullableInt(Expression root)
+        => Collection(root) is { } collection && OneIn(3)
+            ? Call(Pick("Max", "Min"), collection, x => MakeNullable(Scalar(x, typeof(int))))
+            : MakeNullable(Scalar(root, typeof(int), typeof(int?)));
+
+    // ---- Predicates ----
+
+    public Expression Bool(Expression root, int depth)
+    {
+        if (IsGrouping(root.Type))
+        {
+            return Compare(Call("Count", [typeof(Ticket)], root));
+        }
+
+        if (typeof(IRow).IsAssignableFrom(root.Type))
+        {
+            return Scalars(root).Any() ? Compare(Scalar(root)) : Expression.Constant(true);
+        }
+
+        var collection = Collection(root);
+        switch (random.Next(9))
+        {
+            case 3 when References(root, isOptional: false, depth: 2).Where(r => r.IsOptional).Select(r => r.Path).ToList() is [_, ..] optional:
+                var reference = Pick<Expression>(optional);
+                return Expression.MakeBinary(
+                    Pick(ExpressionType.Equal, ExpressionType.NotEqual), reference, Expression.Constant(null, reference.Type));
+            case 4 when collection != null:
+                return Call("Any", [Element(collection)], collection);
+            case 5 or 6 when collection != null && depth > 0:
+                return Call(Pick("Any", "All"), collection, x => Bool(x, depth - 1));
+            case 7:
+                return Compare(Int(root, depth));
+            case 8 when depth > 0:
+                return Expression.MakeBinary(
+                    Pick(ExpressionType.AndAlso, ExpressionType.OrElse), Bool(root, depth - 1), Bool(root, depth - 1));
+            default:
+                return Compare(Scalar(root));
+        }
+    }
+
+    /// <summary>Compares a value with constants or variables, in one of the ways that C# has for it.</summary>
+    public Expression Compare(Expression value)
+    {
+        var type = Nullable.GetUnderlyingType(value.Type) ?? value.Type;
+        if (type == typeof(bool))
+        {
+            return value.Type != typeof(bool) ? Expression.Equal(value, Expression.Constant(OneIn(2), typeof(bool?)))
+                : OneIn(2) ? value : Expression.Not(value);
+        }
+
+        if (value.Type == typeof(int) && OneIn(3))
+        {
+            return Expression.MakeBinary(Pick(ExpressionType.LessThan, ExpressionType.GreaterThan), value, Constant(type));
+        }
+
+        return Equality(value);
+    }
+
+    public Expression Equality(Expression value)
+    {
+        var type = Nullable.GetUnderlyingType(value.Type) ?? value.Type;
+        var canBeNull = value.Type != type || type == typeof(string);
+        switch (random.Next(6))
+        {
+            case 0:
+                var array = Expression.NewArrayInit(value.Type, List());
+                return Call("Contains", [value.Type], array, value);
+            case 1:
+                var values = Array.CreateInstance(value.Type, 2);
+                values.SetValue(Value(type), 0);
+                values.SetValue(canBeNull && OneIn(3) ? null : Value(type), 1);
+                return Call("Contains", [value.Type], Variable(values, values.GetType()), value);
+            case 2 when type.IsEnum && !canBeNull:
+                return Expression.Call(value, typeof(object).GetMethod(nameof(Equals), [typeof(object)])!, Expression.Convert(Constant(type), typeof(object)));
+            case 2 when !canBeNull || type == typeof(string):
+                return Expression.Call(value, type.GetMethod(nameof(Equals), [type])!, Constant(type));
+            case 3 when canBeNull:
+                return Expression.MakeBinary(
+                    Pick(ExpressionType.Equal, ExpressionType.NotEqual), value, Expression.Constant(null, value.Type));
+            default:
+                return Expression.MakeBinary(Pick(ExpressionType.Equal, ExpressionType.Equal, ExpressionType.NotEqual), Operand(value), Operand(Constant(type)));
+        }
+
+        // The compiler compares enums as integers, and folds the conversion of a constant.
+        Expression Operand(Expression operand)
+        {
+            if (type.IsEnum)
+            {
+                operand = operand is ConstantExpression { Value: { } enumValue }
+                    ? Expression.Constant((int)enumValue)
+                    : Expression.Convert(operand, operand.Type == type ? typeof(int) : typeof(int?));
+            }
+
+            return canBeNull ? MakeNullable(operand) : operand;
+        }
+
+        IEnumerable<Expression> List()
+        {
+            for (var i = 0; i < 2; i++)
+            {
+                yield return canBeNull && OneIn(5)
+                    ? Expression.Constant(null, value.Type)
+                    : value.Type == type ? Constant(type) : Expression.Convert(Constant(type), value.Type);
+            }
+        }
+    }
+
+    public static Expression Variable(object value, Type type)
+        => Expression.Property(Expression.Constant(Activator.CreateInstance(typeof(Box<>).MakeGenericType(type), value)), nameof(Box<>.Value));
+
+    // ---- Aggregates ----
+
+    public Expression Aggregate(ParameterExpression grouping)
+    {
+        Expression source = OneIn(4) ? Call("Where", grouping, t => Bool(t, 1)) : grouping;
+        switch (random.Next(11))
+        {
+            case 0:
+                return Call("Count", [typeof(Ticket)], source);
+            case 1 or 2:
+                return Call("Count", source, t => Bool(t, 1));
+            case 3:
+                return Call("Any", source, t => Bool(t, 1));
+            case 4:
+                return Call("All", source, t => Bool(t, 1));
+            case 5:
+                return Call("Sum", source, t => Int(t, 1));
+            case 6:
+                return Call("Sum", source, t => Expression.Condition(Bool(t, 1), Expression.Constant(1), Expression.Constant(0)));
+            case 7 or 8:
+                return Call(Pick("Max", "Min", "Average"), source, NullableInt);
+            case 9:
+                var values = Call("Select", source, t => Scalar(t));
+                Type[] type = [values.Type.GetGenericArguments()[0]];
+                return Call("Count", type, Call("Distinct", type, values));
+            default:
+                var ordered = Call("OrderBy", source, t => Expression.Property(t, nameof(Ticket.Id)));
+                return Call("FirstOrDefault", [typeof(int?)], Call("Select", ordered, NullableInt));
+        }
+    }
+
+    // ---- Helpers ----
+
+    public static bool IsScalar(Type type)
+        => (Nullable.GetUnderlyingType(type) ?? type) is var t && (t.IsPrimitive || t.IsEnum || t == typeof(string));
+
+    public static Expression MakeNullable(Expression expression)
+        => expression.Type.IsValueType && Nullable.GetUnderlyingType(expression.Type) == null
+            ? Expression.Convert(expression, typeof(Nullable<>).MakeGenericType(expression.Type))
+            : expression;
+
+    private static Expression ToInt(Expression expression)
+        => expression.Type == typeof(int) ? expression : Expression.Coalesce(expression, Expression.Constant(-1));
+
+    private static IEnumerable<(Expression Path, bool IsOptional)> References(Expression root, bool isOptional, int depth)
+    {
+        yield return (root, isOptional);
+        if (depth > 0)
+        {
+            foreach (var property in root.Type.GetProperties().Where(p => HelpDesk.IsEntity(p.PropertyType)))
+            {
+                // NullabilityInfoContext can't be shared between threads.
+                var isNullable = OptionalReferences.GetOrAdd(
+                    property, p => new NullabilityInfoContext().Create(p).ReadState == NullabilityState.Nullable);
+                foreach (var nested in References(Expression.Property(root, property), isOptional || isNullable, depth - 1))
+                {
+                    yield return nested;
+                }
+            }
+        }
+    }
+
+    private Expression? Collection(Expression root)
+    {
+        var collections = References(root, isOptional: false, depth: 1).SelectMany(
+            r => r.Path.Type.GetProperties()
+                .Where(p => p.PropertyType.IsGenericType && p.PropertyType.GetGenericTypeDefinition() == typeof(List<>))
+                .Select(p => (Expression)Expression.Property(r.Path, p))).ToList();
+        return collections.Count == 0 ? null : Pick(collections);
+    }
+
+    private object Value(Type type)
+        => type.IsEnum ? Pick(Enum.GetValues(type).Cast<object>().ToList())
+            : type == typeof(string) ? Pick(Texts)
+            : Convert.ChangeType(random.Next(4), type);
+
+    private Expression Constant(Type type)
+        => Expression.Constant(Value(type), type);
+
+    private static Type Element(Expression sequence)
+        => sequence.Type.GetGenericArguments()[^1];
+
+    private static Expression Call(string method, Type[] types, params Expression[] arguments)
+        => Expression.Call(typeof(Enumerable), method, types, arguments);
+
+    private Expression Call(string method, Expression source, Func<ParameterExpression, Expression> body)
+    {
+        var parameter = Parameter(Element(source));
+        var lambda = Expression.Lambda(body(parameter), parameter);
+        Type[] types = method is "Select" or "OrderBy" ? [parameter.Type, lambda.ReturnType] : [parameter.Type];
+        return Expression.Call(typeof(Enumerable), method, types, source, lambda);
+    }
+}

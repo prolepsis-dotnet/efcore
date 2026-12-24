@@ -5,7 +5,8 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 
 namespace Microsoft.EntityFrameworkCore.QueryVariants;
 
-public enum Channel { Email, Web, Phone }
+/// <summary>In alphabetical order, so that values stored as text are ordered in the same way as in C#.</summary>
+public enum Channel { Email, Phone, Web }
 
 public enum Status { Open, Shipped }
 

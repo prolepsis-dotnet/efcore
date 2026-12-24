@@ -1,0 +1,102 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+
+using System.Linq.Expressions;
+using System.Reflection;
+using System.Text.RegularExpressions;
+
+namespace Microsoft.EntityFrameworkCore.QueryVariants;
+
+public class GeneratorTests
+{
+    public static TheoryData<string> SeedNames
+        => new(Seeds.All.Keys);
+
+    private static readonly Dictionary<string, IReadOnlyList<Variant>> Variants
+        = Seeds.All.Keys.ToDictionary(name => name, name => Generator.Generate(name, 500));
+
+    [Fact]
+    public void Generation_is_repeatable()
+    {
+        var again = Generator.Generate("Issue40074", 300);
+
+        Assert.Equal(300, again.Count);
+        Assert.Equal(Variants["Issue40074"].Take(300).Select(v => (v.Id, v.Body.ToString())), again.Select(v => (v.Id, v.Body.ToString())));
+        Assert.Equal(Seeds.All["Issue40074"].Body.ToString(), again[0].Body.ToString());
+        Assert.Empty(again[0].Mutations);
+        Assert.Equal(300, again.Select(v => v.Id).Distinct().Count());
+    }
+
+    [Fact]
+    public void Unknown_seed_lists_the_known_ones()
+        => Assert.Contains("WhereEnum", Assert.Throws<ArgumentException>(() => Generator.Generate("Nope", 1)).Message);
+
+    [Fact]
+    public void Every_mutator_is_used()
+    {
+        var counts = Variants.Values.SelectMany(v => v).SelectMany(v => v.Mutations).CountBy(name => name).ToDictionary();
+
+        Assert.All(Mutators.All, mutator => Assert.True(counts.GetValueOrDefault(mutator.Name) >= 5, mutator.Name));
+    }
+
+    [Theory, MemberData(nameof(SeedNames))]
+    public void Results_do_not_depend_on_the_order_of_the_rows(string seed)
+    {
+        var tickets = Data.Graph(ModelKind.Plain);
+        var reversed = Enumerable.Reverse(Data.Graph(ModelKind.Plain)).ToList();
+
+        Assert.All(
+            Variants[seed],
+            v => Assert.Equal(
+                InMemory.Run(v.Body, v.Root, tickets).Select(Describe).Order(StringComparer.Ordinal),
+                InMemory.Run(v.Body, v.Root, reversed).Select(Describe).Order(StringComparer.Ordinal)));
+
+        static string Describe(object? item)
+            => item is Ticket ticket ? ticket.Id.ToString() : item?.ToString() ?? "null";
+    }
+
+    [Theory, MemberData(nameof(SeedNames))]
+    public void Values_that_can_be_null_are_never_compared_by_size(string seed)
+        => Assert.All(Variants[seed], v => new SizeComparisonChecker().Visit(v.Body));
+
+    [Theory, InlineData(" == "), InlineData(".Equals("), InlineData("new [] {"), InlineData(@"@\[")]
+    public void Enum_equality_takes_every_form(string form)
+        => Assert.True(
+            Variants["WhereEnum"].Count(v => Regex.IsMatch(v.Body.ToString(), form.Replace("new [] {", @"new \[\] \{").Replace(".Equals(", @"\.Equals\(")))
+            >= 5);
+
+    [Fact]
+    public void Comparisons_of_one_member_are_combined()
+        => Assert.Contains(
+            Variants["WhereEnum"],
+            v => Regex.IsMatch(v.Body.ToString(), @"\(Convert\(t\.Channel, Int32\) == 2\) AndAlso new \[\] \{[^}]*\}\.Contains\(t\.Channel\)"));
+
+    private sealed class SizeComparisonChecker : ExpressionVisitor
+    {
+        protected override Expression VisitBinary(BinaryExpression node)
+        {
+            if (node.NodeType is ExpressionType.LessThan or ExpressionType.LessThanOrEqual
+                or ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual)
+            {
+                Assert.False(CanBeNull(node.Left) || CanBeNull(node.Right), node.ToString());
+            }
+
+            return base.VisitBinary(node);
+        }
+
+        private static bool CanBeNull(Expression expression)
+            => expression switch
+            {
+                { Type: var type } when Nullable.GetUnderlyingType(type) != null || !type.IsValueType => true,
+                UnaryExpression unary => CanBeNull(unary.Operand),
+                ConditionalExpression conditional => CanBeNull(conditional.IfTrue) || CanBeNull(conditional.IfFalse),
+                MemberExpression { Expression: MemberExpression parent } => IsOptional(parent),
+                _ => false
+            };
+
+        private static bool IsOptional(MemberExpression reference)
+            => HelpDesk.IsEntity(reference.Type)
+                && (new NullabilityInfoContext().Create((PropertyInfo)reference.Member).ReadState == NullabilityState.Nullable
+                    || reference.Expression is MemberExpression parent && IsOptional(parent));
+    }
+}
