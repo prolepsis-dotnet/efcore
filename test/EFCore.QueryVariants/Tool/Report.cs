@@ -199,6 +199,11 @@ public static class Report
                             ? $"- Expected: not known. Before the change: {Result(smallest.Before.Result)}"
                             : $"- Expected: {Result(smallest.After.Expected ?? smallest.EF10.Result)}");
                     Line($"- Actual: {Result(smallest.After.Result)}");
+                    if (smallest.After.Outcome == Outcome.Unchecked && smallest.EF10.Outcome == Outcome.Unchecked)
+                    {
+                        Line(
+                            "- EF Core 10 decided what is expected here. If it has the bug that the change fixes, the actual result can be right.");
+                    }
                 }
                 else
                 {

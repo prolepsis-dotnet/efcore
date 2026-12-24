@@ -261,6 +261,19 @@ public class ReportTests
     }
 
     [Fact]
+    public void Result_that_only_ef_core_10_judges_says_so()
+    {
+        RunLine[] before = [Line("1", Outcome.Unchecked, "db.Tickets") with { Result = "a" }];
+        var compared = Comparison.Compare([Run(before)], [Run([before[0] with { Result = "b" }])], [Run(before)], []);
+
+        var report = Report.Write(new ReportData("S", "a", "b", 1, compared, Comparison.GroupFailures(compared), [], ListUnsupported: false));
+
+        Assert.Contains(
+            "- Expected: `a`\n- Actual: `b`\n- EF Core 10 decided what is expected here. If it has the bug that the change fixes, the actual result can be right.\n",
+            report);
+    }
+
+    [Fact]
     public void Shrunk_query_is_shown_instead_of_the_smallest_variant()
     {
         RunLine[] ok = [Line("1", Outcome.Ok, "db.Tickets.Where(t => t.IsOpen)")];
