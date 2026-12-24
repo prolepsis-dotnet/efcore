@@ -19,6 +19,19 @@ public class GearsOfWarQuerySqliteTest : GearsOfWarQueryRelationalTestBase<Gears
     public virtual void Check_all_tests_overridden()
         => TestHelpers.AssertAllMethodsOverridden(GetType());
 
+    public override async Task GroupBy_Count_of_required_property_that_is_null(bool async)
+    {
+        await base.GroupBy_Count_of_required_property_that_is_null(async);
+
+        AssertSql(
+            """
+SELECT "g"."Rank" AS "Key", COUNT(NULL) AS "Own", COUNT(NULL) AS "Navigation", COUNT(NULL) AS "LongNavigation"
+FROM "Gears" AS "g"
+INNER JOIN "Cities" AS "c" ON "g"."CityOfBirthName" = "c"."Name"
+GROUP BY "g"."Rank"
+""");
+    }
+
     public override async Task Non_string_concat_uses_appropriate_type_mapping(bool async)
     {
         await base.Non_string_concat_uses_appropriate_type_mapping(async);

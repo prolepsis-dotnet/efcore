@@ -157,6 +157,49 @@ WHERE 0 = 1
     }
 
     [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual async Task Statistics_with_predicate_that_is_always_false(bool async)
+    {
+        await using var ctx = CreateContext();
+
+        var ids = Array.Empty<int>();
+        var query = ctx.Set<OrderDetail>()
+            .GroupBy(od => od.ProductID)
+            .Select(g => new
+            {
+                ProductID = g.Key,
+                SampleStandardDeviation = EF.Functions.StandardDeviationSample(
+                    g.Where(od => ids.Contains(od.OrderID)).Select(od => od.UnitPrice)),
+                PopulationStandardDeviation = EF.Functions.StandardDeviationPopulation(
+                    g.Where(od => ids.Contains(od.OrderID)).Select(od => od.UnitPrice)),
+                SampleVariance = EF.Functions.VarianceSample(
+                    g.Where(od => ids.Contains(od.OrderID)).Select(od => od.UnitPrice)),
+                PopulationVariance = EF.Functions.VariancePopulation(
+                    g.Where(od => ids.Contains(od.OrderID)).Select(od => od.UnitPrice))
+            });
+
+        var results = async
+            ? await query.ToListAsync()
+            : query.ToList();
+
+        Assert.Equal(77, results.Count);
+        Assert.All(
+            results, r =>
+            {
+                Assert.Null(r.SampleStandardDeviation);
+                Assert.Null(r.PopulationStandardDeviation);
+                Assert.Null(r.SampleVariance);
+                Assert.Null(r.PopulationVariance);
+            });
+
+        AssertSql(
+            """
+SELECT [o].[ProductID], STDEV(CAST(NULL AS money)) AS [SampleStandardDeviation], STDEVP(CAST(NULL AS money)) AS [PopulationStandardDeviation], VAR(CAST(NULL AS money)) AS [SampleVariance], VARP(CAST(NULL AS money)) AS [PopulationVariance]
+FROM [Order Details] AS [o]
+GROUP BY [o].[ProductID]
+""");
+    }
+
+    [Theory, MemberData(nameof(IsAsyncData))]
     public virtual async Task StandardDeviation(bool async)
     {
         await using var ctx = CreateContext();

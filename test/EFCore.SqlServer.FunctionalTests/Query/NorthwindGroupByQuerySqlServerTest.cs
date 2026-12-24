@@ -2455,6 +2455,81 @@ GROUP BY [o].[EmployeeID]
 """);
     }
 
+    public override async Task GroupBy_aggregates_with_predicate_that_is_always_false(bool async)
+    {
+        await base.GroupBy_aggregates_with_predicate_that_is_always_false(async);
+
+        AssertSql(
+            """
+SELECT [o].[EmployeeID] AS [Key], COUNT(CAST(NULL AS int)) AS [Count], COUNT_BIG(CAST(NULL AS int)) AS [LongCount], COUNT(DISTINCT (CAST(NULL AS nchar(5)))) AS [DistinctCount], MIN(CAST(NULL AS int)) AS [Min], MAX(CAST(NULL AS nchar(5))) AS [Max], ISNULL(SUM(CAST(NULL AS int)), 0) AS [Sum], AVG(CAST(NULL AS float)) AS [Average]
+FROM [Orders] AS [o]
+GROUP BY [o].[EmployeeID]
+""");
+    }
+
+    public override async Task GroupBy_aggregates_through_navigation_with_predicate_that_is_always_false(bool async)
+    {
+        await base.GroupBy_aggregates_through_navigation_with_predicate_that_is_always_false(async);
+
+        AssertSql(
+            """
+SELECT [o].[EmployeeID] AS [Key], COUNT(CAST(NULL AS int)) AS [Count], COUNT_BIG(CAST(NULL AS int)) AS [LongCount]
+FROM [Orders] AS [o]
+LEFT JOIN [Customers] AS [c] ON [o].[CustomerID] = [c].[CustomerID]
+GROUP BY [o].[EmployeeID]
+""");
+    }
+
+    public override async Task GroupBy_aggregates_over_subquery_with_predicate_that_is_always_false(bool async)
+    {
+        await base.GroupBy_aggregates_over_subquery_with_predicate_that_is_always_false(async);
+
+        AssertSql(
+            """
+SELECT [o].[EmployeeID] AS [Key], COUNT([s].[value]) AS [Count], MAX([s0].[value]) AS [Max]
+FROM [Orders] AS [o]
+OUTER APPLY (
+    SELECT CAST(NULL AS int) AS [value]
+) AS [s]
+OUTER APPLY (
+    SELECT TOP(1) CAST(NULL AS int) AS [value]
+    FROM [Order Details] AS [o1]
+    WHERE [o].[OrderID] = [o1].[OrderID]
+    ORDER BY [o1].[ProductID]
+) AS [s0]
+GROUP BY [o].[EmployeeID]
+""");
+    }
+
+    public override async Task GroupBy_distinct_aggregate_over_subquery_with_predicate_that_is_always_false(bool async)
+    {
+        await base.GroupBy_distinct_aggregate_over_subquery_with_predicate_that_is_always_false(async);
+
+        AssertSql(
+            """
+SELECT [o].[EmployeeID] AS [Key], COUNT([s].[value]) AS [Count]
+FROM [Orders] AS [o]
+OUTER APPLY (
+    SELECT DISTINCT (CAST(NULL AS int)) AS [value]
+) AS [s]
+GROUP BY [o].[EmployeeID]
+""");
+    }
+
+    public override async Task Aggregate_without_GroupBy_with_predicate_that_is_always_false(bool async)
+    {
+        await base.Aggregate_without_GroupBy_with_predicate_that_is_always_false(async);
+
+        AssertSql(
+            """
+SELECT [c].[CustomerID], (
+    SELECT MAX(CAST(NULL AS int))
+    FROM [Orders] AS [o]
+    WHERE [c].[CustomerID] = [o].[CustomerID]) AS [Max]
+FROM [Customers] AS [c]
+""");
+    }
+
     public override async Task GroupBy_key_and_aggregate_through_same_navigation(bool async)
     {
         await base.GroupBy_key_and_aggregate_through_same_navigation(async);

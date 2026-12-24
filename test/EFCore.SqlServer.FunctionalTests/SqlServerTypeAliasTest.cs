@@ -112,6 +112,48 @@ CREATE TYPE stringAlias FROM nvarchar(50);
             => entityType.FindProperty(propertyName)!.GetColumnType(new StoreObjectIdentifier());
     }
 
+    [Fact]
+    public async Task Can_query_alias_columns_when_values_are_always_null()
+    {
+        await using var testDatabase = await SqlServerTestStore.CreateInitializedAsync("SqlServerTypeAliasQueryTest");
+
+        using var context = new TypeAliasQueryContext(Fixture.CreateOptions(testDatabase));
+        context.Database.ExecuteSqlRaw("CREATE TYPE stringAlias FROM nvarchar(50);");
+        context.Database.EnsureCreatedResiliently();
+        context.Add(new TypeAliasQueryEntity { StringAlias = "Diablo Rojo" });
+        context.SaveChanges();
+
+        var ids = Array.Empty<int>();
+
+        // CAST can't convert to an alias type
+        Assert.Null(
+            context.Set<TypeAliasQueryEntity>()
+                .SelectMany(
+                    _ => context.Set<TypeAliasQueryEntity>().Select(e => ids.Contains(e.Id) ? e.StringAlias : null).Distinct(),
+                    (_, s) => s)
+                .Single());
+
+        Assert.Null(
+            context.Set<TypeAliasQueryEntity>()
+                .GroupBy(e => e.StringAlias)
+                .Select(g => g.Where(e => ids.Contains(e.Id)).Max(e => e.StringAlias))
+                .Single());
+    }
+
+    private class TypeAliasQueryContext(DbContextOptions options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+            => modelBuilder.Entity<TypeAliasQueryEntity>();
+    }
+
+    private class TypeAliasQueryEntity
+    {
+        public int Id { get; set; }
+
+        [Column(TypeName = "stringAlias")]
+        public string? StringAlias { get; set; }
+    }
+
     private class TypeAliasContext(DbContextOptions options) : DbContext(options)
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder)

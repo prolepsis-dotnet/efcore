@@ -24,6 +24,25 @@ public class TPCGearsOfWarQuerySqliteTest : TPCGearsOfWarQueryRelationalTestBase
     public override Task DateTimeOffset_Date_returns_datetime(bool async)
         => AssertTranslationFailed(() => base.DateTimeOffset_Date_returns_datetime(async));
 
+    public override async Task GroupBy_Count_of_required_property_that_is_null(bool async)
+    {
+        await base.GroupBy_Count_of_required_property_that_is_null(async);
+
+        AssertSql(
+            """
+SELECT "u"."Rank" AS "Key", COUNT(NULL) AS "Own", COUNT(NULL) AS "Navigation", COUNT(NULL) AS "LongNavigation"
+FROM (
+    SELECT "g"."CityOfBirthName", "g"."FullName", "g"."Rank"
+    FROM "Gears" AS "g"
+    UNION ALL
+    SELECT "o"."CityOfBirthName", "o"."FullName", "o"."Rank"
+    FROM "Officers" AS "o"
+) AS "u"
+INNER JOIN "Cities" AS "c" ON "u"."CityOfBirthName" = "c"."Name"
+GROUP BY "u"."Rank"
+""");
+    }
+
     public override async Task Correlated_collections_inner_subquery_predicate_references_outer_qsre(bool async)
         => Assert.Equal(
             SqliteStrings.ApplyNotSupported,

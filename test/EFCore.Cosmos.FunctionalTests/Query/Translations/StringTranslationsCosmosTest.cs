@@ -971,6 +971,12 @@ ReadItem([1.0], 1)
     public override Task Join_with_predicate()
         => AssertTranslationFailed(base.Join_with_predicate);
 
+    public override Task Join_with_predicate_that_is_always_false()
+        => AssertTranslationFailed(base.Join_with_predicate_that_is_always_false);
+
+    public override Task Join_with_ordering_and_predicate_that_is_always_false()
+        => AssertTranslationFailed(base.Join_with_ordering_and_predicate_that_is_always_false);
+
     public override Task Join_with_ordering()
         => AssertTranslationFailed(base.Join_with_ordering);
 
