@@ -1,7 +1,9 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.Collections;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
 
 namespace Microsoft.EntityFrameworkCore.Query.Internal;
@@ -265,21 +267,11 @@ public class SqlExpressionSimplifyingExpressionVisitor(
             _ => null
         };
 
-        if (leftValues is not null && rightValues is not null)
+        if (leftValues is not null
+            && rightValues is not null
+            && TryCombine(leftValues, rightValues, out var combinedValues))
         {
-            // Union:
-            // a IN (1, 2) || a IN (2, 3) -> a IN (1, 2, 3)
-            // a IN (1, 2) || a = 3 -> a IN (1, 2, 3)
-            // a NOT IN (1, 2) && a <> 3 -> a NOT IN (1, 2, 3)
-
-            // Intersection:
-            // a IN (1, 2, 3) && a IN (2, 3, 4) -> a IN (2, 3)
-            var inExpression = _sqlExpressionFactory.In(
-                leftCandidateInfo.ColumnExpression,
-                (leftCandidateInfo.OperationType, sqlBinaryExpression.OperatorType) is
-                (ExpressionType.Equal, ExpressionType.OrElse) or (ExpressionType.NotEqual, ExpressionType.AndAlso)
-                    ? leftValues.Union(rightValues).ToArray()
-                    : leftValues.Intersect(rightValues).ToArray());
+            var inExpression = _sqlExpressionFactory.In(leftCandidateInfo.ColumnExpression, combinedValues);
 
             return leftCandidateInfo.OperationType switch
             {
@@ -290,6 +282,45 @@ public class SqlExpressionSimplifyingExpressionVisitor(
         }
 
         return sqlBinaryExpression.Update(left, right);
+
+        bool TryCombine(
+            IReadOnlyList<SqlExpression> leftValues,
+            IReadOnlyList<SqlExpression> rightValues,
+            [NotNullWhen(true)] out SqlExpression[]? combinedValues)
+        {
+            var comparer = ConstantValueComparer.Instance;
+
+            // Union:
+            // a IN (1, 2) || a IN (2, 3) -> a IN (1, 2, 3)
+            // a IN (1, 2) || a = 3 -> a IN (1, 2, 3)
+            // a NOT IN (1, 2) && a <> 3 -> a NOT IN (1, 2, 3)
+            if ((leftCandidateInfo.OperationType, sqlBinaryExpression.OperatorType) is
+                (ExpressionType.Equal, ExpressionType.OrElse) or (ExpressionType.NotEqual, ExpressionType.AndAlso))
+            {
+                combinedValues = leftValues.Union(rightValues, comparer).ToArray();
+                return true;
+            }
+
+            // Intersection:
+            // a IN (1, 2, 3) && a IN (2, 3, 4) -> a IN (2, 3)
+            combinedValues = leftValues.Intersect(rightValues, comparer).ToArray();
+
+            // The values that aren't in both lists can only be dropped if they are known to be different. That isn't the case for parameters
+            // and columns, or for constants with different type mappings:
+            // a IN (1, 2) && a IN (@p, 3) can't be combined, since @p may be 1 or 2
+            var leftRemainder = leftValues.Except(combinedValues, comparer).ToList();
+            var rightRemainder = rightValues.Except(combinedValues, comparer).ToList();
+            if (leftRemainder.Count == 0
+                || rightRemainder.Count == 0
+                || leftRemainder.Concat(rightRemainder).All(
+                    v => v is SqlConstantExpression && Equals(v.TypeMapping, leftRemainder[0].TypeMapping)))
+            {
+                return true;
+            }
+
+            combinedValues = null;
+            return false;
+        }
     }
 
     private static bool TryGetInExpressionCandidateInfo(
@@ -332,5 +363,44 @@ public class SqlExpressionSimplifyingExpressionVisitor(
                 candidateInfo = default;
                 return false;
         }
+    }
+
+    /// <summary>
+    ///     Compares constants by the value they represent. The C# compiler converts the operands of comparison operators from enums, chars and
+    ///     small integers to a wider or underlying integer type, but doesn't do that for the arguments of e.g. Equals and Contains. As a result,
+    ///     constants for the same value can have different CLR types.
+    /// </summary>
+    private sealed class ConstantValueComparer : IEqualityComparer<SqlExpression>
+    {
+        public static readonly ConstantValueComparer Instance = new();
+
+        public bool Equals(SqlExpression? x, SqlExpression? y)
+            => object.Equals(x, y)
+                || (x is SqlConstantExpression constant1
+                    && y is SqlConstantExpression constant2
+                    && object.Equals(constant1.TypeMapping, constant2.TypeMapping)
+                    && (constant1.Value is null
+                        ? constant2.Value is null
+                        : TryGetNumber(constant1.Value) is { } number && number == TryGetNumber(constant2.Value)));
+
+        public int GetHashCode(SqlExpression obj)
+            => obj is SqlConstantExpression constant
+                ? constant.Value switch
+                {
+                    null => 0,
+                    IList list => list.Count,
+                    var value => TryGetNumber(value)?.GetHashCode() ?? value.GetHashCode()
+                }
+                : obj.GetHashCode();
+
+        private static decimal? TryGetNumber(object? value)
+            => value switch
+            {
+                null => null,
+                char c => c,
+                _ when value.GetType() is { } type && (type.IsEnum || type.IsInteger())
+                    => Convert.ToDecimal(value, CultureInfo.InvariantCulture),
+                _ => null
+            };
     }
 }

@@ -2385,6 +2385,42 @@ ORDER BY [o2].[Id]
 """);
     }
 
+    public override async Task Equality_and_inline_Contains_of_enum_with_string_conversion()
+    {
+        await base.Equality_and_inline_Contains_of_enum_with_string_conversion();
+
+        AssertSql(
+            """
+SELECT [t].[Id], [t].[Channel], [t].[Grade], [t].[Kind]
+FROM [Tickets] AS [t]
+WHERE [t].[Channel] = N'Web'
+""");
+    }
+
+    public override async Task Equality_and_inline_Contains_of_char()
+    {
+        await base.Equality_and_inline_Contains_of_char();
+
+        AssertSql(
+            """
+SELECT [t].[Id], [t].[Channel], [t].[Grade], [t].[Kind]
+FROM [Tickets] AS [t]
+WHERE [t].[Grade] = N'B'
+""");
+    }
+
+    public override async Task Equality_of_enum_discriminator_and_OfType()
+    {
+        await base.Equality_of_enum_discriminator_and_OfType();
+
+        AssertSql(
+            """
+SELECT [t].[Id], [t].[Channel], [t].[Grade], [t].[Kind]
+FROM [Tickets] AS [t]
+WHERE [t].[Kind] = 1
+""");
+    }
+
     public override async Task GroupBy_Aggregate_over_navigations_repeated(bool async)
     {
         await base.GroupBy_Aggregate_over_navigations_repeated(async);

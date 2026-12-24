@@ -938,4 +938,44 @@ ORDER BY "s0"."PickupStatusId"
     }
 
     #endregion
+
+    #region Combined_comparisons
+
+    public override async Task Equality_and_inline_Contains_of_enum_with_string_conversion()
+    {
+        await base.Equality_and_inline_Contains_of_enum_with_string_conversion();
+
+        AssertSql(
+            """
+SELECT "t"."Id", "t"."Channel", "t"."Grade", "t"."Kind"
+FROM "Tickets" AS "t"
+WHERE "t"."Channel" = 'Web'
+""");
+    }
+
+    public override async Task Equality_and_inline_Contains_of_char()
+    {
+        await base.Equality_and_inline_Contains_of_char();
+
+        AssertSql(
+            """
+SELECT "t"."Id", "t"."Channel", "t"."Grade", "t"."Kind"
+FROM "Tickets" AS "t"
+WHERE "t"."Grade" = 'B'
+""");
+    }
+
+    public override async Task Equality_of_enum_discriminator_and_OfType()
+    {
+        await base.Equality_of_enum_discriminator_and_OfType();
+
+        AssertSql(
+            """
+SELECT "t"."Id", "t"."Channel", "t"."Grade", "t"."Kind"
+FROM "Tickets" AS "t"
+WHERE "t"."Kind" = 1
+""");
+    }
+
+    #endregion
 }

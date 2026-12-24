@@ -56,6 +56,62 @@ public abstract class EnumTranslationsTestBase<TFixture>(TFixture fixture) : Que
 
     #endregion Equality
 
+    #region Combined comparisons of one column
+
+    [Fact]
+    public virtual Task Equality_and_inline_Contains()
+        => AssertQuery(ss => ss.Set<BasicTypesEntity>()
+            .Where(b => b.Enum == BasicEnum.Two && new[] { BasicEnum.Two, BasicEnum.Three }.Contains(b.Enum)));
+
+    [Fact]
+    public virtual Task Equality_and_Equals()
+        => AssertQuery(ss => ss.Set<BasicTypesEntity>().Where(b => b.Enum == BasicEnum.Two && b.Enum.Equals(BasicEnum.Two)));
+
+    [Fact]
+    public virtual Task Equality_and_Equals_in_separate_Where_calls()
+        => AssertQuery(ss => ss.Set<BasicTypesEntity>()
+            .Where(b => b.Enum == BasicEnum.Two)
+            .Where(b => b.Enum.Equals(BasicEnum.Two)));
+
+    [Fact]
+    public virtual Task Inequality_or_negated_inline_Contains()
+        => AssertQuery(ss => ss.Set<BasicTypesEntity>()
+            .Where(b => b.Enum != BasicEnum.Two || !new[] { BasicEnum.Two, BasicEnum.Three }.Contains(b.Enum)));
+
+    [Fact]
+    public virtual Task Equality_or_inline_Contains()
+        => AssertQuery(ss => ss.Set<BasicTypesEntity>()
+            .Where(b => b.Enum == BasicEnum.Two || new[] { BasicEnum.Two, BasicEnum.Three }.Contains(b.Enum)));
+
+    [Fact]
+    public virtual Task Inequality_and_negated_inline_Contains()
+        => AssertQuery(ss => ss.Set<BasicTypesEntity>()
+            .Where(b => b.Enum != BasicEnum.Two && !new[] { BasicEnum.Two, BasicEnum.Three }.Contains(b.Enum)));
+
+    [Fact]
+    public virtual Task Equality_and_inline_Contains_without_common_values()
+        => AssertQuery(
+            ss => ss.Set<BasicTypesEntity>()
+                .Where(b => b.Enum == BasicEnum.One && new[] { BasicEnum.Two, BasicEnum.Three }.Contains(b.Enum)),
+            assertEmpty: true);
+
+    [Fact]
+    public virtual Task Equality_and_inline_Contains_of_nullable_enum()
+        => AssertQuery(ss => ss.Set<NullableBasicTypesEntity>()
+            .Where(b => b.Enum == BasicEnum.Two && new BasicEnum?[] { BasicEnum.Two, null }.Contains(b.Enum)));
+
+    [Fact]
+    public virtual Task Equality_to_null_and_inline_Contains_of_nullable_enum()
+        => AssertQuery(ss => ss.Set<NullableBasicTypesEntity>()
+            .Where(b => b.Enum == null && new BasicEnum?[] { BasicEnum.Two, null }.Contains(b.Enum)));
+
+    [Fact]
+    public virtual Task Equality_and_inline_Contains_of_enum_cast_to_int()
+        => AssertQuery(ss => ss.Set<BasicTypesEntity>()
+            .Where(b => b.Enum == BasicEnum.Two && new[] { 1, 2 }.Contains((int)b.Enum)));
+
+    #endregion Combined comparisons of one column
+
     [Fact]
     public virtual async Task Bitwise_and_enum_constant()
     {
