@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.Linq.Expressions;
+using System.Reflection;
 
 namespace Microsoft.EntityFrameworkCore.QueryVariants;
 
@@ -16,6 +17,9 @@ public static class Mutators
         new("bool", ChangePredicate),
         new("scalar", ChangeScalar),
         new("variable", ConstantToVariable),
+        new("share", ShareVariable),
+        new("list", ChangeList),
+        new("mark", MarkValue),
         new("order", AddOrdering),
         new("page", AddPaging),
         new("distinct", AddDistinct),
@@ -66,6 +70,54 @@ public static class Mutators
             chain, expressions, (node, _) => node is ConstantExpression { Value: int or string or Enum },
             (node, _) => Expressions.Variable(((ConstantExpression)node).Value!, node.Type),
             new EnumVariableFixer());
+
+    /// <summary>Uses one variable twice: for two values that the query has, or for one of them and in a new condition.</summary>
+    private static QueryChain? ShareVariable(QueryChain chain, Expressions expressions)
+    {
+        var finder = new ValueFinder(chain);
+        var values = finder.Values.Where(v => Expressions.IsScalar(v.Type)).ToList();
+        if (values.Count == 0)
+        {
+            return null;
+        }
+
+        var value = expressions.Pick(values);
+        var variable = value is ConstantExpression constant ? Expressions.Variable(constant.Value, value.Type) : value;
+        var others = values.Where(v => v != value && v.Type == value.Type).ToList();
+        if (others.Count > 0 && expressions.OneIn(2))
+        {
+            return Replace(value, variable)?.Replace(expressions.Pick(others), variable);
+        }
+
+        return Replace(value, variable) is { } changed
+            ? ReplaceNode(
+                changed, expressions, (node, element) => node.Type == typeof(bool) && Comparable(element).Count > 0,
+                (node, element) => Expression.MakeBinary(
+                    expressions.Pick(ExpressionType.AndAlso, ExpressionType.OrElse), node,
+                    Expressions.AreEqual(expressions.Pick(Comparable(element)), variable)))
+            : null;
+
+        QueryChain? Replace(Expression node, Expression replacement)
+            => chain.Replace(node, replacement);
+
+        List<Expression> Comparable(ParameterExpression element)
+            => Expressions.Scalars(element)
+                .Where(s => (Nullable.GetUnderlyingType(s.Type) ?? s.Type) == (Nullable.GetUnderlyingType(variable.Type) ?? variable.Type)).ToList();
+    }
+
+    private static QueryChain? ChangeList(QueryChain chain, Expressions expressions)
+        => ReplaceNode(
+            chain, expressions, (node, _) => node is MethodCallExpression { Method.Name: "Contains" },
+            (node, _) => expressions.InList(((MethodCallExpression)node).Arguments[((MethodCallExpression)node).Object == null ? 1 : 0]));
+
+    /// <summary>Asks for a value to be sent as a constant or as a parameter.</summary>
+    private static QueryChain? MarkValue(QueryChain chain, Expressions expressions)
+    {
+        var finder = new ValueFinder(chain);
+        return ReplaceNode(
+            chain, expressions, (node, _) => finder.CanReplace(node) && node is not ConstantExpression { Value: Enum },
+            (node, _) => expressions.Mark(node));
+    }
 
     private static QueryChain? AddOrdering(QueryChain chain, Expressions expressions)
     {
@@ -277,6 +329,11 @@ public static class Mutators
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
+            if (node.Method.DeclaringType == typeof(Values))
+            {
+                return node;
+            }
+
             if (node.Method.DeclaringType == typeof(Enumerable) && node.Method.Name == nameof(Enumerable.OrderBy))
             {
                 // It decides which element comes first, so it must stay unique.
@@ -302,6 +359,60 @@ public static class Mutators
         }
     }
 
+    /// <summary>Finds the values that a query gets from outside: constants and variables.</summary>
+    private sealed class ValueFinder : ExpressionVisitor
+    {
+        // The compiler folds an enum constant to an integer in a comparison. No C# has an integer variable there.
+        private readonly HashSet<Expression> _foldedEnums = [];
+        private readonly List<Expression> _values = [];
+
+        public ValueFinder(QueryChain chain)
+        {
+            foreach (var step in chain.Steps)
+            {
+                Visit(step.Lambda);
+            }
+        }
+
+        /// <summary>The constants and variables that can be replaced.</summary>
+        public IEnumerable<Expression> Values
+            => _values.Where(CanReplace);
+
+        public bool CanReplace(Expression node)
+            => Expressions.IsVariable(node) || node is ConstantExpression { Value: int or string or Enum } && !_foldedEnums.Contains(node);
+
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            if (!Expressions.IsVariable(node))
+            {
+                return base.VisitMember(node);
+            }
+
+            _values.Add(node);
+            return node;
+        }
+
+        protected override Expression VisitConstant(ConstantExpression node)
+        {
+            _values.Add(node);
+            return node;
+        }
+
+        protected override Expression VisitBinary(BinaryExpression node)
+        {
+            if (IsConvertedEnum(node.Left))
+            {
+                _foldedEnums.Add(node.Right is UnaryExpression { NodeType: ExpressionType.Convert } convert ? convert.Operand : node.Right);
+            }
+
+            return base.VisitBinary(node);
+        }
+
+        private static bool IsConvertedEnum(Expression node)
+            => node is UnaryExpression { NodeType: ExpressionType.Convert } convert
+                && (Nullable.GetUnderlyingType(convert.Operand.Type) ?? convert.Operand.Type).IsEnum;
+    }
+
     /// <summary>In a comparison, the compiler folds an enum constant to an integer, but it converts an enum variable.</summary>
     private sealed class EnumVariableFixer : ExpressionVisitor
     {
@@ -319,11 +430,5 @@ public static class Mutators
 
             return base.VisitBinary(node);
         }
-    }
-
-    private sealed class NodeReplacer(Expression oldNode, Expression newNode) : ExpressionVisitor
-    {
-        public override Expression? Visit(Expression? node)
-            => node == oldNode ? newNode : base.Visit(node);
     }
 }

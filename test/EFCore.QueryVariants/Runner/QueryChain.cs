@@ -94,6 +94,11 @@ public class QueryChain
     public QueryChain? With(int index, Step step)
         => Create([.. Steps.Take(index), step, .. Steps.Skip(index + 1)]);
 
+    /// <summary>Replaces one node, wherever it is.</summary>
+    public QueryChain? Replace(Expression node, Expression replacement)
+        => Create(
+            Steps.Select(s => s with { Arguments = s.Arguments.Select(a => new NodeReplacer(node, replacement).Visit(a)!).ToList() }).ToList());
+
     public QueryChain? Insert(int index, params Step[] steps)
         => Create([.. Steps.Take(index), .. steps, .. Steps.Skip(index)]);
 

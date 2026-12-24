@@ -62,7 +62,7 @@ public class CSharpPrinterTests
     [Fact]
     public void Everything_compiles()
     {
-        var source = new StringBuilder("using System;\nusing System.Linq;\nusing Microsoft.EntityFrameworkCore.QueryVariants;\nclass Queries\n{\n");
+        var source = new StringBuilder("using System;\nusing System.Collections.Immutable;\nusing System.Linq;\nusing Microsoft.EntityFrameworkCore;\nusing Microsoft.EntityFrameworkCore.QueryVariants;\nclass Queries\n{\n");
         foreach (var name in Seeds.All.Keys)
         {
             foreach (var variant in Generator.Generate(name, 300))
@@ -78,10 +78,11 @@ public class CSharpPrinterTests
             ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator).Select(f => MetadataReference.CreateFromFile(f)),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
-        Assert.Empty(
-            compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error)
+        var errors = string.Join(
+            '\n', compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error)
                 .Select(d => $"{d.GetMessage()}: {d.Location.SourceTree!.GetText().Lines[d.Location.GetLineSpan().StartLinePosition.Line]}")
                 .Take(5));
+        Assert.True(errors.Length == 0, errors);
     }
 
     private static string Print(Expression<Func<IQueryable<Ticket>, IQueryable>> query)

@@ -1,6 +1,7 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.Linq.Expressions;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -20,7 +21,7 @@ public static class Generator
         }
 
         var start = QueryChain.Parse(seed.Body);
-        var texts = new HashSet<string>();
+        var ids = new HashSet<string>();
         var variants = new List<Variant>();
         Add(start, []);
 
@@ -48,12 +49,15 @@ public static class Generator
         void Add(QueryChain chain, List<string> mutations)
         {
             var body = chain.ToExpression();
-            var text = body.ToString();
-            if (texts.Add(text))
+            var id = GetId(body);
+            if (ids.Add(id))
             {
-                var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..12].ToLowerInvariant();
                 variants.Add(new Variant(id, mutations, body, chain.Root));
             }
         }
     }
+
+    /// <summary>Queries have the same id when they are the same C#. The text of the tree doesn't tell whether two variables are one.</summary>
+    public static string GetId(Expression body)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(CSharpPrinter.Print(body))))[..12].ToLowerInvariant();
 }

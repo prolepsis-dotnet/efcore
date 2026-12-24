@@ -69,6 +69,8 @@ public static class CSharpPrinter
                     return ($"new {{ {string.Join(", ", row.Arguments.Select((a, i) => $"{"ABCD"[i]} = {Print(a)}"))} }}", Primary);
                 case NewArrayExpression { NodeType: ExpressionType.NewArrayInit } array:
                     return (Array(array.Type.GetElementType()!, array.Expressions.Select(e => Print(WithoutConversion(e)))), Primary);
+                case MethodCallExpression { Method: { DeclaringType: var type, Name: var name } } call when type == typeof(Values):
+                    return ($"EF.{(name == nameof(Values.AsConstant) ? "Constant" : "Parameter")}({Print(call.Arguments[0])})", Primary);
                 case MethodCallExpression { Object: { } instance } call:
                     return (Call(instance, call.Method, call.Arguments), Primary);
                 case MethodCallExpression { Method: var method } call
@@ -145,10 +147,13 @@ public static class CSharpPrinter
         {
             if (!_variables.TryGetValue((instance, member), out var name))
             {
-                var value = member is PropertyInfo property ? property.GetValue(instance) : ((FieldInfo)member).GetValue(instance);
+                var (value, type) = member is PropertyInfo property
+                    ? (property.GetValue(instance), property.PropertyType)
+                    : (((FieldInfo)member).GetValue(instance), ((FieldInfo)member).FieldType);
                 name = $"p{_variables.Count}";
                 _variables.Add((instance, member), name);
-                Declarations.Add($"var {name} = {Literal(value)};");
+                var declared = value == null || Nullable.GetUnderlyingType(type) != null ? TypeName(type) : "var";
+                Declarations.Add($"{declared} {name} = {(Expressions.GetListKind(type) is { } kind ? List(kind, value!) : Literal(value))};");
             }
 
             return name;
@@ -163,9 +168,32 @@ public static class CSharpPrinter
                 Enum e => Enum.IsDefined(e.GetType(), e) ? $"{e.GetType().Name}.{e}" : $"({e.GetType().Name}){e:D}",
                 int i => i.ToString(CultureInfo.InvariantCulture),
                 double d => d.ToString("R", CultureInfo.InvariantCulture) + "d",
-                Array array => Array(array.GetType().GetElementType()!, ((IEnumerable)array).Cast<object?>().Select(Literal)),
                 _ => throw new NotSupportedException($"Can't write a value of type {value.GetType()} as C#.")
             };
+
+        private static string List(ListKind kind, object list)
+        {
+            var type = list.GetType();
+            var element = type.IsArray
+                ? type.GetElementType()!
+                : type.GetInterfaces().Single(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable<>)).GetGenericArguments()[0];
+            var values = ((IEnumerable)list).Cast<object?>().ToList();
+            var isRange = values.Count > 10 && values.Select((v, i) => v is int number && number == i).All(b => b);
+            return (isRange, kind) switch
+            {
+                (true, ListKind.Enumerable) => Range(),
+                (true, _) => Range() + $".To{kind}()",
+                (_, ListKind.Array) => Literals(),
+                (_, ListKind.Enumerable) => Literals() + ".Select(i => i)",
+                _ => Literals() + $".To{kind}()"
+            };
+
+            string Literals()
+                => Array(element, values.Select(Literal));
+
+            string Range()
+                => $"Enumerable.Range(0, {values.Count})" + (element == typeof(int) ? "" : $".Select(i => ({TypeName(element)})i)");
+        }
 
         private static string Array(Type elementType, IEnumerable<string> values)
             => $"new {TypeName(elementType)}[] {{ {string.Join(", ", values)} }}";

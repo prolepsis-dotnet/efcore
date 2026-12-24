@@ -223,6 +223,26 @@ public class ReportTests
         Assert.DoesNotContain("SQL after", report);
     }
 
+    [Fact]
+    public void Long_sql_is_shortened()
+    {
+        var parameters = string.Join('\n', Enumerable.Range(0, 2500).Select(i => $".param set @p{i} {i}"));
+        var sql = $"{parameters}\n\nSELECT 1\nWHERE x IN ({new string('1', 5000)})";
+        RunLine[] failed = [Line("1", Outcome.Wrong, "db.Tickets") with { Sql = sql, Result = "", Expected = "Ticket#1" }];
+        RunLine[] works = [Line("1", Outcome.Ok, "db.Tickets")];
+
+        var compared = Comparison.Compare([Run(works)], [Run(failed)], [Run(works)], []);
+
+        var report = Report.Write(
+            new ReportData("S", "a", "b", 1, compared, Comparison.GroupFailures(compared), [], ListUnsupported: false));
+
+        Assert.True(report.Split('\n').Length < 200);
+        Assert.True(report.Split('\n').Max(l => l.Length) < 1000);
+        Assert.Contains(".param set @p0 0\n", report);
+        Assert.Contains("lines left out", report);
+        Assert.Contains("SELECT 1\nWHERE x IN (1", report);
+    }
+
     private static RunResult Run(RunLine[] lines)
         => new("sqlite", "Plain", lines);
 

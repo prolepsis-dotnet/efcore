@@ -99,6 +99,11 @@ public class Expected(ParameterExpression root, List<Ticket> data) : ExpressionV
 
     protected override Expression VisitMethodCall(MethodCallExpression node)
     {
+        if (node.Method.DeclaringType == typeof(Values))
+        {
+            return Visit(node.Arguments[0]);
+        }
+
         if (node.Method.Name is "OrderBy" or "OrderByDescending" or "ThenBy" or "ThenByDescending")
         {
             // Order by the nullable value. Converting it back would order null as zero.
@@ -129,15 +134,18 @@ public class Expected(ParameterExpression root, List<Ticket> data) : ExpressionV
                 Expression.Convert(Visit(node.Object)!, typeof(object)), Expression.Convert(Visit(node.Arguments[0]), typeof(object)));
         }
 
-        if (node.Method is { Name: "Contains", IsStatic: true })
+        if (node.Method.Name == "Contains")
         {
-            // The list can be a sequence or a span. The overload for spans has a comparer as its third argument.
-            var item = Visit(node.Arguments[1]);
-            if (item.Type != node.Arguments[1].Type)
+            // The list is the instance, or the first argument: a sequence or a span. The overload for spans has a comparer as its third argument.
+            var index = node.Object == null ? 1 : 0;
+            var item = Visit(node.Arguments[index]);
+            if (item.Type != node.Arguments[index].Type)
             {
                 return Expression.AndAlso(
                     Expression.NotEqual(item, Expression.Constant(null, item.Type)),
-                    node.Update(null, [Visit(node.Arguments[0]), Coerce(item, node.Arguments[1].Type), .. node.Arguments.Skip(2)]));
+                    node.Update(
+                        Visit(node.Object),
+                        [.. node.Arguments.Take(index).Select(Visit)!, Coerce(item, node.Arguments[index].Type), .. node.Arguments.Skip(index + 1)]));
             }
         }
 

@@ -2,10 +2,14 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Linq.Expressions;
 using System.Reflection;
 
 namespace Microsoft.EntityFrameworkCore.QueryVariants;
+
+/// <summary>The types that a variable with a list of values can have.</summary>
+public enum ListKind { Array, List, Enumerable, ImmutableArray }
 
 /// <summary>
 ///     Creates random expressions over an entity, a row or a group. The trees are the ones that the C# compiler creates, because bugs can
@@ -17,6 +21,9 @@ namespace Microsoft.EntityFrameworkCore.QueryVariants;
 /// </remarks>
 public class Expressions(Random random)
 {
+    /// <summary>More than the 2,100 parameters that SQL Server allows.</summary>
+    private const int LongList = 2500;
+
     private static readonly ConcurrentDictionary<PropertyInfo, bool> OptionalReferences = new();
     private static readonly string[] Texts = ["a", "b", "north", "bob"];
 
@@ -90,7 +97,7 @@ public class Expressions(Random random)
         }
 
         var collection = Collection(root);
-        switch (random.Next(9))
+        switch (random.Next(11))
         {
             case 3 when References(root, isOptional: false, depth: 2).Where(r => r.IsOptional).Select(r => r.Path).ToList() is [_, ..] optional:
                 var reference = Pick<Expression>(optional);
@@ -105,6 +112,11 @@ public class Expressions(Random random)
             case 8 when depth > 0:
                 return Expression.MakeBinary(
                     Pick(ExpressionType.AndAlso, ExpressionType.OrElse), Bool(root, depth - 1), Bool(root, depth - 1));
+            case 9 when depth > 0:
+                return VariableCondition(root, depth);
+            case 10 when depth > 0:
+                var valueType = Pick(typeof(int), typeof(string));
+                return InList(Expression.Condition(Bool(root, depth - 1), Constant(valueType), Constant(valueType)));
             default:
                 return Compare(Scalar(root));
         }
@@ -138,10 +150,7 @@ public class Expressions(Random random)
                 var array = Expression.NewArrayInit(value.Type, List());
                 return Call("Contains", [value.Type], array, value);
             case 1:
-                var values = Array.CreateInstance(value.Type, 2);
-                values.SetValue(Value(type), 0);
-                values.SetValue(canBeNull && OneIn(3) ? null : Value(type), 1);
-                return Call("Contains", [value.Type], Variable(values, values.GetType()), value);
+                return InList(value);
             case 2 when type.IsEnum && !canBeNull:
                 return Expression.Call(value, typeof(object).GetMethod(nameof(Equals), [typeof(object)])!, Expression.Convert(Constant(type), typeof(object)));
             case 2 when !canBeNull || type == typeof(string):
@@ -177,8 +186,125 @@ public class Expressions(Random random)
         }
     }
 
-    public static Expression Variable(object value, Type type)
-        => Expression.Property(Expression.Constant(Activator.CreateInstance(typeof(Box<>).MakeGenericType(type), value)), nameof(Box<>.Value));
+    // Part of the condition uses only variables, so EF Core can evaluate that part before it runs the query.
+    private Expression VariableCondition(Expression root, int depth)
+    {
+        switch (random.Next(4))
+        {
+            case 0:
+                return Expression.OrElse(Variable(OneIn(2), typeof(bool)), Bool(root, depth - 1));
+            case 1:
+                return Expression.Condition(Variable(OneIn(2), typeof(bool)), Bool(root, depth - 1), Bool(root, depth - 1));
+            default:
+                var value = MakeNullable(Scalar(root, typeof(int), typeof(int?), typeof(string)));
+                var type = Nullable.GetUnderlyingType(value.Type) ?? value.Type;
+                var variable = Variable(OneIn(2) ? null : Value(type), value.Type);
+                return Expression.OrElse(
+                    Expression.Equal(variable, Expression.Constant(null, value.Type)), Expression.Equal(value, variable));
+        }
+    }
+
+    // ---- Variables ----
+
+    public static Expression Variable(object? value, Type type)
+        => Expression.Property(
+            Expression.Constant(Activator.CreateInstance(typeof(Box<>).MakeGenericType(type), [value])), nameof(Box<>.Value));
+
+    public static bool IsVariable(Expression expression)
+        => expression is MemberExpression { Expression: ConstantExpression };
+
+    /// <summary>Whether the value is in a new list.</summary>
+    public Expression InList(Expression value)
+    {
+        var list = List(value.Type);
+        if (OneIn(6))
+        {
+            list = Mark(list);
+        }
+
+        // C# has another Any for immutable arrays, which EF Core doesn't know.
+        return OneIn(5) && GetListKind(list.Type) != ListKind.ImmutableArray ? Any() : Contains(list, value);
+
+        Expression Any()
+        {
+            var item = Parameter(value.Type);
+            return Call("Any", [value.Type], list, Expression.Lambda(AreEqual(item, value), item));
+        }
+    }
+
+    /// <summary>Compares two values that aren't constants with ==. One of them can have the nullable type.</summary>
+    public static Expression AreEqual(Expression left, Expression right)
+    {
+        var isNullable = Nullable.GetUnderlyingType(left.Type) != null || Nullable.GetUnderlyingType(right.Type) != null;
+        return Expression.Equal(Operand(left), Operand(right));
+
+        // The compiler compares enums as integers, with one conversion.
+        Expression Operand(Expression operand)
+            => (Nullable.GetUnderlyingType(operand.Type) ?? operand.Type).IsEnum
+                ? Expression.Convert(operand, isNullable ? typeof(int?) : typeof(int))
+                : isNullable ? MakeNullable(operand) : operand;
+    }
+
+    /// <summary>A variable with a list: of any kind, empty, with a value twice, with a null, or very long.</summary>
+    public Expression List(Type element)
+    {
+        var type = Nullable.GetUnderlyingType(element) ?? element;
+        Array values;
+        if (type == typeof(int) && OneIn(8))
+        {
+            values = element == type
+                ? Enumerable.Range(0, LongList).ToArray()
+                : Enumerable.Range(0, LongList).Select(i => (int?)i).ToArray();
+        }
+        else
+        {
+            values = Array.CreateInstance(element, random.Next(4));
+            for (var i = 0; i < values.Length; i++)
+            {
+                values.SetValue(i == 2 ? values.GetValue(0) : Value(type), i);
+            }
+
+            if (values.Length > 0 && (element != type || type == typeof(string)) && OneIn(2))
+            {
+                values.SetValue(null, values.Length - 1);
+            }
+        }
+
+        return ListVariable(Pick(Enum.GetValues<ListKind>()), values);
+    }
+
+    public static Expression ListVariable(ListKind kind, Array values)
+        => (Expression)typeof(Expressions).GetMethod(nameof(CreateList), BindingFlags.NonPublic | BindingFlags.Static)!
+            .MakeGenericMethod(values.GetType().GetElementType()!).Invoke(null, [kind, values])!;
+
+    private static Expression CreateList<T>(ListKind kind, T[] values)
+        => kind switch
+        {
+            ListKind.Array => Variable(values, typeof(T[])),
+            ListKind.List => Variable(values.ToList(), typeof(List<T>)),
+            ListKind.Enumerable => Variable(values.Select(v => v), typeof(IEnumerable<T>)),
+            _ => Variable(values.ToImmutableArray(), typeof(ImmutableArray<T>))
+        };
+
+    /// <summary>Returns null when the type isn't one for a list of values.</summary>
+    public static ListKind? GetListKind(Type type)
+        => type.IsArray ? ListKind.Array
+            : !type.IsGenericType ? null
+            : type.GetGenericTypeDefinition() is var definition && definition == typeof(List<>) ? ListKind.List
+            : definition == typeof(IEnumerable<>) ? ListKind.Enumerable
+            : definition == typeof(ImmutableArray<>) ? ListKind.ImmutableArray
+            : null;
+
+    public static Expression Contains(Expression list, Expression value)
+        => GetListKind(list.Type) is ListKind.List or ListKind.ImmutableArray
+            ? Expression.Call(list, list.Type.GetMethod("Contains", [value.Type])!, value)
+            : Call("Contains", [value.Type], list, value);
+
+    /// <summary>Asks EF Core to send the value as a constant or as a parameter.</summary>
+    public Expression Mark(Expression value)
+        => Expression.Call(
+            typeof(Values), value is ConstantExpression ? nameof(Values.AsParameter) : Pick(nameof(Values.AsConstant), nameof(Values.AsParameter)),
+            [value.Type], value);
 
     // ---- Aggregates ----
 

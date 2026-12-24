@@ -26,10 +26,15 @@ public static class Seeds
 
             ["WhereEnum"] = Seed(tickets => tickets.Where(t => t.Channel == Channel.Web)),
 
+            ["WhereContainsVariable"] = WhereContains([1, 2, 3]),
+
             ["WhereOrderedPage"] = Seed(tickets => tickets.Where(t => t.Priority > 1).OrderBy(t => t.Id).Skip(1).Take(5)),
 
             ["SelectScalars"] = Seed(tickets => tickets.Select(t => new Row<int, string?>(t.Id, t.Title)))
         };
+
+    private static Expression<Func<IQueryable<Ticket>, IQueryable>> WhereContains(List<int> ids)
+        => Seed(tickets => tickets.Where(t => ids.Contains(t.Id)));
 
     /// <summary>Creates a row the way the compiler creates an anonymous type, so that EF Core knows which value each member has.</summary>
     public static NewExpression NewRow(IReadOnlyList<Expression> values)

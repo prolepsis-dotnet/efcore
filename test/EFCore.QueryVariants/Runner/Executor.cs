@@ -41,7 +41,7 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure)
         using var db = new HelpDesk(kind, configure);
         db.Database.SetCommandTimeout(10);
         var set = (IQueryable)db.Tickets;
-        var query = new RootReplacer(variant.Root, set.Expression).Visit(variant.Body);
+        var query = new QueryPreparer(variant.Root, set.Expression).Visit(variant.Body);
         string? sql = null, sqlError = null;
         try
         {
@@ -202,8 +202,21 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure)
         }
     }
 
-    private sealed class RootReplacer(ParameterExpression root, Expression replacement) : ExpressionVisitor
+    /// <summary>Replaces what stands for a part of EF Core by the real one.</summary>
+    private sealed class QueryPreparer(ParameterExpression root, Expression replacement) : ExpressionVisitor
     {
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            if (node.Method.DeclaringType != typeof(Values))
+            {
+                return base.VisitMethodCall(node);
+            }
+
+            var value = Visit(node.Arguments[0]);
+            var method = typeof(EF).GetMethod(node.Method.Name == nameof(Values.AsConstant) ? "Constant" : "Parameter");
+            return method == null ? value : Expression.Call(method.MakeGenericMethod(value.Type), value);
+        }
+
         protected override Expression VisitParameter(ParameterExpression node)
             => node == root ? replacement : node;
     }

@@ -189,7 +189,7 @@ public static class Report
                 {
                     Line(title);
                     Line();
-                    Block("sql", sql);
+                    Block("sql", ShortenSql(sql));
                 }
             }
         }
@@ -216,6 +216,14 @@ public static class Report
 
         static string Result(string? result)
             => $"`{(string.IsNullOrEmpty(result) ? "(nothing)" : OneLine(result, MaxResultLength))}`";
+
+        // A query with a list of thousands of values can have a line for each of them, or one very long line.
+        static string ShortenSql(string sql)
+        {
+            var lines = sql.ReplaceLineEndings("\n").Split('\n').Select(l => l.Length > 500 ? l[..500] + "…" : l).ToList();
+            return string.Join(
+                '\n', lines.Count <= 100 ? lines : [.. lines.Take(10), $"-- … {lines.Count - 70} lines left out", .. lines.TakeLast(60)]);
+        }
 
         static string OneLine(string line, int length)
             => line.ReplaceLineEndings(" ") is var single && single.Length > length ? single[..length] + "…" : single;

@@ -173,10 +173,4 @@ public static class Shrinker
             return base.VisitMethodCall(node);
         }
     }
-
-    private sealed class NodeReplacer(Expression oldNode, Expression newNode) : ExpressionVisitor
-    {
-        public override Expression? Visit(Expression? node)
-            => node == oldNode ? newNode : base.Visit(node);
-    }
 }
