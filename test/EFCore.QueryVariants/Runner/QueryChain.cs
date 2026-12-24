@@ -187,7 +187,7 @@ public class QueryChain
         }
 
         var (outer, matches) = (Expression.Parameter(type, outerName),
-            Expression.Parameter(typeof(IEnumerable<>).MakeGenericType(inner), innerName + "s"));
+            Expression.Parameter(typeof(IEnumerable<>).MakeGenericType(inner), "matches"));
         var grouped = Expression.Lambda(Seeds.NewRow([outer, matches]), outer, matches);
         var group = Expression.Parameter(grouped.ReturnType, "x");
         return Expression.Call(
@@ -216,6 +216,10 @@ public class QueryChain
 
     public QueryChain? Add(params IReadOnlyList<Step> steps)
         => Insert(Steps.Count, steps);
+
+    /// <summary>Only the first steps.</summary>
+    public QueryChain? First(int count)
+        => Create(Root, [.. Steps.Take(count)]);
 
     public QueryChain? Without(int index)
         => Create(Root, [.. Steps.Take(index), .. Steps.Skip(index + 1)]);

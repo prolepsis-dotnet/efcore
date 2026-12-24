@@ -41,7 +41,7 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure)
         using var db = new HelpDesk(kind, configure);
         db.Database.SetCommandTimeout(10);
         var set = (IQueryable)db.Tickets;
-        var query = new QueryPreparer(variant.Root, db).Visit(variant.Body);
+        var query = new QueryPreparer(variant.Root, db).Visit(HasLeftJoin ? variant.Body : ReplaceLeftJoins(variant.Body));
         string? sql = null, sqlError = null;
         try
         {
@@ -75,6 +75,24 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure)
             var inner = Innermost(exception);
             return line with { Outcome = Classify(inner), Error = Describe(inner), Sql = sql };
         }
+    }
+
+    private static bool HasLeftJoin
+        => typeof(DbContext).Assembly.GetName().Version!.Major >= 10;
+
+    // Older versions don't know the operator, but they know the long form of the same join.
+    internal static Expression ReplaceLeftJoins(Expression body)
+    {
+        var chain = QueryChain.Parse(body);
+        for (var i = 0; i < chain.Steps.Count; i++)
+        {
+            if (chain.Steps[i].Method == "LeftJoin")
+            {
+                chain = chain.With(i, chain.Steps[i] with { Method = "GroupJoin" })!;
+            }
+        }
+
+        return chain.ToExpression();
     }
 
     /// <summary>
@@ -133,13 +151,7 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure)
 
         var visitor = new Expected(root, _graph);
         var selectors = orderings.Select(o => Expression.Lambda(visitor.Visit(o.Body), o.Parameters).Compile()).ToList();
-        return items.Select(
-            item =>
-            {
-                // Entities from the database don't have their navigations loaded, so use the same one from the graph.
-                var source = item is Ticket ticket ? _graph.Tickets.Single(t => t.Id == ticket.Id) : item;
-                return string.Join("|", selectors.Select(s => Format(s.DynamicInvoke(source))));
-            }).ToList();
+        return items.Select(_graph.Find).Select(item => string.Join("|", selectors.Select(s => Format(s.DynamicInvoke(item))))).ToList();
     }
 
     private static List<object?> Execute(IQueryProvider provider, Expression query)
@@ -157,7 +169,7 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure)
     private static string Join(List<string> rows, bool isOrdered)
         => string.Join(" ", isOrdered ? rows : rows.Order(StringComparer.Ordinal));
 
-    private static string Format(object? value)
+    internal static string Format(object? value)
         => value switch
         {
             null => "null",
@@ -197,7 +209,10 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure)
 
         protected override Expression VisitMember(MemberExpression node)
         {
-            Found |= node.Member is PropertyInfo { PropertyType: var type } && type == typeof(Agent);
+            // Not in a row: that is an agent from a join, which has no such problem.
+            Found |= node.Member is PropertyInfo { PropertyType: var type, DeclaringType: var owner }
+                && type == typeof(Agent)
+                && HelpDesk.IsEntity(owner!);
             return base.VisitMember(node);
         }
     }

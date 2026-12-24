@@ -26,7 +26,9 @@ public static class Mutators
         new("project", ChangeProjection),
         new("key", ChangeKey),
         new("aggregate", ChangeAggregate),
-        new("reproject", AddProjection)
+        new("reproject", AddProjection),
+        new("join", AddJoin),
+        new("optional", ChangeJoin)
     ];
 
     private static QueryChain? AddWhere(QueryChain chain, Expressions expressions)
@@ -119,6 +121,36 @@ public static class Mutators
             (node, _) => expressions.Mark(node));
     }
 
+    private static QueryChain? AddJoin(QueryChain chain, Expressions expressions)
+    {
+        var index = PickIndex(chain, expressions);
+        // More joins would only make the results large.
+        return Expressions.HasEntities(chain.ElementTypes[index]) && chain.Steps.Count(s => s.InnerType != null) < 3
+            ? chain.Insert(index, expressions.Join(chain.ElementTypes[index]))
+            : null;
+    }
+
+    /// <summary>Makes an inner join from a left join, or the other way around.</summary>
+    private static QueryChain? ChangeJoin(QueryChain chain, Expressions expressions)
+    {
+        var joins = Enumerable.Range(0, chain.Steps.Count).Where(i => chain.Steps[i].InnerType is { } type && (HelpDesk.IsEntity(type) || !chain.Steps[i].IsKeyJoin))
+            .ToList();
+        if (joins.Count == 0)
+        {
+            return null;
+        }
+
+        var index = expressions.Pick(joins);
+        var step = chain.Steps[index];
+        if (step.IsKeyJoin)
+        {
+            return chain.With(index, step with { Method = expressions.Pick(new[] { "Join", "LeftJoin", "GroupJoin" }.Where(m => m != step.Method).ToList()) });
+        }
+
+        var body = step.IsLeftJoin ? ((MethodCallExpression)step.Lambda!.Body).Arguments[0] : Expressions.DefaultIfEmpty(step.Lambda!.Body);
+        return chain.With(index, step with { Arguments = [Expression.Lambda(body, step.Lambda.Parameters)] });
+    }
+
     private static QueryChain? AddOrdering(QueryChain chain, Expressions expressions)
     {
         var index = PickIndex(chain, expressions);
@@ -188,7 +220,7 @@ public static class Mutators
     private static QueryChain? ChangeKey(QueryChain chain, Expressions expressions)
     {
         var index = chain.Steps.ToList().FindIndex(s => s.Method == "GroupBy");
-        if (index < 0 || !HelpDesk.IsEntity(chain.ElementTypes[index]))
+        if (index < 0 || !Expressions.HasEntities(chain.ElementTypes[index]))
         {
             return null;
         }
@@ -209,16 +241,14 @@ public static class Mutators
     {
         if (chain.Steps.All(s => s.Method != "GroupBy"))
         {
-            if (chain.ElementTypes[^1] != typeof(Ticket))
-            {
-                return null;
-            }
-
-            var element = expressions.Parameter(typeof(Ticket));
+            // Values can't be grouped in an interesting way, so what comes after the last entities makes place for the group.
+            var count = chain.ElementTypes.ToList().FindLastIndex(Expressions.HasEntities);
+            var type = chain.ElementTypes[count];
+            var element = expressions.Parameter(type);
             var key = Expression.Lambda(expressions.Scalar(element), element);
-            var grouping = expressions.Parameter(typeof(IGrouping<,>).MakeGenericType(key.ReturnType, typeof(Ticket)));
+            var grouping = expressions.Parameter(typeof(IGrouping<,>).MakeGenericType(key.ReturnType, type));
             Expression[] values = [Expression.Property(grouping, "Key"), expressions.Aggregate(grouping)];
-            return chain.Add(
+            return chain.First(count)?.Add(
                 new Step("GroupBy", [key]), new Step("Select", [Expression.Lambda(Seeds.NewRow(values), grouping)]));
         }
 
@@ -234,7 +264,7 @@ public static class Mutators
     private static QueryChain? AddProjection(QueryChain chain, Expressions expressions)
     {
         var element = expressions.Parameter(chain.ElementTypes[^1]);
-        if (HelpDesk.IsEntity(element.Type))
+        if (Expressions.HasEntities(element.Type))
         {
             return chain.Add(
                 new Step(
@@ -253,7 +283,7 @@ public static class Mutators
 
     private static Expression NewValue(ParameterExpression element, Expressions expressions)
         => Expressions.IsGrouping(element.Type) ? expressions.Aggregate(element)
-            : typeof(IRow).IsAssignableFrom(element.Type) ? expressions.Scalar(element)
+            : !Expressions.HasEntities(element.Type) ? expressions.Scalar(element)
             : expressions.Pick(0, 1, 2, 3) switch
             {
                 0 => expressions.Int(element, 1),
@@ -290,26 +320,29 @@ public static class Mutators
         ExpressionVisitor? fix = null)
     {
         var sites = chain.Steps.SelectMany(
-            (step, i) =>
-            {
-                var finder = new NodeFinder(isMatch);
-                finder.Visit(step.Lambda);
-                return finder.Found.Select(f => (Step: i, f.Node, f.Element));
-            }).ToList();
+            (step, i) => step.Arguments.SelectMany(
+                (argument, j) =>
+                {
+                    var finder = new NodeFinder(isMatch);
+                    finder.Visit(argument);
+                    return finder.Found.Select(f => (Step: i, Argument: j, f.Node, f.Element));
+                })).ToList();
         if (sites.Count == 0)
         {
             return null;
         }
 
-        var (index, node, element) = expressions.Pick(sites);
-        var lambda = (LambdaExpression)new NodeReplacer(node, replace(node, element)).Visit(chain.Steps[index].Lambda!)!;
-        lambda = fix?.VisitAndConvert(lambda, null) ?? lambda;
-        if (chain.Steps[index].Method is "Select" && lambda.Body is NewExpression row)
+        var (index, argument, node, element) = expressions.Pick(sites);
+        var arguments = chain.Steps[index].Arguments.ToList();
+        var changed = new NodeReplacer(node, replace(node, element)).Visit(arguments[argument])!;
+        changed = fix?.Visit(changed) ?? changed;
+        if (chain.Steps[index].Method is "Select" && changed is LambdaExpression { Body: NewExpression row } lambda)
         {
-            lambda = Expression.Lambda(Seeds.NewRow(row.Arguments), lambda.Parameters);
+            changed = Expression.Lambda(Seeds.NewRow(row.Arguments), lambda.Parameters);
         }
 
-        return chain.With(index, chain.Steps[index] with { Arguments = [lambda] });
+        arguments[argument] = changed;
+        return chain.With(index, chain.Steps[index] with { Arguments = arguments });
     }
 
     /// <summary>Finds nodes inside lambdas over an entity or a row, together with the parameter of the innermost one.</summary>
@@ -373,9 +406,9 @@ public static class Mutators
 
         public ValueFinder(QueryChain chain)
         {
-            foreach (var step in chain.Steps)
+            foreach (var argument in chain.Steps.SelectMany(s => s.Arguments))
             {
-                Visit(step.Lambda);
+                Visit(argument);
             }
         }
 

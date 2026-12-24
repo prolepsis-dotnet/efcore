@@ -48,6 +48,10 @@ public class Expressions(Random random)
     public static bool Supports(Type type)
         => HelpDesk.IsEntity(type) || typeof(IRow).IsAssignableFrom(type) || IsGrouping(type);
 
+    /// <summary>Whether the element is an entity, or a row that a join made.</summary>
+    public static bool HasEntities(Type type)
+        => HelpDesk.IsEntity(type) || typeof(IRow).IsAssignableFrom(type) && HasEntities(type.GetProperty("A")!.PropertyType);
+
     // ---- Values ----
 
     /// <summary>A mapped scalar, maybe through references. It is nullable when a reference on the way to it is optional.</summary>
@@ -101,10 +105,10 @@ public class Expressions(Random random)
     {
         if (IsGrouping(root.Type))
         {
-            return Compare(Call("Count", [typeof(Ticket)], root));
+            return Compare(Call("Count", [Element(root)], root));
         }
 
-        if (typeof(IRow).IsAssignableFrom(root.Type))
+        if (!HasEntities(root.Type))
         {
             return Scalars(root).Any() ? Compare(Scalar(root)) : Expression.Constant(true);
         }
@@ -368,19 +372,28 @@ public class Expressions(Random random)
             => MakeNullable(Scalar(row, typeof(int), typeof(int?)));
 
         Expression Matches(ParameterExpression row)
-        {
-            var pairs = (from inner in Scalars(row).Where(CanMatch)
-                         from outer in OuterValues().Where(CanMatch)
-                         where (Nullable.GetUnderlyingType(inner.Type) ?? inner.Type) == (Nullable.GetUnderlyingType(outer.Type) ?? outer.Type)
-                         select (inner, outer)).ToList();
-            if (pairs.Count == 0)
-            {
-                return Compare(Scalar(row));
-            }
+            => Match(row, root);
+    }
 
-            var (left, right) = Pick(pairs);
-            return OneIn(4) ? Expression.AndAlso(AreEqual(left, right), Compare(Scalar(row))) : AreEqual(left, right);
+    // A condition that compares a value of the row with a value of the outer element.
+    private Expression Match(Expression row, Expression root)
+    {
+        var pairs = GetPairs(row, root);
+        if (pairs.Count == 0)
+        {
+            return Compare(Scalar(row));
         }
+
+        var (left, right) = Pick(pairs);
+        return OneIn(4) ? Expression.AndAlso(AreEqual(left, right), Compare(Scalar(row))) : AreEqual(left, right);
+    }
+
+    private static List<(Expression Inner, Expression Outer)> GetPairs(Expression row, Expression root)
+    {
+        return (from inner in Scalars(row).Where(CanMatch)
+                from outer in OuterValues().Where(CanMatch)
+                where (Nullable.GetUnderlyingType(inner.Type) ?? inner.Type) == (Nullable.GetUnderlyingType(outer.Type) ?? outer.Type)
+                select (inner, outer)).ToList();
 
         IEnumerable<Expression> OuterValues()
         {
@@ -398,6 +411,54 @@ public class Expressions(Random random)
             => (Nullable.GetUnderlyingType(value.Type) ?? value.Type) is var t && t != typeof(bool) && t != typeof(Channel);
     }
 
+    // ---- Joins ----
+
+    /// <summary>A join of any kind to elements of this type.</summary>
+    public Step Join(Type type)
+    {
+        var element = Parameter(type);
+        if (OneIn(8))
+        {
+            // To a list of values. An immutable array would need a cast.
+            var kind = Pick(ListKind.Array, ListKind.List, ListKind.Enumerable);
+            var values = Enumerable.Range(0, OneIn(6) ? LongList : random.Next(4)).Select(i => i < 2 ? random.Next(4) : i).ToArray();
+            var item = Parameter(typeof(int));
+            return new Step(
+                "Join",
+                [ListVariable(kind, values), Expression.Lambda(Scalar(element, typeof(int)), element), Expression.Lambda(item, item)]);
+        }
+
+        Expression table = Expression.Call(typeof(Tables), nameof(Tables.All), [Pick(HelpDesk.OtherTypes)]);
+        if (OneIn(2))
+        {
+            var row = Parameter(Element(table));
+            var (inner, outer) = Pick(GetPairs(row, element));
+            if (inner.Type != outer.Type)
+            {
+                (inner, outer) = (MakeNullable(inner), MakeNullable(outer));
+            }
+
+            return new Step(
+                Pick("Join", "LeftJoin", "GroupJoin"),
+                [
+                    OneIn(4) ? Call("Where", table, r => Bool(r, 1)) : table, Expression.Lambda(outer, element), Expression.Lambda(inner, row)
+                ]);
+        }
+
+        var collection = Collection(element) is { } navigation && !OneIn(3)
+            ? OneIn(3) ? Call("Where", navigation, x => Bool(x, 1)) : navigation
+            : Call("Where", table, r => Match(r, element));
+        if (OneIn(3))
+        {
+            collection = Call("Select", collection, x => Scalar(x));
+        }
+
+        return new Step("SelectMany", [Expression.Lambda(OneIn(2) ? DefaultIfEmpty(collection) : collection, element)]);
+    }
+
+    public static Expression DefaultIfEmpty(Expression source)
+        => Call("DefaultIfEmpty", [Element(source)], source);
+
     // ---- Aggregates ----
 
     public Expression Aggregate(ParameterExpression grouping)
@@ -411,7 +472,7 @@ public class Expressions(Random random)
         switch (random.Next(11))
         {
             case 0:
-                return Call("Count", [typeof(Ticket)], source);
+                return Call("Count", [Element(source)], source);
             case 1 or 2:
                 return Call("Count", source, t => Bool(t, 1));
             case 3:
@@ -428,6 +489,9 @@ public class Expressions(Random random)
                 var values = Call("Select", source, t => Scalar(t));
                 Type[] type = [values.Type.GetGenericArguments()[0]];
                 return Call("Count", type, Call("Distinct", type, values));
+            case 10 when !HelpDesk.IsEntity(Element(source)):
+                // There is no single value to order the rows of a join by.
+                return Call("Sum", source, NullableInt);
             default:
                 var ordered = Call("OrderBy", source, t => Expression.Property(t, nameof(Ticket.Id)));
                 return Call("FirstOrDefault", [typeof(int?)], Call("Select", ordered, NullableInt));

@@ -30,6 +30,28 @@ public static class Seeds
 
             ["WhereOrderedPage"] = Seed(tickets => tickets.Where(t => t.Priority > 1).OrderBy(t => t.Id).Skip(1).Take(5)),
 
+            ["SelectManyComments"] = Seed(
+                tickets => tickets.SelectMany(t => t.Comments, (t, c) => new Row<Ticket, Comment>(t, c))
+                    .Select(r => new Row<int, int>(r.A.Id, r.B.Length))),
+
+            ["SelectManyDefaultIfEmpty"] = Seed(
+                tickets => tickets.SelectMany(t => t.Comments.DefaultIfEmpty(), (t, c) => new OptionalRow<Ticket, Comment>(t, c))
+                    .Select(r => new Row<int, int?>(r.A.Id, (int?)r.B!.Length))),
+
+            ["JoinAgents"] = Seed(
+                tickets => tickets.Join(Tables.All<Agent>(), t => t.AgentId, a => a.Id, (t, a) => new Row<Ticket, Agent>(t, a))
+                    .Select(r => new Row<int, string>(r.A.Id, r.B.Name))),
+
+            ["LeftJoinOrders"] = Seed(
+                tickets => tickets.LeftJoin(Tables.All<Order>(), t => t.OrderId, o => (int?)o.Id, (t, o) => new OptionalRow<Ticket, Order>(t, o))
+                    .Select(r => new Row<int, int?>(r.A.Id, (int?)r.B!.Total))),
+
+            ["GroupJoinComments"] = Seed(
+                tickets => tickets
+                    .GroupJoin(Tables.All<Comment>(), t => t.Id, c => c.TicketId, (t, matches) => new Row<Ticket, IEnumerable<Comment>>(t, matches))
+                    .SelectMany(x => x.B.DefaultIfEmpty(), (x, c) => new OptionalRow<Ticket, Comment>(x.A, c))
+                    .Select(r => new Row<int, int?>(r.A.Id, (int?)r.B!.Length))),
+
             ["SelectScalars"] = Seed(tickets => tickets.Select(t => new Row<int, string?>(t.Id, t.Title)))
         };
 
@@ -67,7 +89,7 @@ public static class Seeds
     {
         protected override Expression VisitNew(NewExpression node)
             => node.Members == null && typeof(IRow).IsAssignableFrom(node.Type)
-                ? NewRow(Visit(node.Arguments))
+                ? NewRow(node.Type, Visit(node.Arguments))
                 : base.VisitNew(node);
     }
 }

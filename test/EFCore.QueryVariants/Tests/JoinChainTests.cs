@@ -22,7 +22,7 @@ public class JoinChainTests
         ["LeftJoin"] = tickets => tickets.LeftJoin(
             Tables.All<Order>(), t => t.OrderId, o => (int?)o.Id, (t, o) => new Row<Ticket, Order?>(t, o)),
         ["GroupJoin"] = tickets => tickets
-            .GroupJoin(Tables.All<Comment>(), t => t.Id, c => c.TicketId, (t, cs) => new Row<Ticket, IEnumerable<Comment>>(t, cs))
+            .GroupJoin(Tables.All<Comment>(), t => t.Id, c => c.TicketId, (t, matches) => new Row<Ticket, IEnumerable<Comment>>(t, matches))
             .SelectMany(x => x.B.DefaultIfEmpty(), (x, c) => new Row<Ticket, Comment?>(x.A, c))
     };
 

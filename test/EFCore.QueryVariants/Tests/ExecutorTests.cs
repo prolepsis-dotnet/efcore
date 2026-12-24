@@ -100,6 +100,74 @@ public sealed class ExecutorTests : IDisposable
     public void Ordering_by_a_navigation_is_checked()
         => Assert.Equal(Outcome.Ok, Run(ModelKind.Plain, tickets => tickets.OrderBy(t => t.Order!.Total).ThenByDescending(t => t.Id)).Outcome);
 
+    [Theory, InlineData("LeftJoinOrders"), InlineData("GroupJoinComments"), InlineData("SelectManyDefaultIfEmpty")]
+    public void Optional_side_without_a_match(string seed)
+    {
+        // The seed's join, followed by values of the side that can be missing.
+        var chain = QueryChain.Parse(Seeds.All[seed].Body);
+        var row = Expression.Parameter(chain.ElementTypes[1], "r");
+        var side = Expression.Property(row, "B");
+        var id = Expression.Property(side, "Id");
+        var selector = Seeds.NewRow(
+        [
+            Expression.Property(Expression.Property(row, "A"), "Id"), Expression.Convert(id, typeof(int?)),
+            Expression.Equal(side, Expression.Constant(null, side.Type)), Expression.NotEqual(id, Expression.Constant(3))
+        ]);
+        chain = chain.Without(1)!.Add(new Step("Select", [Expression.Lambda(selector, row)]))!;
+
+        var line = CreateExecutor(ModelKind.Plain).Run(new Variant("id", [], chain.ToExpression(), chain.Root));
+
+        Assert.Equal((Outcome.Ok, null), (line.Outcome, line.Error));
+        Assert.Contains("{4, null, True, True}", line.Result);
+    }
+
+    [Fact]
+    public void Default_of_a_value_is_zero_and_of_a_nullable_value_null()
+    {
+        using var database = new TestDatabase();
+        var values = database.Run(
+            tickets => tickets.SelectMany(t => t.Comments.Select(c => c.Length).DefaultIfEmpty(), (t, i) => new Row<Ticket, int>(t, i)));
+        var nullable = database.Run(
+            tickets => tickets.SelectMany(t => t.Comments.Select(c => c.AuthorId).DefaultIfEmpty(), (t, i) => new Row<Ticket, int?>(t, i)));
+
+        Assert.Equal((Outcome.Ok, null), (values.Outcome, values.Error));
+        Assert.Contains("{Ticket#4, 0}", values.Result);
+        Assert.Equal((Outcome.Ok, null), (nullable.Outcome, nullable.Error));
+        Assert.Contains("{Ticket#4, null}", nullable.Result);
+    }
+
+    [Fact]
+    public void Rows_with_entities_are_ordered_by_their_navigations()
+    {
+        var line = Run(
+            ModelKind.Plain,
+            tickets => tickets.SelectMany(t => t.Comments, (t, c) => new Row<Ticket, Comment>(t, c)).OrderBy(r => r.B.Author!.Level)
+                .ThenBy(r => r.A.Agent.Name));
+
+        Assert.Equal((Outcome.Ok, null), (line.Outcome, line.Error));
+    }
+
+    [Fact]
+    public void Older_versions_get_the_long_form_of_a_left_join()
+    {
+        var seed = Seeds.All["LeftJoinOrders"];
+        var graph = Data.Graph(ModelKind.Plain);
+
+        var replaced = Executor.ReplaceLeftJoins(seed.Body);
+
+        Assert.Matches(@"^db\.Tickets\.GroupJoin\(.*\)\.SelectMany\(.*DefaultIfEmpty\(\)", CSharpPrinter.Print(replaced));
+        Assert.Equal(InMemory.Run(seed.Body, seed.Parameters[0], graph), InMemory.Run(replaced, seed.Parameters[0], graph));
+    }
+
+    [Fact]
+    public void Joined_agents_are_checked_when_the_model_hides_some()
+        => Assert.Equal(
+            Outcome.Ok,
+            Run(
+                ModelKind.RequiredFiltered,
+                tickets => tickets.Join(Tables.All<Agent>(), t => t.Priority, a => a.Level, (t, a) => new Row<Ticket, Agent>(t, a))
+                    .Where(r => r.B.Name != "ann")).Outcome);
+
     [Fact]
     public void Wrong_order_is_wrong()
         => Assert.Equal(Outcome.Wrong, Executor.Compare(["b", "a"], ["2", "1"], ["a", "b"], ["1", "2"]));
@@ -125,7 +193,7 @@ public sealed class ExecutorTests : IDisposable
             db.Database.ExecuteSqlRaw("""PRAGMA foreign_keys = 0; DROP TABLE "Tickets";""");
         }
 
-        return executor.Run(new Variant("id", ["where"], query.Body, query.Parameters[0]));
+        return executor.Run(new Variant("id", ["where"], Seeds.NameRowMembers(query.Body), query.Parameters[0]));
     }
 
     private Executor CreateExecutor(ModelKind kind)

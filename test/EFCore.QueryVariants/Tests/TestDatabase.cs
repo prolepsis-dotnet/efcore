@@ -24,7 +24,7 @@ public sealed class TestDatabase : IDisposable
         => _connection.Dispose();
 
     public RunLine Run(Expression<Func<IQueryable<Ticket>, IQueryable>> query)
-        => Run(query.Body, query.Parameters[0]);
+        => Run(Seeds.NameRowMembers(query.Body), query.Parameters[0]);
 
     public RunLine Run(Expression body, ParameterExpression root)
         => _executor.Run(new Variant("id", [], body, root));

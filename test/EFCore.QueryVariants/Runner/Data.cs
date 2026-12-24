@@ -16,6 +16,21 @@ public class Graph(IReadOnlyDictionary<Type, IList> tables)
 
     public IList All(Type type)
         => tables[type];
+
+    /// <summary>
+    ///     Returns the same entity from the graph, or a row with the same entities from the graph. Those that come from a database don't have
+    ///     their navigations loaded.
+    /// </summary>
+    public object? Find(object? item)
+        => item switch
+        {
+            IRow row => Activator.CreateInstance(row.GetType(), row.Values.Select(Find).ToArray()),
+            not null when HelpDesk.IsEntity(item.GetType()) => All(item.GetType()).Cast<object>().Single(e => GetId(e) == GetId(item)),
+            _ => item
+        };
+
+    private static int GetId(object entity)
+        => (int)entity.GetType().GetProperty("Id")!.GetValue(entity)!;
 }
 
 /// <summary>

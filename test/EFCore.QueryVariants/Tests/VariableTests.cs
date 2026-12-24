@@ -9,7 +9,7 @@ namespace Microsoft.EntityFrameworkCore.QueryVariants;
 public class VariableTests
 {
     private static readonly IReadOnlyList<string> Generated
-        = Generator.Generate("WhereContainsVariable", 500).Select(v => CSharpPrinter.Print(v.Body)).ToList();
+        = Generator.Generate("WhereContainsVariable", 1000).Select(v => CSharpPrinter.Print(v.Body)).ToList();
 
     [Fact]
     public void Shared_and_equal_variables_are_different_variants()
@@ -20,7 +20,7 @@ public class VariableTests
 
         Assert.Equal("var p0 = 1;\ndb.Tickets.Where(t => t.Id == p0 || t.Priority == p0)", CSharpPrinter.Print(shared));
         Assert.NotEqual(Generator.GetId(shared), Generator.GetId(equal));
-        Assert.Contains(Generated, text => Regex.IsMatch(text, @"^var p0 = \d;\n.*\bp0\b.*\bp0\b", RegexOptions.Multiline));
+        Assert.True(Generated.Count(text => Regex.IsMatch(text, @"var (p\d) = \d;\n(.*\n)*.*\b\1\b.*\b\1\b")) >= 5);
 
         static Expression Where(Expression first, Expression second)
             => TestDatabase.Where(

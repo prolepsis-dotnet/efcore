@@ -58,7 +58,21 @@ public class GeneratorTests
                 InMemory.Run(v.Body, v.Root, reversed).Select(Describe).Order(StringComparer.Ordinal)));
 
         static string Describe(object? item)
-            => item is Ticket ticket ? ticket.Id.ToString() : item?.ToString() ?? "null";
+            => Executor.Format(item);
+    }
+
+    [Theory,
+     InlineData(@"SelectMany\(\w+ => [\w.]+, "), InlineData(@"SelectMany\(\w+ => [\w.]+\.DefaultIfEmpty\(\)"),
+     InlineData(@"SelectMany\(\w+ => db\."), InlineData(@"\.Where\([^,]*\.DefaultIfEmpty\(\), \("),
+     InlineData(@"SelectMany\([^,]*\.Select\(\w+ => [^,]*\)\.DefaultIfEmpty\(\), \("), InlineData(@"\.Join\(db"), InlineData(@"\.Join\(p\d"),
+     InlineData(@"\.LeftJoin\("), InlineData(@"\.GroupJoin\("), InlineData(@"Join\(db.*Join\(db"), InlineData(@"SelectMany\(.*GroupBy\("),
+     InlineData(@"GroupBy\(\w+ => .*\.Select\(\w+ => new \{.*\w+\.\w+\(\w+ => \w+\.B\.")]
+    public void Every_join_is_generated(string pattern)
+    {
+        var count = Variants.Where(v => v.Key.Contains("Join") || v.Key.Contains("Many")).SelectMany(v => v.Value)
+            .Count(v => Regex.IsMatch(CSharpPrinter.Print(v.Body), pattern));
+
+        Assert.True(count >= 5, $"{pattern}: {count}");
     }
 
     [Theory, MemberData(nameof(SeedNames))]
@@ -136,7 +150,9 @@ public class GeneratorTests
 
         private static bool IsOptional(MemberExpression reference)
             => HelpDesk.IsEntity(reference.Type)
-                && (new NullabilityInfoContext().Create((PropertyInfo)reference.Member).ReadState == NullabilityState.Nullable
+                && (reference.Member.DeclaringType is { IsGenericType: true } row
+                    ? row.GetGenericTypeDefinition() == typeof(OptionalRow<,>) && reference.Member.Name == "B"
+                        : new NullabilityInfoContext().Create((PropertyInfo)reference.Member).ReadState == NullabilityState.Nullable
                     || reference.Expression is MemberExpression parent && IsOptional(parent));
     }
 }
