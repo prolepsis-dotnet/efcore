@@ -147,6 +147,11 @@ public class ComparisonTests
         Assert.Equal(
             "https://redirect.github.com/dotnet/efcore/issues/39759",
             Find("db.Tickets.GroupBy(t => 1).Select(g => new { A = g.Select(t => t.Score).Distinct().Count() })", "COUNT(DISTINCT \"t\".\"Score\")", "sqlite"));
+        Assert.Equal(
+            "https://redirect.github.com/dotnet/efcore/issues/40117",
+            Find(
+                "db.Tickets.GroupBy(t => 1).Select(g => new { A = g.Where(t => t.Comments.Any()).Select(t => t.Title).Distinct().Count() })",
+                "SELECT COUNT([s].[value]) AS [A]\nFROM [Tickets] AS [t]\nOUTER APPLY (\n    SELECT DISTINCT (CASE", "sqlserver"));
         Assert.Null(
             Find("db.Tickets.GroupBy(t => 1).Select(g => new { A = g.Select(t => t.Score).Distinct().Count() })", "COUNT([s].[value])", "sqlserver"));
 

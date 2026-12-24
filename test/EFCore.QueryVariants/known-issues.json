@@ -19,5 +19,12 @@
     "CSharp": "\\.Distinct\\(\\)\\.Count\\(\\)",
     "Sql": "COUNT\\(DISTINCT",
     "Database": null
+  },
+  {
+    "Issue": "https://redirect.github.com/dotnet/efcore/issues/40117",
+    "Error": null,
+    "CSharp": "\\.Distinct\\(\\)\\.(Count|Sum|Average)\\(\\)",
+    "Sql": "OUTER APPLY \\(\\s+SELECT DISTINCT",
+    "Database": "sqlserver"
   }
 ]
