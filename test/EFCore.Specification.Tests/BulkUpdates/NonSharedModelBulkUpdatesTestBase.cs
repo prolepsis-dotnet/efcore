@@ -255,6 +255,333 @@ public abstract class NonSharedModelBulkUpdatesTestBase(NonSharedFixture fixture
         public int Amount { get; set; }
     }
 
+    // A null key doesn't match anything in a LINQ join, not even another null.
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Update_with_join_on_nullable_key(bool async)
+        => AssertUpdateWithNullableKeys(
+            async,
+            context => context.Blogs.Join(context.Posts, b => b.OwnerId, p => p.AuthorId, (b, p) => new { Blog = b, Post = p }),
+            s => s.SetProperty(x => x.Blog.Name, "New"),
+            expectedNames: ["New", "Old", "New", "Old"]);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Update_with_join_on_nullable_key_and_setter_from_other_table(bool async)
+        => AssertUpdateWithNullableKeys(
+            async,
+            context => context.Blogs.Join(context.Posts, b => b.OwnerId, p => p.AuthorId, (b, p) => new { Blog = b, Post = p }),
+            s => s.SetProperty(x => x.Blog.Name, x => x.Post.Title),
+            expectedNames: ["P1", "Old", "P3", "Old"]);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Update_with_join_on_nullable_key_when_target_is_inner(bool async)
+        => AssertUpdateWithNullableKeys(
+            async,
+            context => context.Posts.Join(context.Blogs, p => p.AuthorId, b => b.OwnerId, (p, b) => new { Blog = b, Post = p }),
+            s => s.SetProperty(x => x.Blog.Name, "New"),
+            expectedNames: ["New", "Old", "New", "Old"]);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Update_with_two_joins_on_nullable_key(bool async)
+        => AssertUpdateWithNullableKeys(
+            async,
+            context => context.Blogs
+                .Join(context.Posts, b => b.OwnerId, p => p.AuthorId, (b, p) => new { Blog = b, Post = p })
+                .Join(context.Posts, x => x.Blog.Lang, p => p.Lang, (x, p) => new { x.Blog, x.Post, OtherPost = p }),
+            s => s.SetProperty(x => x.Blog.Name, "New"),
+            expectedNames: ["New", "Old", "Old", "Old"]);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Update_with_join_to_subquery_on_nullable_key(bool async)
+        => AssertUpdateWithNullableKeys(
+            async,
+            context => context.Blogs
+                .Join(
+                    context.Posts.OrderBy(p => p.Id).Take(3), b => b.OwnerId, p => p.AuthorId, (b, p) => new { Blog = b, Post = p }),
+            s => s.SetProperty(x => x.Blog.Name, "New"),
+            expectedNames: ["New", "Old", "New", "Old"]);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Update_with_join_and_left_join_on_nullable_keys(bool async)
+        => AssertUpdateWithNullableKeys(
+            async,
+            context => context.Blogs
+                .Join(context.Posts, b => b.OwnerId, p => p.AuthorId, (b, p) => new { Blog = b, Post = p })
+                .LeftJoin(context.Posts, x => x.Post.Lang, p => p.Lang, (x, p) => new { x.Blog, x.Post, OtherPost = p }),
+            s => s.SetProperty(x => x.Blog.Name, "New"),
+            expectedNames: ["New", "Old", "New", "Old"]);
+
+    // The join key doesn't match when it is null, but the C# equality on Lang does (blog 3).
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Update_with_join_on_nullable_key_and_equality_on_nullable_columns_in_Where(bool async)
+        => AssertUpdateWithNullableKeys(
+            async,
+            context => context.Blogs
+                .Join(context.Posts, b => b.OwnerId, p => p.AuthorId, (b, p) => new { Blog = b, Post = p })
+                .Where(x => x.Blog.Lang == x.Post.Lang),
+            s => s.SetProperty(x => x.Blog.Name, "New"),
+            expectedNames: ["New", "Old", "New", "Old"]);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Update_with_left_join_on_nullable_key(bool async)
+        => AssertUpdateWithNullableKeys(
+            async,
+            context => context.Blogs
+                .LeftJoin(context.Posts, b => b.OwnerId, p => p.AuthorId, (b, p) => new { Blog = b, Post = p })
+                .Where(x => x.Post != null),
+            s => s.SetProperty(x => x.Blog.Name, "New"),
+            expectedNames: ["New", "Old", "New", "Old"]);
+
+    // Anonymous types are equal when their members are, so null does match null here.
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Update_with_join_on_anonymous_nullable_key(bool async)
+        => AssertUpdateWithNullableKeys(
+            async,
+            context => context.Blogs
+                .Join(
+                    context.Posts, b => new { Key = b.OwnerId }, p => new { Key = p.AuthorId }, (b, p) => new { Blog = b, Post = p }),
+            s => s.SetProperty(x => x.Blog.Name, "New"),
+            expectedNames: ["New", "New", "New", "Old"]);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Update_with_join_on_composite_nullable_key(bool async)
+        => AssertUpdateWithNullableKeys(
+            async,
+            context => context.Blogs
+                .Join(
+                    context.Posts,
+                    b => new { Key = b.OwnerId, b.Lang },
+                    p => new { Key = p.AuthorId, p.Lang },
+                    (b, p) => new { Blog = b, Post = p }),
+            s => s.SetProperty(x => x.Blog.Name, "New"),
+            expectedNames: ["New", "New", "New", "Old"]);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Update_with_join_on_composite_key_with_one_nullable_part(bool async)
+        => AssertUpdateWithNullableKeys(
+            async,
+            context => context.Blogs
+                .Join(
+                    context.Posts,
+                    b => new { Key = b.OwnerId, b.Id },
+                    p => new { Key = p.AuthorId, p.Id },
+                    (b, p) => new { Blog = b, Post = p }),
+            s => s.SetProperty(x => x.Blog.Name, "New"),
+            expectedNames: ["New", "New", "New", "Old"]);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Update_with_cross_join_and_equality_on_nullable_columns(bool async)
+        => AssertUpdateWithNullableKeys(
+            async,
+            context => context.Blogs
+                .SelectMany(b => context.Posts, (b, p) => new { Blog = b, Post = p })
+                .Where(x => x.Blog.OwnerId == x.Post.AuthorId),
+            s => s.SetProperty(x => x.Blog.Name, "New"),
+            expectedNames: ["New", "New", "New", "Old"]);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Update_with_two_joins_on_anonymous_nullable_keys_and_OR_in_Where(bool async)
+        => AssertUpdateWithNullableKeys(
+            async,
+            context => context.Blogs
+                .Join(
+                    context.Posts, b => new { Key = b.OwnerId }, p => new { Key = p.AuthorId }, (b, p) => new { Blog = b, Post = p })
+                .Join(
+                    context.Posts, x => new { x.Blog.Lang }, p => new { p.Lang }, (x, p) => new { x.Blog, x.Post, OtherPost = p })
+                .Where(x => x.Blog.Id == 2 || x.Blog.OwnerId == 30),
+            s => s.SetProperty(x => x.Blog.Name, "New"),
+            expectedNames: ["Old", "New", "New", "Old"]);
+
+    // The expected rows come from the query itself, since it doesn't match null to null here, unlike LINQ to Objects.
+    // See https://github.com/prolepsis-dotnet/efcore/issues/77.
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual async Task Update_with_SelectMany_filtered_by_equality_on_nullable_columns_updates_rows_returned_by_query(bool async)
+    {
+        var contextFactory = await InitializeNullableKeysTest();
+
+        await TestHelpers.ExecuteWithStrategyInTransactionAsync(
+            contextFactory.CreateDbContext, UseTransaction,
+            async context =>
+            {
+                var query = context.Blogs.SelectMany(
+                    b => context.Posts.Where(p => p.AuthorId == b.OwnerId), (b, p) => new { Blog = b, Post = p });
+                var expectedIds = await query.Select(x => x.Blog.Id).ToListAsync();
+                Assert.NotEmpty(expectedIds);
+
+                var rowsAffected = async
+                    ? await query.ExecuteUpdateAsync(s => s.SetProperty(x => x.Blog.Name, "New"))
+                    : query.ExecuteUpdate(s => s.SetProperty(x => x.Blog.Name, "New"));
+
+                var updatedIds = await context.Blogs.Where(b => b.Name == "New").Select(b => b.Id).ToListAsync();
+                Assert.Equal(expectedIds.Order(), updatedIds.Order());
+                Assert.Equal(expectedIds.Count, rowsAffected);
+            });
+    }
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual async Task Delete_with_join_on_nullable_key(bool async)
+    {
+        var contextFactory = await InitializeNullableKeysTest();
+
+        await TestHelpers.ExecuteWithStrategyInTransactionAsync(
+            contextFactory.CreateDbContext, UseTransaction,
+            async context =>
+            {
+                Assert.Equal([1, 2, 3, 4], await context.Blogs.OrderBy(b => b.Id).Select(b => b.Id).ToListAsync());
+
+                var query = context.Blogs.Join(context.Posts, b => b.OwnerId, p => p.AuthorId, (b, p) => b);
+                Assert.Equal(2, async ? await query.ExecuteDeleteAsync() : query.ExecuteDelete());
+
+                Assert.Equal([2, 4], await context.Blogs.OrderBy(b => b.Id).Select(b => b.Id).ToListAsync());
+            });
+    }
+
+    // Nothing reads the principal, but its join must be kept: the left join can't come first in the FROM clause.
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual async Task Update_with_unused_join_to_required_principal_and_uncorrelated_left_join(bool async)
+    {
+        var contextFactory = await InitializeNonSharedTest<RequiredPrincipalContext>(
+            seed: async context =>
+            {
+                context.AddRange(
+                    new RequiredPrincipalContext.Blog { Id = 1 },
+                    new RequiredPrincipalContext.Post { Id = 1, Title = "Old", BlogId = 1 },
+                    new RequiredPrincipalContext.Post { Id = 2, Title = "Old", BlogId = 1 },
+                    new RequiredPrincipalContext.Setting { Id = 1, Value = 10, Name = "Ten" });
+                await context.SaveChangesAsync();
+            });
+
+        int? value = 10;
+
+        await TestHelpers.ExecuteWithStrategyInTransactionAsync(
+            contextFactory.CreateDbContext, UseTransaction,
+            async context =>
+            {
+                Assert.Equal(["Old", "Old"], await context.Posts.OrderBy(p => p.Id).Select(p => p.Title).ToListAsync());
+
+                var query = context.Posts
+                    .Join(context.Blogs, p => p.BlogId, b => b.Id, (p, b) => new { Post = p, Blog = b })
+                    .LeftJoin(context.Settings, x => value, s => s.Value, (x, s) => new { x.Post, x.Blog, Setting = s });
+                var rowsAffected = async
+                    ? await query.ExecuteUpdateAsync(s => s.SetProperty(x => x.Post.Title, x => x.Setting!.Name ?? "New"))
+                    : query.ExecuteUpdate(s => s.SetProperty(x => x.Post.Title, x => x.Setting!.Name ?? "New"));
+
+                Assert.Equal(["Ten", "Ten"], await context.Posts.OrderBy(p => p.Id).Select(p => p.Title).ToListAsync());
+                Assert.Equal(2, rowsAffected);
+            });
+    }
+
+    protected class RequiredPrincipalContext(DbContextOptions options) : DbContext(options)
+    {
+        public DbSet<Blog> Blogs
+            => Set<Blog>();
+
+        public DbSet<Post> Posts
+            => Set<Post>();
+
+        public DbSet<Setting> Settings
+            => Set<Setting>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<Blog>().Property(b => b.Id).ValueGeneratedNever();
+            modelBuilder.Entity<Post>().Property(p => p.Id).ValueGeneratedNever();
+            modelBuilder.Entity<Post>().HasOne<Blog>().WithMany().HasForeignKey(p => p.BlogId);
+            modelBuilder.Entity<Setting>().Property(s => s.Id).ValueGeneratedNever();
+        }
+
+        public class Blog
+        {
+            public int Id { get; set; }
+        }
+
+        public class Post
+        {
+            public int Id { get; set; }
+            public string Title { get; set; } = null!;
+            public int BlogId { get; set; }
+        }
+
+        public class Setting
+        {
+            public int Id { get; set; }
+            public int? Value { get; set; }
+            public string? Name { get; set; }
+        }
+    }
+
+    protected async Task AssertUpdateWithNullableKeys<TResult>(
+        bool async,
+        Func<NullableKeysContext, IQueryable<TResult>> query,
+        Action<UpdateSettersBuilder<TResult>> setPropertyCalls,
+        string[] expectedNames,
+        Action<DbContextOptionsBuilder>? onConfiguring = null)
+        where TResult : class
+    {
+        var contextFactory = await InitializeNullableKeysTest(onConfiguring);
+
+        await TestHelpers.ExecuteWithStrategyInTransactionAsync(
+            contextFactory.CreateDbContext, UseTransaction,
+            async context =>
+            {
+                Assert.Equal(["Old", "Old", "Old", "Old"], await context.Blogs.OrderBy(b => b.Id).Select(b => b.Name).ToListAsync());
+
+                var processedQuery = query(context);
+                var rowsAffected = async
+                    ? await processedQuery.ExecuteUpdateAsync(setPropertyCalls)
+                    : processedQuery.ExecuteUpdate(setPropertyCalls);
+
+                Assert.Equal(expectedNames, await context.Blogs.OrderBy(b => b.Id).Select(b => b.Name).ToListAsync());
+                Assert.Equal(expectedNames.Count(n => n != "Old"), rowsAffected);
+            });
+    }
+
+    private Task<ContextFactory<NullableKeysContext>> InitializeNullableKeysTest(Action<DbContextOptionsBuilder>? onConfiguring = null)
+        => InitializeNonSharedTest<NullableKeysContext>(
+            onConfiguring: onConfiguring,
+            seed: async context =>
+            {
+                context.AddRange(
+                    new NullableKeysContext.Blog { Id = 1, OwnerId = 10, Lang = "en" },
+                    new NullableKeysContext.Blog { Id = 2, OwnerId = null, Lang = "en" },
+                    new NullableKeysContext.Blog { Id = 3, OwnerId = 30, Lang = null },
+                    new NullableKeysContext.Blog { Id = 4, OwnerId = 40, Lang = "fr" },
+                    new NullableKeysContext.Post { Id = 1, Title = "P1", AuthorId = 10, Lang = "en" },
+                    new NullableKeysContext.Post { Id = 2, Title = "P2", AuthorId = null, Lang = "en" },
+                    new NullableKeysContext.Post { Id = 3, Title = "P3", AuthorId = 30, Lang = null });
+                await context.SaveChangesAsync();
+            });
+
+    protected class NullableKeysContext(DbContextOptions options) : DbContext(options)
+    {
+        public DbSet<Blog> Blogs
+            => Set<Blog>();
+
+        public DbSet<Post> Posts
+            => Set<Post>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<Blog>().Property(b => b.Id).ValueGeneratedNever();
+            modelBuilder.Entity<Post>().Property(p => p.Id).ValueGeneratedNever();
+        }
+
+        public class Blog
+        {
+            public int Id { get; set; }
+            public string Name { get; set; } = "Old";
+            public int? OwnerId { get; set; }
+            public string? Lang { get; set; }
+        }
+
+        public class Post
+        {
+            public int Id { get; set; }
+            public string Title { get; set; } = null!;
+            public int? AuthorId { get; set; }
+            public string? Lang { get; set; }
+        }
+    }
+
     public class Blog
     {
         public int Id { get; set; }

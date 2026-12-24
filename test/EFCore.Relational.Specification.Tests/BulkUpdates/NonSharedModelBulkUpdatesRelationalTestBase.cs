@@ -81,6 +81,38 @@ public abstract class NonSharedModelBulkUpdatesRelationalTestBase(NonSharedFixtu
             rowsAffectedCount: 1);
     }
 
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual async Task Update_main_table_in_entity_with_entity_splitting_and_uncorrelated_left_join(bool async)
+    {
+        var contextFactory = await InitializeNonSharedTest<DbContext>(
+            onModelCreating: mb =>
+            {
+                mb.Entity<Blog>()
+                    .ToTable("Blogs")
+                    .SplitToTable(
+                        "BlogsPart1", tb =>
+                        {
+                            tb.Property(b => b.Title);
+                            tb.Property(b => b.Rating);
+                        });
+                mb.Entity<Owner>().Ignore(o => o.OwnedReference).Ignore(o => o.OwnedCollections);
+            },
+            seed: async context =>
+            {
+                context.Set<Blog>().Add(new Blog { Title = "SomeBlog" });
+                await context.SaveChangesAsync();
+            });
+
+        var title = "SomeOwner";
+
+        await AssertUpdate(
+            async,
+            contextFactory.CreateDbContext,
+            ss => ss.Set<Blog>().LeftJoin(ss.Set<Owner>(), b => title, o => o.Title, (b, o) => new { Blog = b, Owner = o }),
+            s => s.SetProperty(x => x.Blog.CreationTimestamp, x => new DateTime(2020, 1, 1)),
+            rowsAffectedCount: 1);
+    }
+
     [Theory, MemberData(nameof(IsAsyncData))] // #34677
     public virtual async Task Delete_with_view_mapping(bool async)
     {
@@ -170,6 +202,18 @@ public abstract class NonSharedModelBulkUpdatesRelationalTestBase(NonSharedFixtu
             public int Prop2 { get; set; }
         }
     }
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Update_with_join_on_anonymous_nullable_key_using_relational_nulls(bool async)
+        => AssertUpdateWithNullableKeys(
+            async,
+            context => context.Blogs
+                .Join(
+                    context.Posts, b => new { Key = b.OwnerId }, p => new { Key = p.AuthorId }, (b, p) => new { Blog = b, Post = p }),
+            s => s.SetProperty(x => x.Blog.Name, "New"),
+            expectedNames: ["New", "Old", "New", "Old"],
+            onConfiguring: b => ((IDbContextOptionsBuilderInfrastructure)b).AddOrUpdateExtension(
+                RelationalOptionsExtension.Extract(b.Options).WithUseRelationalNulls(true)));
 
     #region HelperMethods
 

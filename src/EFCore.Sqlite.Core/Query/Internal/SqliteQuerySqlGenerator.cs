@@ -90,6 +90,97 @@ public class SqliteQuerySqlGenerator(QuerySqlGeneratorDependencies dependencies)
     ///     any release. You should only use it directly in your code with extreme caution and knowing that
     ///     doing so can result in application failures when updating to a new Entity Framework Core release.
     /// </summary>
+    protected override Expression VisitUpdate(UpdateExpression updateExpression)
+        => base.VisitUpdate(LiftJoinPredicatesReferencingTarget(updateExpression));
+
+    private static UpdateExpression LiftJoinPredicatesReferencingTarget(UpdateExpression updateExpression)
+    {
+        // SQLite doesn't support referencing the UPDATE target table alias in JOIN ON clauses.
+        // Detect such joins and replace them with cross joins, lifting their predicates to WHERE.
+        // This must happen after SqlNullabilityProcessor has run: a LINQ join key doesn't match when it's null, but an equality in WHERE has
+        // C# semantics, where null equals null. Once the predicate has been moved, the two can no longer be told apart.
+        var selectExpression = updateExpression.SelectExpression;
+        if (selectExpression.Tables.Count <= 1)
+        {
+            return updateExpression;
+        }
+
+        var tables = selectExpression.Tables.ToList();
+        var predicate = selectExpression.Predicate;
+        var changed = false;
+
+        for (var i = 0; i < tables.Count; i++)
+        {
+            if (tables[i] is InnerJoinExpression innerJoin
+                && ContainsTargetReference(innerJoin.JoinPredicate, updateExpression.Table.Alias))
+            {
+                predicate = predicate == null
+                    ? innerJoin.JoinPredicate
+                    : new SqlBinaryExpression(
+                        ExpressionType.AndAlso,
+                        predicate,
+                        innerJoin.JoinPredicate,
+                        typeof(bool),
+                        predicate.TypeMapping);
+
+                tables[i] = new CrossJoinExpression(innerJoin.Table);
+                changed = true;
+            }
+        }
+
+        if (!changed)
+        {
+            return updateExpression;
+        }
+
+        var newSelect = selectExpression.Update(
+            tables,
+            predicate,
+            selectExpression.GroupBy,
+            selectExpression.Having,
+            selectExpression.Projection,
+            selectExpression.Orderings,
+            selectExpression.Offset,
+            selectExpression.Limit);
+
+        return updateExpression.Update(newSelect, updateExpression.ColumnValueSetters);
+    }
+
+    internal static bool ContainsTargetReference(SqlExpression expression, string targetAlias)
+    {
+        var visitor = new TargetReferenceCheckingVisitor(targetAlias);
+        visitor.Visit(expression);
+        return visitor.Found;
+    }
+
+    private sealed class TargetReferenceCheckingVisitor(string targetAlias) : ExpressionVisitor
+    {
+        public bool Found { get; private set; }
+
+        [return: NotNullIfNotNull(nameof(node))]
+        public override Expression? Visit(Expression? node)
+        {
+            if (Found)
+            {
+                return node;
+            }
+
+            if (node is ColumnExpression col && col.TableAlias == targetAlias)
+            {
+                Found = true;
+                return node;
+            }
+
+            return base.Visit(node);
+        }
+    }
+
+    /// <summary>
+    ///     This is an internal API that supports the Entity Framework Core infrastructure and not subject to
+    ///     the same compatibility standards as public APIs. It may be changed or removed without notice in
+    ///     any release. You should only use it directly in your code with extreme caution and knowing that
+    ///     doing so can result in application failures when updating to a new Entity Framework Core release.
+    /// </summary>
     protected override void GenerateSetOperationOperand(SetOperationBase setOperation, SelectExpression operand)
     {
         // Most databases support parentheses around set operations to determine evaluation order, but SQLite does not;
