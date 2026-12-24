@@ -1,0 +1,188 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+
+using System.Globalization;
+using System.Linq.Expressions;
+using System.Reflection;
+using Microsoft.Data.SqlClient;
+using Microsoft.Data.Sqlite;
+
+namespace Microsoft.EntityFrameworkCore.QueryVariants;
+
+/// <summary>Runs queries on this build of EF Core and compares the results with the same query on objects in memory.</summary>
+public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure)
+{
+    private readonly List<Ticket> _graph = Data.Graph(kind);
+
+    public RunLine Run(Variant variant)
+    {
+        var line = new RunLine(variant.Id, variant.Mutations.ToArray(), variant.Body.ToString(), Outcome.Ok);
+        var orderings = FindOrderings(variant.Body);
+        var isChecked = kind != ModelKind.RequiredFiltered || !UsesHiddenAgents(variant.Body);
+
+        List<string> expectedRows = [];
+        List<string>? expectedKeys = null;
+        if (isChecked)
+        {
+            try
+            {
+                var expected = Execute(_graph.AsQueryable().Provider, new Expected(variant.Root, _graph).Visit(variant.Body));
+                expectedRows = expected.Select(Format).ToList();
+                expectedKeys = GetKeys(expected, orderings, variant.Root);
+            }
+            catch (Exception exception)
+            {
+                return line with { Outcome = Outcome.NoExpected, Error = Describe(Innermost(exception)) };
+            }
+        }
+
+        using var db = new HelpDesk(kind, configure);
+        db.Database.SetCommandTimeout(10);
+        var set = (IQueryable)db.Tickets;
+        var query = new RootReplacer(variant.Root, set.Expression).Visit(variant.Body);
+        try
+        {
+            line = line with { Sql = set.Provider.CreateQuery(query).ToQueryString() };
+        }
+        catch (Exception exception)
+        {
+            // If the query is at fault, running it fails too, and that is what counts.
+            line = line with { Sql = "ToQueryString failed: " + Describe(Innermost(exception)) };
+        }
+
+        try
+        {
+            var actual = Execute(set.Provider, query);
+            var rows = actual.Select(Format).ToList();
+            if (!isChecked)
+            {
+                return line with { Outcome = Outcome.Unchecked, Result = Join(rows, isOrdered: false) };
+            }
+
+            return line with
+            {
+                Outcome = Compare(rows, GetKeys(actual, orderings, variant.Root), expectedRows, expectedKeys),
+                Result = Join(rows, orderings.Count > 0),
+                Expected = Join(expectedRows, orderings.Count > 0)
+            };
+        }
+        catch (Exception exception)
+        {
+            var inner = Innermost(exception);
+            return line with { Outcome = Classify(inner), Error = Describe(inner) };
+        }
+    }
+
+    /// <summary>
+    ///     Rows must be the same, duplicates included. Their order matters only as far as the ordering keys say: rows with equal keys can
+    ///     come in any order.
+    /// </summary>
+    internal static Outcome Compare(
+        IReadOnlyList<string> rows,
+        IReadOnlyList<string>? keys,
+        IReadOnlyList<string> expectedRows,
+        IReadOnlyList<string>? expectedKeys)
+        => rows.Order(StringComparer.Ordinal).SequenceEqual(expectedRows.Order(StringComparer.Ordinal))
+            && (keys == null || expectedKeys == null || keys.SequenceEqual(expectedKeys))
+                ? Outcome.Ok
+                : Outcome.Wrong;
+
+    private static Outcome Classify(Exception exception)
+        => exception switch
+        {
+            SqlException or SqliteException => Outcome.SqlError,
+            InvalidOperationException e when e.Message.Contains("could not be translated") || e.Message.Contains("Translation of")
+                => Outcome.NotTranslated,
+            _ => Outcome.Throws
+        };
+
+    // The orderings that decide the order of the result, outermost first. Empty when the last operator is something else.
+    private static List<LambdaExpression> FindOrderings(Expression query)
+    {
+        var orderings = new List<LambdaExpression>();
+        while (query is MethodCallExpression { Method.Name: "Skip" or "Take" } paging)
+        {
+            query = paging.Arguments[0];
+        }
+
+        while (query is MethodCallExpression { Method.Name: "ThenBy" or "ThenByDescending" } thenBy)
+        {
+            orderings.Add(Expected.Unquote(thenBy.Arguments[1]));
+            query = thenBy.Arguments[0];
+        }
+
+        if (query is MethodCallExpression { Method.Name: "OrderBy" or "OrderByDescending" } orderBy)
+        {
+            orderings.Add(Expected.Unquote(orderBy.Arguments[1]));
+            return orderings;
+        }
+
+        return [];
+    }
+
+    private List<string>? GetKeys(List<object?> items, List<LambdaExpression> orderings, ParameterExpression root)
+    {
+        if (orderings.Count == 0)
+        {
+            return null;
+        }
+
+        var visitor = new Expected(root, _graph);
+        var selectors = orderings.Select(o => Expression.Lambda(visitor.Visit(o.Body), o.Parameters).Compile()).ToList();
+        return items.Select(
+            item =>
+            {
+                // Entities from the database don't have their navigations loaded, so use the same one from the graph.
+                var source = item is Ticket ticket ? _graph.Single(t => t.Id == ticket.Id) : item;
+                return string.Join("|", selectors.Select(s => Format(s.DynamicInvoke(source))));
+            }).ToList();
+    }
+
+    private static List<object?> Execute(IQueryProvider provider, Expression query)
+        => provider.CreateQuery(query).Cast<object?>().ToList();
+
+    private static string Join(List<string> rows, bool isOrdered)
+        => string.Join(" ", isOrdered ? rows : rows.Order(StringComparer.Ordinal));
+
+    private static string Format(object? value)
+        => value switch
+        {
+            null => "null",
+            string s => $"\"{s}\"",
+            double d => Math.Round(d, 6).ToString("R", CultureInfo.InvariantCulture),
+            IRow row => "{" + string.Join(", ", row.Values.Select(Format)) + "}",
+            _ when HelpDesk.IsEntity(value.GetType()) => $"{value.GetType().Name}#{value.GetType().GetProperty("Id")!.GetValue(value)}",
+            IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+            _ => value.ToString()!
+        };
+
+    private static string Describe(Exception exception)
+        => $"{exception.GetType().Name}: {exception.Message}";
+
+    private static Exception Innermost(Exception exception)
+        => exception.InnerException is { } inner ? Innermost(inner) : exception;
+
+    private static bool UsesHiddenAgents(Expression query)
+    {
+        var finder = new AgentFinder();
+        finder.Visit(query);
+        return finder.Found;
+    }
+
+    private sealed class AgentFinder : ExpressionVisitor
+    {
+        public bool Found { get; private set; }
+
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            Found |= node.Member is PropertyInfo { PropertyType: var type } && type == typeof(Agent);
+            return base.VisitMember(node);
+        }
+    }
+
+    private sealed class RootReplacer(ParameterExpression root, Expression replacement) : ExpressionVisitor
+    {
+        protected override Expression VisitParameter(ParameterExpression node)
+            => node == root ? replacement : node;
+    }
+}

@@ -1,0 +1,118 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+
+using System.Linq.Expressions;
+using Microsoft.Data.Sqlite;
+
+namespace Microsoft.EntityFrameworkCore.QueryVariants;
+
+public sealed class ExecutorTests : IDisposable
+{
+    private readonly SqliteConnection _connection = new("Data Source=:memory:");
+
+    public ExecutorTests()
+        => _connection.Open();
+
+    public void Dispose()
+        => _connection.Dispose();
+
+    [Fact]
+    public void Seeds_are_ok_on_11_0_1_except_the_known_bug()
+    {
+        var executor = CreateExecutor(ModelKind.Plain);
+
+        Assert.All(
+            Seeds.All,
+            seed => Assert.Equal(
+                seed.Key == "Issue40074" ? Outcome.NotTranslated : Outcome.Ok,
+                executor.Run(new Variant(seed.Key, [], seed.Value.Body, seed.Value.Parameters[0])).Outcome));
+    }
+
+    [Fact]
+    public void Wrong_rows_are_wrong()
+    {
+        // Our issue 73.
+        var line = Run(ModelKind.Plain, tickets => tickets.Where(t => t.Channel == Channel.Web && t.Channel.Equals(Channel.Web)));
+
+        Assert.Equal(Outcome.Wrong, line.Outcome);
+        Assert.Equal("", line.Result);
+        Assert.StartsWith("Ticket#1 Ticket#11", line.Expected);
+        Assert.Contains("WHERE 0", line.Sql);
+        Assert.Null(line.Error);
+    }
+
+    [Fact]
+    public void Filters_are_expected()
+        => Assert.Equal(
+            Outcome.Ok, Run(ModelKind.Filtered, tickets => tickets.Where(t => t.Order == null && t.Comments.Any())).Outcome);
+
+    [Fact]
+    public void Database_error_is_an_sql_error()
+    {
+        var line = Run(ModelKind.Plain, tickets => tickets.Select(t => new Row<int>(t.Id)), dropTables: true);
+
+        Assert.Equal(Outcome.SqlError, line.Outcome);
+        Assert.Contains("no such table", line.Error);
+    }
+
+    [Fact]
+    public void Failing_in_memory_means_nothing_is_expected()
+    {
+        var line = Run(ModelKind.Plain, tickets => tickets.Where(t => 1 / (t.Id - t.Id) == 1));
+
+        Assert.Equal(Outcome.NoExpected, line.Outcome);
+        Assert.Contains("DivideByZero", line.Error);
+    }
+
+    [Fact]
+    public void Required_filtered_navigation_is_unchecked()
+    {
+        var line = Run(ModelKind.RequiredFiltered, tickets => tickets.Where(t => t.Agent.Level < 3));
+
+        Assert.Equal(Outcome.Unchecked, line.Outcome);
+        Assert.Contains("Ticket#", line.Result);
+    }
+
+    [Fact]
+    public void Required_filtered_model_is_checked_when_the_navigation_is_not_used()
+        => Assert.Equal(Outcome.Ok, Run(ModelKind.RequiredFiltered, tickets => tickets.Where(t => t.Priority > 1)).Outcome);
+
+    [Fact]
+    public void Ordering_by_a_navigation_is_checked()
+        => Assert.Equal(Outcome.Ok, Run(ModelKind.Plain, tickets => tickets.OrderBy(t => t.Order!.Total).ThenByDescending(t => t.Id)).Outcome);
+
+    [Fact]
+    public void Wrong_order_is_wrong()
+        => Assert.Equal(Outcome.Wrong, Executor.Compare(["b", "a"], ["2", "1"], ["a", "b"], ["1", "2"]));
+
+    [Fact]
+    public void Ties_may_come_in_any_order()
+        => Assert.Equal(Outcome.Ok, Executor.Compare(["b", "a", "c"], ["1", "1", "2"], ["a", "b", "c"], ["1", "1", "2"]));
+
+    [Fact]
+    public void Without_an_ordering_any_order_is_ok()
+        => Assert.Equal(Outcome.Ok, Executor.Compare(["b", "a"], null, ["a", "b"], null));
+
+    [Fact]
+    public void Duplicates_count()
+        => Assert.Equal(Outcome.Wrong, Executor.Compare(["a", "a", "b"], null, ["a", "b", "b"], null));
+
+    private RunLine Run(ModelKind kind, Expression<Func<IQueryable<Ticket>, IQueryable>> query, bool dropTables = false)
+    {
+        var executor = CreateExecutor(kind);
+        if (dropTables)
+        {
+            using var db = new HelpDesk(kind, b => b.UseSqlite(_connection));
+            db.Database.ExecuteSqlRaw("""PRAGMA foreign_keys = 0; DROP TABLE "Tickets";""");
+        }
+
+        return executor.Run(new Variant("id", ["where"], query.Body, query.Parameters[0]));
+    }
+
+    private Executor CreateExecutor(ModelKind kind)
+    {
+        using var db = new HelpDesk(kind, b => b.UseSqlite(_connection));
+        Data.Seed(db);
+        return new Executor(kind, b => b.UseSqlite(_connection));
+    }
+}
