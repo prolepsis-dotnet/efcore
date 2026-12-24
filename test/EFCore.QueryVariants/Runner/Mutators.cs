@@ -64,7 +64,8 @@ public static class Mutators
     private static QueryChain? ConstantToVariable(QueryChain chain, Expressions expressions)
         => ReplaceNode(
             chain, expressions, (node, _) => node is ConstantExpression { Value: int or string or Enum },
-            (node, _) => Expressions.Variable(((ConstantExpression)node).Value!, node.Type));
+            (node, _) => Expressions.Variable(((ConstantExpression)node).Value!, node.Type),
+            new EnumVariableFixer());
 
     private static QueryChain? AddOrdering(QueryChain chain, Expressions expressions)
     {
@@ -221,7 +222,8 @@ public static class Mutators
         QueryChain chain,
         Expressions expressions,
         Func<Expression, ParameterExpression, bool> isMatch,
-        Func<Expression, ParameterExpression, Expression> replace)
+        Func<Expression, ParameterExpression, Expression> replace,
+        ExpressionVisitor? fix = null)
     {
         var sites = chain.Steps.SelectMany(
             (step, i) =>
@@ -237,6 +239,7 @@ public static class Mutators
 
         var (index, node, element) = expressions.Pick(sites);
         var lambda = (LambdaExpression)new NodeReplacer(node, replace(node, element)).Visit(chain.Steps[index].Lambda!)!;
+        lambda = fix?.VisitAndConvert(lambda, null) ?? lambda;
         if (chain.Steps[index].Method is "Select" && lambda.Body is NewExpression row)
         {
             lambda = Expression.Lambda(Seeds.NewRow(row.Arguments), lambda.Parameters);
@@ -277,6 +280,25 @@ public static class Mutators
             }
 
             return base.Visit(node);
+        }
+    }
+
+    /// <summary>In a comparison, the compiler folds an enum constant to an integer, but it converts an enum variable.</summary>
+    private sealed class EnumVariableFixer : ExpressionVisitor
+    {
+        protected override Expression VisitBinary(BinaryExpression node)
+        {
+            if (node.Left is UnaryExpression { NodeType: ExpressionType.Convert } convert
+                && (Nullable.GetUnderlyingType(convert.Operand.Type) ?? convert.Operand.Type) is { IsEnum: true } type
+                && (node.Right is UnaryExpression { NodeType: ExpressionType.Convert } c ? c.Operand : node.Right)
+                is MemberExpression { Expression: ConstantExpression { Value: Box<int> box } })
+            {
+                return node.Update(
+                    Visit(node.Left), node.Conversion,
+                    Expression.Convert(Expressions.Variable(Enum.ToObject(type, box.Value), type), node.Right.Type));
+            }
+
+            return base.VisitBinary(node);
         }
     }
 

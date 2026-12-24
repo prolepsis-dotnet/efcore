@@ -16,7 +16,7 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure)
 
     public RunLine Run(Variant variant)
     {
-        var line = new RunLine(variant.Id, variant.Mutations.ToArray(), variant.Body.ToString(), Outcome.Ok);
+        var line = new RunLine(variant.Id, variant.Mutations.ToArray(), CSharpPrinter.Print(variant.Body), Outcome.Ok);
         var orderings = FindOrderings(variant.Body);
         var isChecked = kind != ModelKind.RequiredFiltered || !UsesHiddenAgents(variant.Body);
 

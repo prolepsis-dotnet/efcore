@@ -1,0 +1,181 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+
+using System.Collections;
+using System.Globalization;
+using System.Linq.Expressions;
+using System.Reflection;
+
+namespace Microsoft.EntityFrameworkCore.QueryVariants;
+
+/// <summary>
+///     Writes a query as C# that compiles against the model, for bug reports and tests. Rows become anonymous types. The variables that the
+///     query uses are declared first, one on each line, and the query is the last line.
+/// </summary>
+public static class CSharpPrinter
+{
+    public static string Print(Expression body)
+    {
+        var printer = new Printer();
+        var query = printer.Print(body);
+        return string.Join('\n', [.. printer.Declarations, query]);
+    }
+
+    private sealed class Printer
+    {
+        private const int Primary = 20;
+        private const int Unary = 19;
+        private const int Lowest = 0;
+
+        private readonly Dictionary<(object Instance, MemberInfo Member), string> _variables = [];
+
+        public List<string> Declarations { get; } = [];
+
+        public string Print(Expression node, int minimumPrecedence = Lowest)
+        {
+            var (text, precedence) = PrintNode(node);
+            return precedence < minimumPrecedence ? $"({text})" : text;
+        }
+
+        private (string Text, int Precedence) PrintNode(Expression node)
+        {
+            switch (node)
+            {
+                case ParameterExpression { Type: var type } when type == typeof(IQueryable<Ticket>):
+                    return ("db.Tickets", Primary);
+                case ParameterExpression parameter:
+                    return (parameter.Name!, Primary);
+                case ConstantExpression constant:
+                    return (Literal(constant.Value), Primary);
+                case MemberExpression { Expression: ConstantExpression { Value: { } instance } } variable:
+                    return (Variable(instance, variable.Member), Primary);
+                case MemberExpression { Expression: { } instance } member:
+                    return ($"{Print(instance, Primary)}.{member.Member.Name}", Primary);
+                case LambdaExpression lambda:
+                    return ($"{lambda.Parameters.Single().Name} => {Print(lambda.Body)}", Lowest);
+                case UnaryExpression { NodeType: ExpressionType.Quote } quote:
+                    return PrintNode(quote.Operand);
+                case UnaryExpression { NodeType: ExpressionType.Not } not when not.Type == typeof(bool):
+                    return ("!" + Print(not.Operand, Unary), Unary);
+                case UnaryExpression { NodeType: ExpressionType.Convert } convert when convert.Type == typeof(object):
+                    return PrintNode(convert.Operand);
+                case UnaryExpression { NodeType: ExpressionType.Convert } convert:
+                    return ($"({TypeName(convert.Type)}){Print(convert.Operand, Unary)}", Unary);
+                case BinaryExpression binary:
+                    return PrintBinary(binary);
+                case ConditionalExpression conditional:
+                    return ($"{Print(conditional.Test, 2)} ? {Print(conditional.IfTrue, 1)} : {Print(conditional.IfFalse, 1)}", 1);
+                case NewExpression row when typeof(IRow).IsAssignableFrom(row.Type):
+                    return ($"new {{ {string.Join(", ", row.Arguments.Select((a, i) => $"{"ABCD"[i]} = {Print(a)}"))} }}", Primary);
+                case NewArrayExpression { NodeType: ExpressionType.NewArrayInit } array:
+                    return (Array(array.Type.GetElementType()!, array.Expressions.Select(e => Print(WithoutConversion(e)))), Primary);
+                case MethodCallExpression { Object: { } instance } call:
+                    return (Call(instance, call.Method, call.Arguments), Primary);
+                case MethodCallExpression { Method: var method } call
+                    when method.DeclaringType == typeof(Queryable) || method.DeclaringType == typeof(Enumerable):
+                    return (Call(call.Arguments[0], method, call.Arguments.Skip(1)), Primary);
+                default:
+                    throw new NotSupportedException($"Can't write a {node.NodeType} expression as C#: {node}");
+            }
+        }
+
+        private string Call(Expression instance, MethodInfo method, IEnumerable<Expression> arguments)
+            => $"{Print(instance, Primary)}.{method.Name}({string.Join(", ", arguments.Select(a => Print(a)))})";
+
+        private (string, int) PrintBinary(BinaryExpression node)
+        {
+            var (symbol, precedence) = node.NodeType switch
+            {
+                ExpressionType.Multiply => ("*", 12),
+                ExpressionType.Divide => ("/", 12),
+                ExpressionType.Modulo => ("%", 12),
+                ExpressionType.Add => ("+", 11),
+                ExpressionType.Subtract => ("-", 11),
+                ExpressionType.LessThan => ("<", 9),
+                ExpressionType.LessThanOrEqual => ("<=", 9),
+                ExpressionType.GreaterThan => (">", 9),
+                ExpressionType.GreaterThanOrEqual => (">=", 9),
+                ExpressionType.Equal => ("==", 8),
+                ExpressionType.NotEqual => ("!=", 8),
+                ExpressionType.AndAlso => ("&&", 4),
+                ExpressionType.OrElse => ("||", 3),
+                ExpressionType.Coalesce => ("??", 2),
+                _ => throw new NotSupportedException($"Can't write a {node.NodeType} expression as C#: {node}")
+            };
+
+            var (left, right) = (node.Left, node.Right);
+            if (precedence is 8 or 9)
+            {
+                // The compiler compares enums as integers. Undo that.
+                var enumType = GetConvertedEnum(left) ?? GetConvertedEnum(right);
+                if (enumType != null)
+                {
+                    left = ToEnum(left, enumType);
+                    right = ToEnum(right, enumType);
+                }
+
+                (left, right) = (ConstantWithoutConversion(left), ConstantWithoutConversion(right));
+            }
+
+            // ?? groups from the right and the others from the left.
+            var isCoalesce = node.NodeType == ExpressionType.Coalesce;
+            return ($"{Print(left, isCoalesce ? precedence + 1 : precedence)} {symbol} {Print(right, isCoalesce ? precedence : precedence + 1)}",
+                precedence);
+        }
+
+        private static Type? GetConvertedEnum(Expression node)
+            => node is UnaryExpression { NodeType: ExpressionType.Convert } convert
+                && (Nullable.GetUnderlyingType(convert.Operand.Type) ?? convert.Operand.Type) is { IsEnum: true } type
+                && (Nullable.GetUnderlyingType(convert.Type) ?? convert.Type) == typeof(int)
+                    ? type
+                    : null;
+
+        private static Expression ToEnum(Expression node, Type enumType)
+            => GetConvertedEnum(node) != null ? ((UnaryExpression)node).Operand
+                : WithoutConversion(node) is ConstantExpression { Value: int value } ? Expression.Constant(Enum.ToObject(enumType, value))
+                : node;
+
+        private static Expression ConstantWithoutConversion(Expression node)
+            => WithoutConversion(node) is ConstantExpression constant ? constant : node;
+
+        private static Expression WithoutConversion(Expression node)
+            => node is UnaryExpression { NodeType: ExpressionType.Convert } convert ? WithoutConversion(convert.Operand) : node;
+
+        private string Variable(object instance, MemberInfo member)
+        {
+            if (!_variables.TryGetValue((instance, member), out var name))
+            {
+                var value = member is PropertyInfo property ? property.GetValue(instance) : ((FieldInfo)member).GetValue(instance);
+                name = $"p{_variables.Count}";
+                _variables.Add((instance, member), name);
+                Declarations.Add($"var {name} = {Literal(value)};");
+            }
+
+            return name;
+        }
+
+        private static string Literal(object? value)
+            => value switch
+            {
+                null => "null",
+                bool b => b ? "true" : "false",
+                string s => $"\"{s.Replace(@"\", @"\\").Replace("\"", "\\\"").Replace("\n", @"\n").Replace("\r", @"\r")}\"",
+                Enum e => Enum.IsDefined(e.GetType(), e) ? $"{e.GetType().Name}.{e}" : $"({e.GetType().Name}){e:D}",
+                int i => i.ToString(CultureInfo.InvariantCulture),
+                double d => d.ToString("R", CultureInfo.InvariantCulture) + "d",
+                Array array => Array(array.GetType().GetElementType()!, ((IEnumerable)array).Cast<object?>().Select(Literal)),
+                _ => throw new NotSupportedException($"Can't write a value of type {value.GetType()} as C#.")
+            };
+
+        private static string Array(Type elementType, IEnumerable<string> values)
+            => $"new {TypeName(elementType)}[] {{ {string.Join(", ", values)} }}";
+
+        private static string TypeName(Type type)
+            => Nullable.GetUnderlyingType(type) is { } underlying ? TypeName(underlying) + "?"
+                : type == typeof(int) ? "int"
+                : type == typeof(bool) ? "bool"
+                : type == typeof(double) ? "double"
+                : type == typeof(string) ? "string"
+                : type.Name;
+    }
+}

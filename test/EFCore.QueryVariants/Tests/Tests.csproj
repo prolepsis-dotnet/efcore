@@ -8,6 +8,7 @@
     <ProjectReference Include="..\Runner\Runner.csproj" />
     <ProjectReference Include="..\Tool\Tool.csproj" />
     <PackageReference Include="xunit.v3" Version="4.0.1" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>
