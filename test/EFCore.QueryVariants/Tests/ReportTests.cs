@@ -1,0 +1,188 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+
+namespace Microsoft.EntityFrameworkCore.QueryVariants;
+
+public class ReportTests
+{
+    [Fact]
+    public void Report_shows_what_broke()
+    {
+        RunLine[] before =
+        [
+            Line("1", Outcome.Ok, "db.Tickets.Where(t => t.Id == 1)"),
+            Line("2", Outcome.NotTranslated, "db.Tickets.Any()", error: "Could not translate"),
+            Line("3", Outcome.Ok, "db.Tickets.Take(1)"),
+            Line("4", Outcome.Wrong, "var p0 = 1;\ndb.Tickets.Skip(p0)"),
+            Line("5", Outcome.NotTranslated, "db.Tickets.Last()", error: "No"),
+            Line("6", Outcome.Throws, "db.Tickets.First()", error: "Oops"),
+            Line("7", Outcome.Ok, "db.Tickets"),
+            Line("8", Outcome.NoExpected, "db.Tickets.Select(t => 1 / 0)")
+        ];
+        RunLine[] after =
+        [
+            before[0] with { Outcome = Outcome.Wrong, Result = "", Expected = "Ticket#1", Sql = "SELECT 1\nWHERE 0" },
+            before[1],
+            before[2] with { Sql = "SELECT 3 AS x" },
+            before[3],
+            before[4],
+            before[5] with { Outcome = Outcome.Ok, Error = null },
+            before[6],
+            before[7]
+        ];
+        RunLine[] ef10 = [.. before.Select(l => l.Id == "2" ? l with { Outcome = Outcome.Ok } : l)];
+        KnownIssue[] issues = [new("https://example.com/1", null, "Skip", null, null), new("https://example.com/2", null, "Take", null, null)];
+        var compared = Comparison.Compare([Run(before)], [Run(after)], [Run(ef10)], issues);
+
+        var report = Report.Write(
+            new ReportData("Issue1", "11.0.1", "D:/fix", 8, compared, KnownIssues.FindStale(compared, issues), ListUnsupported: false));
+
+        Assert.Equal(
+            """
+            # Query variants: Issue1
+
+            ## Summary
+
+            **SQL Server was not run.** Set `QUERY_VARIANTS_SQLSERVER` to a connection string to run on it too.
+
+            | | |
+            |---|---|
+            | Before | `11.0.1` |
+            | After | `D:/fix` |
+            | Databases | sqlite |
+            | Models | Plain |
+            | Queries | 8 on each database and model |
+            | **Newly broken** | **1** |
+            | **Still broken** | **1** |
+            | Fixed | 1 |
+            | SQL changed | 1 |
+            | Known issues | 1 |
+            | Not supported by any build | 1 |
+            | Fine | 1 |
+            | Left out, because the right result isn't known | 1 |
+
+            ## Newly broken
+
+            ### 1. Wrong result after: where
+
+            1 query on sqlite. It works on EF Core 10. Smallest:
+
+            ```csharp
+            db.Tickets.Where(t => t.Id == 1)
+            ```
+
+            - Id: `1`, model Plain
+            - Expected: `Ticket#1`
+            - Actual: `(nothing)`
+
+            SQL before:
+
+            ```sql
+            SELECT 1
+            ```
+
+            SQL after:
+
+            ```sql
+            SELECT 1
+            WHERE 0
+            ```
+
+            ## Still broken
+
+            ### 1. Could not translate
+
+            1 query on sqlite. It works on EF Core 10. Smallest:
+
+            ```csharp
+            db.Tickets.Any()
+            ```
+
+            - Id: `2`, model Plain
+            - Error: Could not translate
+
+            SQL, the same before and after:
+
+            ```sql
+            SELECT 1
+            ```
+
+            ## SQL changed
+
+            1 query gives the same result with other SQL. The smallest 1:
+
+            ### 1. On sqlite
+
+            ```csharp
+            db.Tickets.Take(1)
+            ```
+
+            - Id: `3`, model Plain
+
+            SQL before:
+
+            ```sql
+            SELECT 1
+            ```
+
+            SQL after:
+
+            ```sql
+            SELECT 3 AS x
+            ```
+
+            ## Known issues
+
+            - https://example.com/1: 1 query
+            - https://example.com/2: no query fails because of it anymore, though some match its pattern. Maybe it is fixed.
+
+            """.ReplaceLineEndings("\n"),
+            report);
+    }
+
+    [Fact]
+    public void Clean_report_is_short()
+    {
+        RunLine[] lines = [Line("1", Outcome.Ok, "db.Tickets")];
+        RunResult[] runs = [Run(lines), new("sqlserver", "Plain", lines)];
+
+        var report = Report.Write(new ReportData("S", "a", "b", 1, Comparison.Compare(runs, runs, runs, []), [], ListUnsupported: true));
+
+        Assert.DoesNotContain("SQL Server was not run", report);
+        Assert.Contains("Nothing is newly or still broken.", report);
+        Assert.DoesNotContain("## Newly", report);
+        Assert.DoesNotContain("## Known", report);
+    }
+
+    [Fact]
+    public void Unsupported_queries_are_listed_when_asked()
+    {
+        RunLine[] lines = [Line("1", Outcome.NotTranslated, "db.Tickets.Last()", error: "No")];
+        var compared = Comparison.Compare([Run(lines)], [Run(lines)], [Run(lines)], []);
+
+        Assert.Contains("db.Tickets.Last()", Report.Write(new ReportData("S", "a", "b", 1, compared, [], ListUnsupported: true)));
+        Assert.DoesNotContain("db.Tickets.Last()", Report.Write(new ReportData("S", "a", "b", 1, compared, [], ListUnsupported: false)));
+    }
+
+    [Fact]
+    public void Failed_translation_is_shown_once()
+    {
+        const string error = "InvalidOperationException: The LINQ expression 'e0' could not be translated. Either rewrite the query in a form.";
+        RunLine[] ok = [Line("1", Outcome.Ok, "db.Tickets")];
+        RunLine[] failed = [Line("1", Outcome.NotTranslated, "db.Tickets", error) with { Sql = null }];
+
+        var report = Report.Write(
+            new ReportData("S", "a", "b", 1, Comparison.Compare([Run(ok)], [Run(failed)], [Run(ok)], []), [], ListUnsupported: false));
+
+        Assert.Contains("### 1. InvalidOperationException: The LINQ expression '…' could not be translated.\n", report);
+        Assert.Contains("- Error: InvalidOperationException: The LINQ expression 'e0' could not be translated.\n", report);
+        Assert.Contains("SQL before:\n\n```sql\nSELECT 1\n```\n", report);
+        Assert.DoesNotContain("SQL after", report);
+    }
+
+    private static RunResult Run(RunLine[] lines)
+        => new("sqlite", "Plain", lines);
+
+    private static RunLine Line(string id, Outcome outcome, string csharp, string? error = null)
+        => new(id, ["where"], csharp, outcome, Sql: "SELECT 1", Error: error);
+}

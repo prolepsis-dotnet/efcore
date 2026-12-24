@@ -40,20 +40,22 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure)
         db.Database.SetCommandTimeout(10);
         var set = (IQueryable)db.Tickets;
         var query = new RootReplacer(variant.Root, set.Expression).Visit(variant.Body);
+        string? sql = null, sqlError = null;
         try
         {
-            line = line with { Sql = set.Provider.CreateQuery(query).ToQueryString() };
+            sql = set.Provider.CreateQuery(query).ToQueryString();
         }
         catch (Exception exception)
         {
             // If the query is at fault, running it fails too, and that is what counts.
-            line = line with { Sql = "ToQueryString failed: " + Describe(Innermost(exception)) };
+            sqlError = "ToQueryString failed: " + Describe(Innermost(exception));
         }
 
         try
         {
             var actual = Execute(set.Provider, query);
             var rows = actual.Select(Format).ToList();
+            line = line with { Sql = sql ?? sqlError };
             if (!isChecked)
             {
                 return line with { Outcome = Outcome.Unchecked, Result = Join(rows, isOrdered: false) };
@@ -69,7 +71,7 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure)
         catch (Exception exception)
         {
             var inner = Innermost(exception);
-            return line with { Outcome = Classify(inner), Error = Describe(inner) };
+            return line with { Outcome = Classify(inner), Error = Describe(inner), Sql = sql };
         }
     }
 

@@ -1,0 +1,23 @@
+[
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/73",
+    "Error": null,
+    "CSharp": "(\\b\\w+(\\.\\w+)*\\.(Channel|Status|Source))\\b.*\\1\\b",
+    "Sql": "WHERE 0\\b|\\b0 = 1",
+    "Database": null
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/74",
+    "Error": null,
+    "CSharp": null,
+    "Sql": "COUNT\\(NULL\\)",
+    "Database": "sqlserver"
+  },
+  {
+    "Issue": "https://redirect.github.com/dotnet/efcore/issues/39759",
+    "Error": null,
+    "CSharp": "\\.Distinct\\(\\)\\.Count\\(\\)",
+    "Sql": "COUNT\\(DISTINCT",
+    "Database": null
+  }
+]

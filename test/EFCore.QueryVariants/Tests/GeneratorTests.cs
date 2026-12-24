@@ -56,6 +56,10 @@ public class GeneratorTests
     }
 
     [Theory, MemberData(nameof(SeedNames))]
+    public void First_of_a_group_is_always_taken_by_id(string seed)
+        => Assert.All(Variants[seed], v => new NestedOrderingChecker().Visit(v.Body));
+
+    [Theory, MemberData(nameof(SeedNames))]
     public void Values_that_can_be_null_are_never_compared_by_size(string seed)
         => Assert.All(Variants[seed], v => new SizeComparisonChecker().Visit(v.Body));
 
@@ -70,6 +74,19 @@ public class GeneratorTests
         => Assert.Contains(
             Variants["WhereEnum"],
             v => Regex.IsMatch(v.Body.ToString(), @"\(Convert\(t\.Channel, Int32\) == 2\) AndAlso new \[\] \{[^}]*\}\.Contains\(t\.Channel\)"));
+
+    private sealed class NestedOrderingChecker : ExpressionVisitor
+    {
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            if (node.Method.DeclaringType == typeof(Enumerable) && node.Method.Name.StartsWith("OrderBy"))
+            {
+                Assert.Equal(nameof(Ticket.Id), Assert.IsAssignableFrom<MemberExpression>(((LambdaExpression)node.Arguments[1]).Body).Member.Name);
+            }
+
+            return base.VisitMethodCall(node);
+        }
+    }
 
     private sealed class SizeComparisonChecker : ExpressionVisitor
     {

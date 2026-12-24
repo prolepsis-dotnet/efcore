@@ -1,0 +1,126 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+
+using System.Text.RegularExpressions;
+
+namespace Microsoft.EntityFrameworkCore.QueryVariants;
+
+public enum Category
+{
+    NewlyBroken,
+    StillBroken,
+    Known,
+    SqlChanged,
+
+    /// <summary>No build can translate it.</summary>
+    NotSupported,
+    Fixed,
+    Fine,
+
+    /// <summary>The right result isn't known, so it can't be judged.</summary>
+    LeftOut
+}
+
+/// <summary>What one build did with every query, on one database and model.</summary>
+public record RunResult(string Database, string Model, IReadOnlyList<RunLine> Lines);
+
+/// <summary>One query on the three builds.</summary>
+public record Compared(
+    string Database, string Model, RunLine Before, RunLine After, RunLine EF10, Outcome Outcome, Category Category, KnownIssue? KnownIssue);
+
+/// <summary>Failures that probably have one cause.</summary>
+public record FailureGroup(Category Category, string Database, string Cause, IReadOnlyList<Compared> Items)
+{
+    public Compared Smallest
+        => Items.MinBy(i => i.After.CSharp.Length)!;
+}
+
+public static class Comparison
+{
+    public static IReadOnlyList<Compared> Compare(
+        IReadOnlyList<RunResult> before,
+        IReadOnlyList<RunResult> after,
+        IReadOnlyList<RunResult> ef10,
+        IReadOnlyList<KnownIssue> knownIssues)
+    {
+        EnsureSameQueries(before, after);
+        EnsureSameQueries(before, ef10);
+
+        return before.Zip(after, ef10).SelectMany(
+            run => run.First.Lines.Zip(run.Second.Lines, run.Third.Lines).Select(
+                line =>
+                {
+                    var (database, model) = (run.First.Database, run.First.Model);
+                    var (b, a, e) = (Judge(line.First, line.Third), Judge(line.Second, line.Third), Judge(line.Third, line.Third));
+                    var knownIssue = knownIssues.FirstOrDefault(k => k.Matches(line.Second, database));
+                    var category = GetCategory(line.First, line.Second, b, a, e, knownIssue);
+                    return new Compared(
+                        database, model, line.First, line.Second, line.Third, a, category, category == Category.Known ? knownIssue : null);
+                })).ToList();
+    }
+
+    public static IReadOnlyList<FailureGroup> GroupFailures(IReadOnlyList<Compared> compared)
+        => compared.Where(c => c.Category is Category.NewlyBroken or Category.StillBroken)
+            .GroupBy(c => (c.Category, c.Database, Cause: GetCause(c), IsWrong: c.Outcome == Outcome.Wrong))
+            .OrderBy(g => g.Key.Category).ThenByDescending(g => g.Count()).ThenBy(g => g.Min(c => c.After.CSharp.Length))
+            .Select(g => new FailureGroup(g.Key.Category, g.Key.Database, g.Key.Cause, g.ToList())).ToList();
+
+    // Without an expected result, EF Core 10 decides what is right.
+    private static Outcome Judge(RunLine line, RunLine ef10)
+        => line.Outcome != Outcome.Unchecked ? line.Outcome
+            : ef10.Outcome != Outcome.Unchecked ? Outcome.NoExpected
+            : line.Result == ef10.Result ? Outcome.Ok
+            : Outcome.Wrong;
+
+    private static Category GetCategory(
+        RunLine beforeLine, RunLine afterLine, Outcome before, Outcome after, Outcome ef10, KnownIssue? knownIssue)
+    {
+        if (before == Outcome.NoExpected || after == Outcome.NoExpected)
+        {
+            return Category.LeftOut;
+        }
+
+        if (before == Outcome.NotTranslated && after == Outcome.NotTranslated && ef10 == Outcome.NotTranslated)
+        {
+            return Category.NotSupported;
+        }
+
+        return Severity(after) > Severity(before) ? Category.NewlyBroken
+            : Severity(after) > 0 ? knownIssue != null ? Category.Known : Category.StillBroken
+            : Severity(before) > 0 ? Category.Fixed
+            : beforeLine.Sql != afterLine.Sql ? Category.SqlChanged
+            : Category.Fine;
+    }
+
+    private static int Severity(Outcome outcome)
+        => outcome switch
+        {
+            Outcome.Ok => 0,
+            Outcome.NotTranslated => 1,
+            Outcome.Throws or Outcome.SqlError => 2,
+            Outcome.Wrong => 3,
+            _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, null)
+        };
+
+    // The error without names and numbers. A wrong result has no error, so what the queries have in common is how they were made.
+    private static string GetCause(Compared compared)
+        => compared.Outcome == Outcome.Wrong
+            ? string.Join(", ", compared.After.Mutations.Distinct().Order(StringComparer.Ordinal))
+            : Regex.Replace(Regex.Replace(ShortenError(compared.After), "'[^']*'", "'…'"), @"\d+", "N");
+
+    /// <summary>The error without the advice that comes with every failed translation.</summary>
+    public static string ShortenError(RunLine line)
+        => line.Error is not { } error ? ""
+            : error.IndexOf(" Either rewrite the query in a form", StringComparison.Ordinal) is > 0 and var end ? error[..end]
+            : error;
+
+    private static void EnsureSameQueries(IReadOnlyList<RunResult> first, IReadOnlyList<RunResult> second)
+    {
+        if (!first.Select(r => (r.Database, r.Model)).SequenceEqual(second.Select(r => (r.Database, r.Model)))
+            || first.Zip(second).Any(r => !r.First.Lines.Select(l => l.Id).SequenceEqual(r.Second.Lines.Select(l => l.Id))))
+        {
+            throw new InvalidOperationException(
+                "The builds didn't run the same queries, so their results can't be compared. The queries must not depend on the version of EF Core.");
+        }
+    }
+}

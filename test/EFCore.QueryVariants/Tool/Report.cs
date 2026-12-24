@@ -1,0 +1,209 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+
+using System.Text;
+
+namespace Microsoft.EntityFrameworkCore.QueryVariants;
+
+public record ReportData(
+    string Seed,
+    string Before,
+    string After,
+    int Count,
+    IReadOnlyList<Compared> Compared,
+    IReadOnlyList<KnownIssue> StaleIssues,
+    bool ListUnsupported);
+
+public static class Report
+{
+    private const int MaxResultLength = 600;
+
+    public static string Write(ReportData data)
+    {
+        var text = new StringBuilder();
+        var counts = data.Compared.CountBy(c => c.Category).ToDictionary();
+        var databases = data.Compared.Select(c => c.Database).Distinct().ToList();
+        var groups = Comparison.GroupFailures(data.Compared);
+
+        Line($"# Query variants: {data.Seed}");
+        Line();
+        Line("## Summary");
+        Line();
+        if (!databases.Contains("sqlserver"))
+        {
+            Line($"**SQL Server was not run.** Set `{SqlServerInstance.Variable}` to a connection string to run on it too.");
+            Line();
+        }
+
+        Line("| | |");
+        Line("|---|---|");
+        Line($"| Before | `{data.Before}` |");
+        Line($"| After | `{data.After}` |");
+        Line($"| Databases | {string.Join(", ", databases)} |");
+        Line($"| Models | {string.Join(", ", data.Compared.Select(c => c.Model).Distinct())} |");
+        Line($"| Queries | {data.Count} on each database and model |");
+        Line($"| **Newly broken** | **{Count(Category.NewlyBroken)}** |");
+        Line($"| **Still broken** | **{Count(Category.StillBroken)}** |");
+        Line($"| Fixed | {Count(Category.Fixed)} |");
+        Line($"| SQL changed | {Count(Category.SqlChanged)} |");
+        Line($"| Known issues | {Count(Category.Known)} |");
+        Line($"| Not supported by any build | {Count(Category.NotSupported)} |");
+        Line($"| Fine | {Count(Category.Fine)} |");
+        Line($"| Left out, because the right result isn't known | {Count(Category.LeftOut)} |");
+        Line();
+
+        if (groups.Count == 0)
+        {
+            Line("Nothing is newly or still broken.");
+            Line();
+        }
+
+        WriteGroups("Newly broken", Category.NewlyBroken);
+        WriteGroups("Still broken", Category.StillBroken);
+        WriteChangedSql();
+        WriteKnownIssues();
+        if (data.ListUnsupported && Count(Category.NotSupported) > 0)
+        {
+            Line("## Not supported by any build");
+            Line();
+            foreach (var csharp in Find(Category.NotSupported).Select(c => c.After.CSharp).Distinct().OrderBy(c => c.Length))
+            {
+                Block("csharp", csharp);
+            }
+        }
+
+        return text.ToString().TrimEnd('\n') + "\n";
+
+        void WriteGroups(string title, Category category)
+        {
+            var number = 0;
+            foreach (var group in groups.Where(g => g.Category == category))
+            {
+                if (number++ == 0)
+                {
+                    Line($"## {title}");
+                    Line();
+                }
+
+                var smallest = group.Smallest;
+                var isWrong = smallest.Outcome == Outcome.Wrong;
+                Line($"### {number}. {(isWrong ? "Wrong result after: " : "")}{(group.Cause.Length > 0 ? OneLine(group.Cause, 150) : "no change")}");
+                Line();
+                Line(
+                    $"{Queries(group.Items.Count)} on {group.Database}. "
+                    + (smallest.EF10.Outcome is Outcome.Ok or Outcome.Unchecked ? "It works on EF Core 10." : "It fails on EF Core 10 too.")
+                    + " Smallest:");
+                Line();
+                WriteQuery(smallest);
+                if (isWrong)
+                {
+                    Line($"- Expected: {Result(smallest.After.Expected ?? smallest.EF10.Result)}");
+                    Line($"- Actual: {Result(smallest.After.Result)}");
+                }
+                else
+                {
+                    Line($"- Error: {OneLine(Comparison.ShortenError(smallest.After), MaxResultLength)}");
+                }
+
+                Line();
+                WriteSql(smallest);
+            }
+        }
+
+        void WriteChangedSql()
+        {
+            var changed = Find(Category.SqlChanged).ToList();
+            if (changed.Count == 0)
+            {
+                return;
+            }
+
+            var examples = changed.OrderBy(c => c.After.CSharp.Length).DistinctBy(c => (c.Database, c.After.CSharp)).Take(5).ToList();
+            Line("## SQL changed");
+            Line();
+            Line($"{Queries(changed.Count)} {(changed.Count == 1 ? "gives" : "give")} the same result with other SQL. The smallest {examples.Count}:");
+            Line();
+            for (var i = 0; i < examples.Count; i++)
+            {
+                Line($"### {i + 1}. On {examples[i].Database}");
+                Line();
+                WriteQuery(examples[i]);
+                Line();
+                WriteSql(examples[i]);
+            }
+        }
+
+        void WriteKnownIssues()
+        {
+            var known = Find(Category.Known).CountBy(c => c.KnownIssue!.Issue).ToList();
+            if (known.Count + data.StaleIssues.Count == 0)
+            {
+                return;
+            }
+
+            Line("## Known issues");
+            Line();
+            foreach (var (issue, count) in known)
+            {
+                Line($"- {issue}: {Queries(count)}");
+            }
+
+            foreach (var issue in data.StaleIssues)
+            {
+                Line($"- {issue.Issue}: no query fails because of it anymore, though some match its pattern. Maybe it is fixed.");
+            }
+
+            Line();
+        }
+
+        void WriteQuery(Compared query)
+        {
+            Block("csharp", query.After.CSharp);
+            Line($"- Id: `{query.After.Id}`, model {query.Model}");
+        }
+
+        void WriteSql(Compared query)
+        {
+            // There is no SQL when translation failed.
+            var isSame = query.Before.Sql == query.After.Sql;
+            WriteOne(isSame ? "SQL, the same before and after:" : "SQL before:", query.Before.Sql);
+            WriteOne("SQL after:", isSame ? null : query.After.Sql);
+
+            void WriteOne(string title, string? sql)
+            {
+                if (sql != null)
+                {
+                    Line(title);
+                    Line();
+                    Block("sql", sql);
+                }
+            }
+        }
+
+        void Block(string language, string content)
+        {
+            Line("```" + language);
+            Line(content.ReplaceLineEndings("\n"));
+            Line("```");
+            Line();
+        }
+
+        void Line(string line = "")
+            => text.Append(line).Append('\n');
+
+        IEnumerable<Compared> Find(Category category)
+            => data.Compared.Where(c => c.Category == category);
+
+        int Count(Category category)
+            => counts.GetValueOrDefault(category);
+
+        static string Queries(int count)
+            => count == 1 ? "1 query" : $"{count} queries";
+
+        static string Result(string? result)
+            => $"`{(string.IsNullOrEmpty(result) ? "(nothing)" : OneLine(result, MaxResultLength))}`";
+
+        static string OneLine(string line, int length)
+            => line.ReplaceLineEndings(" ") is var single && single.Length > length ? single[..length] + "…" : single;
+    }
+}

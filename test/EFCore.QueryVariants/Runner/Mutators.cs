@@ -268,6 +268,18 @@ public static class Mutators
             return node;
         }
 
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            if (node.Method.DeclaringType == typeof(Enumerable) && node.Method.Name == nameof(Enumerable.OrderBy))
+            {
+                // It decides which element comes first, so it must stay unique.
+                Visit(node.Arguments[0]);
+                return node;
+            }
+
+            return base.VisitMethodCall(node);
+        }
+
         public override Expression? Visit(Expression? node)
         {
             if (node != null

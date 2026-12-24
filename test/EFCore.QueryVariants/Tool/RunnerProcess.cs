@@ -16,7 +16,7 @@ public record RunRequest(string Seed, string Model, string Database, int Count, 
 /// </summary>
 public class RunnerProcess(TimeSpan? patience = null)
 {
-    private static readonly SemaphoreSlim Slots = new(Math.Max(2, Environment.ProcessorCount / 4));
+    private static readonly SemaphoreSlim Slots = new(Math.Max(2, Environment.ProcessorCount / 3));
 
     private readonly TimeSpan _patience = patience ?? TimeSpan.FromMinutes(1);
 
