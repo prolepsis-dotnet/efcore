@@ -643,6 +643,175 @@ public abstract class NonSharedModelUpdatesTestBase(NonSharedFixture fixture)
         public string? Data { get; set; }
     }
 
+    [Theory, MemberData(nameof(IsAsyncData))] // Issue #38300
+    public virtual async Task Replacing_TPH_entity_in_collection_with_different_type_updates_discriminator(bool async)
+    {
+        var contextFactory = await InitializeNonSharedTest<DbContext>(
+            onModelCreating: mb =>
+            {
+                mb.Entity<Plan38300>().HasMany(p => p.Commands).WithOne().HasForeignKey(c => c.OwnerId);
+                mb.Entity<CommandA38300>();
+                mb.Entity<CommandB38300>();
+            });
+
+        await ExecuteWithStrategyInTransactionAsync(
+            contextFactory,
+            async context =>
+            {
+                context.Add(new Plan38300 { Commands = { new CommandA38300 { Label = "Old", OnlyA = "A" } } });
+                await context.SaveChangesAsync();
+            },
+            async context =>
+            {
+                var plan = await context.Set<Plan38300>().Include(p => p.Commands).SingleAsync();
+                var oldCommand = plan.Commands.Single();
+                plan.Commands.Remove(oldCommand);
+                plan.Commands.Add(new CommandB38300 { Id = oldCommand.Id, Label = "New", OnlyB = "B" });
+
+                if (async)
+                {
+                    await context.SaveChangesAsync();
+                }
+                else
+                {
+                    context.SaveChanges();
+                }
+            },
+            async context =>
+            {
+                var plan = await context.Set<Plan38300>().Include(p => p.Commands).SingleAsync();
+                var command = Assert.IsType<CommandB38300>(Assert.Single(plan.Commands));
+                Assert.Equal("New", command.Label);
+                Assert.Equal("B", command.OnlyB);
+            });
+    }
+
+    [Theory, MemberData(nameof(IsAsyncData))] // Issue #38300
+    public virtual async Task Replacing_TPH_entity_in_reference_with_different_type_updates_converted_discriminator(bool async)
+    {
+        var contextFactory = await InitializeNonSharedTest<DbContext>(
+            onModelCreating: mb =>
+            {
+                mb.Entity<Step38300>().HasOne(s => s.Command).WithOne().HasForeignKey<Command38300>(c => c.OwnerId);
+                mb.Entity<Command38300>().HasDiscriminator<CommandKind38300>("Kind")
+                    .HasValue<CommandA38300>(CommandKind38300.A)
+                    .HasValue<CommandB38300>(CommandKind38300.B);
+                mb.Entity<Command38300>().Property<CommandKind38300>("Kind").HasConversion<string>();
+            });
+
+        await ExecuteWithStrategyInTransactionAsync(
+            contextFactory,
+            async context =>
+            {
+                context.Add(new Step38300 { Command = new CommandA38300 { Label = "Old", OnlyA = "A" } });
+                await context.SaveChangesAsync();
+            },
+            async context =>
+            {
+                var step = await context.Set<Step38300>().Include(s => s.Command).SingleAsync();
+                step.Command = new CommandB38300 { Id = step.Command!.Id, Label = "New", OnlyB = "B" };
+
+                if (async)
+                {
+                    await context.SaveChangesAsync();
+                }
+                else
+                {
+                    context.SaveChanges();
+                }
+            },
+            async context =>
+            {
+                var step = await context.Set<Step38300>().Include(s => s.Command).SingleAsync();
+                var command = Assert.IsType<CommandB38300>(step.Command);
+                Assert.Equal("New", command.Label);
+                Assert.Equal("B", command.OnlyB);
+            });
+    }
+
+    [Theory, MemberData(nameof(IsAsyncData))] // Issue #38300
+    public virtual async Task Replacing_TPH_entity_in_collection_with_same_type_does_not_update_discriminator(bool async)
+    {
+        var contextFactory = await InitializeNonSharedTest<DbContext>(
+            onModelCreating: mb =>
+            {
+                mb.Entity<Plan38300>().HasMany(p => p.Commands).WithOne().HasForeignKey(c => c.OwnerId);
+                mb.Entity<Command38300>().HasDiscriminator(c => c.CommandType)
+                    .HasValue<CommandA38300>("A")
+                    .HasValue<CommandB38300>("B");
+            });
+
+        await ExecuteWithStrategyInTransactionAsync(
+            contextFactory,
+            async context =>
+            {
+                context.Add(new Plan38300 { Commands = { new CommandA38300 { Label = "Old", OnlyA = "A" } } });
+                await context.SaveChangesAsync();
+            },
+            async context =>
+            {
+                var plan = await context.Set<Plan38300>().Include(p => p.Commands).SingleAsync();
+                var oldCommand = plan.Commands.Single();
+                plan.Commands.Remove(oldCommand);
+
+                // The discriminator value doesn't match the type, and must not be written.
+                plan.Commands.Add(new CommandA38300 { Id = oldCommand.Id, CommandType = "B", Label = "New", OnlyA = "A2" });
+
+                if (async)
+                {
+                    await context.SaveChangesAsync();
+                }
+                else
+                {
+                    context.SaveChanges();
+                }
+            },
+            async context =>
+            {
+                var plan = await context.Set<Plan38300>().Include(p => p.Commands).SingleAsync();
+                var command = Assert.IsType<CommandA38300>(Assert.Single(plan.Commands));
+                Assert.Equal("A", command.CommandType);
+                Assert.Equal("New", command.Label);
+                Assert.Equal("A2", command.OnlyA);
+            });
+    }
+
+    private class Plan38300
+    {
+        public int Id { get; set; }
+        public List<Command38300> Commands { get; } = [];
+    }
+
+    private class Step38300
+    {
+        public int Id { get; set; }
+        public Command38300? Command { get; set; }
+    }
+
+    private abstract class Command38300
+    {
+        public int Id { get; set; }
+        public int OwnerId { get; set; }
+        public string? CommandType { get; set; }
+        public string? Label { get; set; }
+    }
+
+    private class CommandA38300 : Command38300
+    {
+        public string? OnlyA { get; set; }
+    }
+
+    private class CommandB38300 : Command38300
+    {
+        public string? OnlyB { get; set; }
+    }
+
+    private enum CommandKind38300
+    {
+        A,
+        B
+    }
+
     protected virtual Task ExecuteWithStrategyInTransactionAsync(
         ContextFactory<DbContext> contextFactory,
         Func<DbContext, Task> testOperation,
