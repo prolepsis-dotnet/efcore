@@ -7,6 +7,9 @@ namespace Microsoft.EntityFrameworkCore.QueryVariants;
 
 public record RunRequest(string Seed, string Model, string Database, int Count, string OutputFile)
 {
+    /// <summary>When not empty, only the queries with these paths run. See the shrink command of the runner.</summary>
+    public IReadOnlyList<string> Paths { get; init; } = [];
+
     public IReadOnlyList<string> ExtraOptions { get; init; } = [];
 }
 
@@ -20,12 +23,28 @@ public class RunnerProcess(TimeSpan? patience = null)
 
     private readonly TimeSpan _patience = patience ?? TimeSpan.FromMinutes(1);
 
-    public async Task<IReadOnlyList<RunLine>> RunAsync(Build build, RunRequest request)
+    public Task<IReadOnlyList<RunLine>> RunAsync(Build build, RunRequest request)
+        => RunAsync("run", build, request);
+
+    /// <summary>Returns smaller queries that fail in the same way as the one with the given path, the smallest last.</summary>
+    public Task<IReadOnlyList<RunLine>> ShrinkAsync(Build build, RunRequest request, string path, IReadOnlyList<string> excluded)
+        => RunAsync(
+            "shrink", build,
+            request with
+            {
+                ExtraOptions =
+                [
+                    "--id", path, .. excluded.SelectMany(e => new[] { "--exclude", e }), "--known-issues", KnownIssues.FilePath,
+                    .. request.ExtraOptions
+                ]
+            });
+
+    private async Task<IReadOnlyList<RunLine>> RunAsync(string command, Build build, RunRequest request)
     {
         await Slots.WaitAsync();
         try
         {
-            return await RunAllAsync(build, request);
+            return await RunAllAsync(command, build, request);
         }
         finally
         {
@@ -33,7 +52,7 @@ public class RunnerProcess(TimeSpan? patience = null)
         }
     }
 
-    private async Task<IReadOnlyList<RunLine>> RunAllAsync(Build build, RunRequest request)
+    private async Task<IReadOnlyList<RunLine>> RunAllAsync(string command, Build build, RunRequest request)
     {
         var currentFile = request.OutputFile + ".current";
         File.Delete(request.OutputFile);
@@ -44,8 +63,8 @@ public class RunnerProcess(TimeSpan? patience = null)
         string[] database = request.Database == "sqlserver" ? ["--database-name", "QueryVariants_" + Guid.NewGuid().ToString("N")] : [];
         List<string> options =
         [
-            runner, "run", "--seed", request.Seed, "--model", request.Model, "--database", request.Database, "--count", $"{request.Count}",
-            "--output", request.OutputFile, .. database, .. request.ExtraOptions
+            runner, command, "--seed", request.Seed, "--model", request.Model, "--database", request.Database, "--count", $"{request.Count}",
+            "--output", request.OutputFile, .. database, .. request.Paths.SelectMany(p => new[] { "--path", p }), .. request.ExtraOptions
         ];
 
         string[] resume = [];
@@ -72,6 +91,12 @@ public class RunnerProcess(TimeSpan? patience = null)
             if (!isCrash)
             {
                 throw new InvalidOperationException($"The runner for {build.Name} ({request.Database}, {request.Model}) failed:\n{output}");
+            }
+
+            if (command == "shrink")
+            {
+                // A smaller query took the process down. That is another failure, so keep what was found before it.
+                return File.Exists(request.OutputFile) ? Read(request.OutputFile) : [];
             }
 
             var line = hangs ? current! with { Error = "The process stopped responding" } : current!;

@@ -1,6 +1,7 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.Collections;
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -141,7 +142,16 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure)
     }
 
     private static List<object?> Execute(IQueryProvider provider, Expression query)
-        => provider.CreateQuery(query).Cast<object?>().ToList();
+    {
+        // Not with Cast, because that becomes part of the query.
+        var items = new List<object?>();
+        foreach (var item in (IEnumerable)provider.CreateQuery(query))
+        {
+            items.Add(item);
+        }
+
+        return items;
+    }
 
     private static string Join(List<string> rows, bool isOrdered)
         => string.Join(" ", isOrdered ? rows : rows.Order(StringComparer.Ordinal));
@@ -153,10 +163,19 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure)
             string s => $"\"{s}\"",
             double d => Math.Round(d, 6).ToString("R", CultureInfo.InvariantCulture),
             IRow row => "{" + string.Join(", ", row.Values.Select(Format)) + "}",
+            IEnumerable group when Expressions.IsGrouping(GetGrouping(group)) => FormatGroup(group),
             _ when HelpDesk.IsEntity(value.GetType()) => $"{value.GetType().Name}#{value.GetType().GetProperty("Id")!.GetValue(value)}",
             IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
             _ => value.ToString()!
         };
+
+    // The elements have no order, but the test for a wrong order must see the group as a whole.
+    private static string FormatGroup(IEnumerable group)
+        => Format(GetGrouping(group).GetProperty("Key")!.GetValue(group))
+            + $": [{string.Join(' ', group.Cast<object?>().Select(Format).Order(StringComparer.Ordinal))}]";
+
+    private static Type GetGrouping(IEnumerable group)
+        => group.GetType().GetInterfaces().FirstOrDefault(Expressions.IsGrouping) ?? typeof(object);
 
     private static string Describe(Exception exception)
         => $"{exception.GetType().Name}: {exception.Message}";

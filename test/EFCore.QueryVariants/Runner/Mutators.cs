@@ -18,7 +18,7 @@ public static class Mutators
         new("variable", ConstantToVariable),
         new("order", AddOrdering),
         new("page", AddPaging),
-        new("distinct", (chain, expressions) => chain.Insert(PickIndex(chain, expressions), new Step("Distinct", []))),
+        new("distinct", AddDistinct),
         new("project", ChangeProjection),
         new("key", ChangeKey),
         new("aggregate", ChangeAggregate),
@@ -94,6 +94,13 @@ public static class Mutators
                 index,
                 new Step(expressions.Pick("OrderBy", "OrderByDescending"), [Expression.Lambda(expressions.Pick(keys), element)]),
                 new Step(expressions.Pick("Skip", "Take"), [Expression.Constant(expressions.Pick(1, 2, 9))]));
+    }
+
+    private static QueryChain? AddDistinct(QueryChain chain, Expressions expressions)
+    {
+        // No version of EF Core translates Distinct on groups.
+        var index = PickIndex(chain, expressions);
+        return Expressions.IsGrouping(chain.ElementTypes[index]) ? null : chain.Insert(index, new Step("Distinct", []));
     }
 
     private static QueryChain? ChangeProjection(QueryChain chain, Expressions expressions)

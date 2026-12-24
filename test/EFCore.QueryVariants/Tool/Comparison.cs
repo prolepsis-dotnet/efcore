@@ -1,8 +1,6 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using System.Text.RegularExpressions;
-
 namespace Microsoft.EntityFrameworkCore.QueryVariants;
 
 public enum Category
@@ -31,6 +29,9 @@ public record Compared(
 /// <summary>Failures that probably have one cause.</summary>
 public record FailureGroup(Category Category, string Database, string Cause, IReadOnlyList<Compared> Items)
 {
+    /// <summary>A smaller query that fails in the same way, if one was found.</summary>
+    public Compared? Shrunk { get; init; }
+
     public Compared Smallest
         => Items.MinBy(i => i.After.CSharp.Length)!;
 }
@@ -64,6 +65,12 @@ public static class Comparison
             .GroupBy(c => (c.Category, c.Database, Cause: GetCause(c), IsWrong: c.Outcome == Outcome.Wrong))
             .OrderBy(g => g.Key.Category).ThenByDescending(g => g.Count()).ThenBy(g => g.Min(c => c.After.CSharp.Length))
             .Select(g => new FailureGroup(g.Key.Category, g.Key.Database, g.Key.Cause, g.ToList())).ToList();
+
+    /// <summary>Puts groups together that were shrunk to the same query.</summary>
+    public static IReadOnlyList<FailureGroup> Merge(IReadOnlyList<FailureGroup> groups)
+        => groups.Select((group, i) => (Group: group, Key: group.Shrunk?.After.CSharp ?? $"{i}"))
+            .GroupBy(g => (g.Group.Category, g.Group.Database, g.Key), g => g.Group)
+            .Select(g => g.First() with { Items = g.SelectMany(group => group.Items).ToList() }).ToList();
 
     // Without an expected result, EF Core 10 decides what is right.
     private static Outcome Judge(RunLine line, RunLine ef10)
@@ -102,17 +109,11 @@ public static class Comparison
             _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, null)
         };
 
-    // The error without names and numbers. A wrong result has no error, so what the queries have in common is how they were made.
+    // A wrong result has no error, so what the queries have in common is how they were made.
     private static string GetCause(Compared compared)
         => compared.Outcome == Outcome.Wrong
             ? string.Join(", ", compared.After.Mutations.Distinct().Order(StringComparer.Ordinal))
-            : Regex.Replace(Regex.Replace(ShortenError(compared.After), "'[^']*'", "'…'"), @"\d+", "N");
-
-    /// <summary>The error without the advice that comes with every failed translation.</summary>
-    public static string ShortenError(RunLine line)
-        => line.Error is not { } error ? ""
-            : error.IndexOf(" Either rewrite the query in a form", StringComparison.Ordinal) is > 0 and var end ? error[..end]
-            : error;
+            : ErrorText.Generalize(compared.After.Error);
 
     private static void EnsureSameQueries(IReadOnlyList<RunResult> first, IReadOnlyList<RunResult> second)
     {

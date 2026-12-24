@@ -66,9 +66,16 @@ try
                             new RunRequest(seed, r.model, r.database, count, Path.Combine(folder, $"{build.Second}-{r.database}-{r.model}.jsonl"))))))));
 
     var compared = Comparison.Compare(results[0], results[1], results[2], knownIssues);
+    var groups = Comparison.GroupFailures(compared);
+    if (groups.Count > 0)
+    {
+        Console.WriteLine($"Shrinking a query for each of {groups.Count} groups of failures...");
+        groups = Comparison.Merge(await Task.WhenAll(groups.Select(ShrinkAsync)));
+    }
+
     var report = Report.Write(
         new ReportData(
-            seed, beforeSource, afterSource, count, compared, KnownIssues.FindStale(compared, knownIssues),
+            seed, beforeSource, afterSource, count, compared, groups, KnownIssues.FindFixed(compared, knownIssues),
             options.ContainsKey("--list-unsupported")));
     var path = Path.Combine(folder, "report.md");
     File.WriteAllText(path, report);
@@ -85,7 +92,34 @@ try
     }
 
     Console.WriteLine(path);
-    return compared.Any(c => c.Category is Category.NewlyBroken or Category.StillBroken) ? 1 : 0;
+    return groups.Count > 0 ? 1 : 0;
+
+    async Task<FailureGroup> ShrinkAsync(FailureGroup group, int index)
+    {
+        // Only a query whose right result is known can be judged while shrinking.
+        var original = group.Items.Where(i => i.After.Outcome != Outcome.Unchecked).MinBy(i => i.After.CSharp.Length);
+        if (original == null)
+        {
+            return group;
+        }
+
+        var process = new RunnerProcess();
+        var round = 0;
+        var shrunk = await GroupShrinker.ShrinkAsync(
+            original,
+            (start, excluded) => process.ShrinkAsync(builds[1], CreateRequest("after", ++round), start, excluded),
+            async paths =>
+            {
+                var replays = await Task.WhenAll(
+                    process.RunAsync(builds[0], CreateRequest("before", round) with { Paths = paths }),
+                    process.RunAsync(builds[2], CreateRequest("ef10", round) with { Paths = paths }));
+                return (replays[0], replays[1]);
+            });
+        return group with { Shrunk = shrunk };
+
+        RunRequest CreateRequest(string build, int number)
+            => new(seed, original.Model, original.Database, count, Path.Combine(folder, $"shrink-{index}-{number}-{build}.jsonl"));
+    }
 }
 catch (Exception exception)
 {

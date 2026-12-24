@@ -63,18 +63,23 @@ public class ComparisonTests
             Compare(Line(Outcome.Ok), Line(Outcome.Wrong), Line(Outcome.Ok), new KnownIssue("#1", null, "Tickets", null, null)).Category);
 
     [Fact]
-    public void Known_issue_that_matches_nothing_is_reported()
+    public void Known_issue_that_no_longer_fails_is_reported()
     {
-        var gone = new KnownIssue("#1", null, "Tickets", null, null);
-        var otherQueries = new KnownIssue("#2", null, "Orders", null, null);
-        var otherDatabase = new KnownIssue("#3", null, "Tickets", null, "sqlserver");
-        var found = new KnownIssue("#4", null, "Where", null, null);
-        KnownIssue[] all = [found, gone, otherQueries, otherDatabase];
-        RunLine[] lines = [Line(Outcome.Ok), Line(Outcome.Wrong) with { Id = "2", CSharp = "db.Tickets.Where()" }];
+        KnownIssue[] all =
+        [
+            new("#1", null, "Fixed", null, null), new("#2", null, "Half", null, null), new("#3", null, "Never", null, null),
+            new("#4", null, "Fixed", null, "sqlserver")
+        ];
+        RunLine[] before =
+        [
+            Line(Outcome.Wrong) with { CSharp = "Fixed" }, Line(Outcome.Wrong) with { Id = "2", CSharp = "Half" },
+            Line(Outcome.Wrong) with { Id = "3", CSharp = "Half" }, Line(Outcome.Ok) with { Id = "4", CSharp = "Never" }
+        ];
+        RunLine[] after = [before[0] with { Outcome = Outcome.Ok }, before[1] with { Outcome = Outcome.Ok }, before[2], before[3]];
 
-        var compared = Comparison.Compare([Run(lines)], [Run(lines)], [Run(lines)], all);
+        var compared = Comparison.Compare([Run(before)], [Run(after)], [Run(before)], all);
 
-        Assert.Equal(["#1"], KnownIssues.FindStale(compared, all).Select(k => k.Issue));
+        Assert.Equal(["#1"], KnownIssues.FindFixed(compared, all).Select(k => k.Issue));
     }
 
     [Fact]
@@ -110,6 +115,22 @@ public class ComparisonTests
             [("No column '…' in N", 2, "2"), ("bool, where", 2, "4"), ("Something else", 1, "3")],
             groups.Select(g => (g.Cause, g.Items.Count, g.Smallest.After.Id)));
         Assert.All(groups, g => Assert.Equal(Category.NewlyBroken, g.Category));
+    }
+
+    [Fact]
+    public void Groups_that_shrink_to_the_same_query_are_merged()
+    {
+        RunLine[] ok = [.. Enumerable.Range(1, 3).Select(i => Line(Outcome.Ok) with { Id = $"{i}" })];
+        RunLine[] wrong = [.. ok.Select((l, i) => l with { Outcome = Outcome.Wrong, Mutations = [$"m{i}"] })];
+        var groups = Comparison.GroupFailures(Comparison.Compare([Run(ok)], [Run(wrong)], [Run(ok)], []));
+
+        var merged = Comparison.Merge(
+            [WithShrunk(groups[0], "a"), WithShrunk(groups[1], "b"), WithShrunk(groups[2], "a"), groups[0] with { Database = "sqlserver" }]);
+
+        Assert.Equal([("m0", 2), ("m1", 1), ("m0", 1)], merged.Select(g => (g.Cause, g.Items.Count)));
+
+        static FailureGroup WithShrunk(FailureGroup group, string csharp)
+            => group with { Shrunk = group.Smallest with { After = group.Smallest.After with { CSharp = csharp } } };
     }
 
     [Fact]

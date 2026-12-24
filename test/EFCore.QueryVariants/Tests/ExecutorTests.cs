@@ -78,6 +78,15 @@ public sealed class ExecutorTests : IDisposable
         => Assert.Equal(Outcome.Ok, Run(ModelKind.RequiredFiltered, tickets => tickets.Where(t => t.Priority > 1)).Outcome);
 
     [Fact]
+    public void Groups_can_be_the_result()
+    {
+        var line = Run(ModelKind.Plain, tickets => tickets.Where(t => t.Id < 4).GroupBy(t => t.IsOpen));
+
+        Assert.Equal((Outcome.Ok, null), (line.Outcome, line.Error));
+        Assert.Matches(@"^(\w+: \[(Ticket#\d ?)+\] ?)+$", line.Result);
+    }
+
+    [Fact]
     public void Ordering_by_a_navigation_is_checked()
         => Assert.Equal(Outcome.Ok, Run(ModelKind.Plain, tickets => tickets.OrderBy(t => t.Order!.Total).ThenByDescending(t => t.Id)).Outcome);
 

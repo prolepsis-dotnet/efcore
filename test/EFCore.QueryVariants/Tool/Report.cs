@@ -11,7 +11,8 @@ public record ReportData(
     string After,
     int Count,
     IReadOnlyList<Compared> Compared,
-    IReadOnlyList<KnownIssue> StaleIssues,
+    IReadOnlyList<FailureGroup> Groups,
+    IReadOnlyList<KnownIssue> FixedIssues,
     bool ListUnsupported);
 
 public static class Report
@@ -23,7 +24,6 @@ public static class Report
         var text = new StringBuilder();
         var counts = data.Compared.CountBy(c => c.Category).ToDictionary();
         var databases = data.Compared.Select(c => c.Database).Distinct().ToList();
-        var groups = Comparison.GroupFailures(data.Compared);
 
         Line($"# Query variants: {data.Seed}");
         Line();
@@ -52,7 +52,7 @@ public static class Report
         Line($"| Left out, because the right result isn't known | {Count(Category.LeftOut)} |");
         Line();
 
-        if (groups.Count == 0)
+        if (data.Groups.Count == 0)
         {
             Line("Nothing is newly or still broken.");
             Line();
@@ -77,7 +77,7 @@ public static class Report
         void WriteGroups(string title, Category category)
         {
             var number = 0;
-            foreach (var group in groups.Where(g => g.Category == category))
+            foreach (var group in data.Groups.Where(g => g.Category == category))
             {
                 if (number++ == 0)
                 {
@@ -85,14 +85,14 @@ public static class Report
                     Line();
                 }
 
-                var smallest = group.Smallest;
+                var smallest = group.Shrunk ?? group.Smallest;
                 var isWrong = smallest.Outcome == Outcome.Wrong;
                 Line($"### {number}. {(isWrong ? "Wrong result after: " : "")}{(group.Cause.Length > 0 ? OneLine(group.Cause, 150) : "no change")}");
                 Line();
                 Line(
                     $"{Queries(group.Items.Count)} on {group.Database}. "
                     + (smallest.EF10.Outcome is Outcome.Ok or Outcome.Unchecked ? "It works on EF Core 10." : "It fails on EF Core 10 too.")
-                    + " Smallest:");
+                    + (group.Shrunk != null ? " Shrunk:" : " Smallest:"));
                 Line();
                 WriteQuery(smallest);
                 if (isWrong)
@@ -102,7 +102,7 @@ public static class Report
                 }
                 else
                 {
-                    Line($"- Error: {OneLine(Comparison.ShortenError(smallest.After), MaxResultLength)}");
+                    Line($"- Error: {OneLine(ErrorText.Shorten(smallest.After.Error), MaxResultLength)}");
                 }
 
                 Line();
@@ -136,7 +136,7 @@ public static class Report
         void WriteKnownIssues()
         {
             var known = Find(Category.Known).CountBy(c => c.KnownIssue!.Issue).ToList();
-            if (known.Count + data.StaleIssues.Count == 0)
+            if (known.Count + data.FixedIssues.Count == 0)
             {
                 return;
             }
@@ -148,9 +148,9 @@ public static class Report
                 Line($"- {issue}: {Queries(count)}");
             }
 
-            foreach (var issue in data.StaleIssues)
+            foreach (var issue in data.FixedIssues)
             {
-                Line($"- {issue.Issue}: no query fails because of it anymore, though some match its pattern. Maybe it is fixed.");
+                Line($"- {issue.Issue}: all queries that failed because of it before now work. If it is fixed, remove it from `known-issues.json`.");
             }
 
             Line();

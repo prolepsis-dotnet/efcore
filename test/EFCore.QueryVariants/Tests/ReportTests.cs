@@ -31,11 +31,12 @@ public class ReportTests
             before[7]
         ];
         RunLine[] ef10 = [.. before.Select(l => l.Id == "2" ? l with { Outcome = Outcome.Ok } : l)];
-        KnownIssue[] issues = [new("https://example.com/1", null, "Skip", null, null), new("https://example.com/2", null, "Take", null, null)];
+        KnownIssue[] issues = [new("https://example.com/1", null, "Skip", null, null), new("https://example.com/2", null, "First", null, null)];
         var compared = Comparison.Compare([Run(before)], [Run(after)], [Run(ef10)], issues);
 
         var report = Report.Write(
-            new ReportData("Issue1", "11.0.1", "D:/fix", 8, compared, KnownIssues.FindStale(compared, issues), ListUnsupported: false));
+            new ReportData("Issue1", "11.0.1", "D:/fix", 8, compared, Comparison.GroupFailures(compared), KnownIssues.FindFixed(compared, issues),
+                ListUnsupported: false));
 
         Assert.Equal(
             """
@@ -134,7 +135,7 @@ public class ReportTests
             ## Known issues
 
             - https://example.com/1: 1 query
-            - https://example.com/2: no query fails because of it anymore, though some match its pattern. Maybe it is fixed.
+            - https://example.com/2: all queries that failed because of it before now work. If it is fixed, remove it from `known-issues.json`.
 
             """.ReplaceLineEndings("\n"),
             report);
@@ -146,7 +147,7 @@ public class ReportTests
         RunLine[] lines = [Line("1", Outcome.Ok, "db.Tickets")];
         RunResult[] runs = [Run(lines), new("sqlserver", "Plain", lines)];
 
-        var report = Report.Write(new ReportData("S", "a", "b", 1, Comparison.Compare(runs, runs, runs, []), [], ListUnsupported: true));
+        var report = Report.Write(new ReportData("S", "a", "b", 1, Comparison.Compare(runs, runs, runs, []), [], [], ListUnsupported: true));
 
         Assert.DoesNotContain("SQL Server was not run", report);
         Assert.Contains("Nothing is newly or still broken.", report);
@@ -160,8 +161,23 @@ public class ReportTests
         RunLine[] lines = [Line("1", Outcome.NotTranslated, "db.Tickets.Last()", error: "No")];
         var compared = Comparison.Compare([Run(lines)], [Run(lines)], [Run(lines)], []);
 
-        Assert.Contains("db.Tickets.Last()", Report.Write(new ReportData("S", "a", "b", 1, compared, [], ListUnsupported: true)));
-        Assert.DoesNotContain("db.Tickets.Last()", Report.Write(new ReportData("S", "a", "b", 1, compared, [], ListUnsupported: false)));
+        Assert.Contains("db.Tickets.Last()", Report.Write(new ReportData("S", "a", "b", 1, compared, [], [], ListUnsupported: true)));
+        Assert.DoesNotContain("db.Tickets.Last()", Report.Write(new ReportData("S", "a", "b", 1, compared, [], [], ListUnsupported: false)));
+    }
+
+    [Fact]
+    public void Shrunk_query_is_shown_instead_of_the_smallest_variant()
+    {
+        RunLine[] ok = [Line("1", Outcome.Ok, "db.Tickets.Where(t => t.IsOpen)")];
+        RunLine[] wrong = [ok[0] with { Outcome = Outcome.Wrong }];
+        var compared = Comparison.Compare([Run(ok)], [Run(wrong)], [Run(ok)], []);
+        var group = Comparison.GroupFailures(compared).Single();
+        group = group with { Shrunk = group.Smallest with { After = wrong[0] with { Id = "1/0", CSharp = "db.Tickets" } } };
+
+        var report = Report.Write(new ReportData("S", "a", "b", 1, compared, [group], [], ListUnsupported: false));
+
+        Assert.Contains("1 query on sqlite. It works on EF Core 10. Shrunk:\n\n```csharp\ndb.Tickets\n```\n\n- Id: `1/0`, model Plain\n", report);
+        Assert.DoesNotContain("t.IsOpen", report);
     }
 
     [Fact]
@@ -171,8 +187,10 @@ public class ReportTests
         RunLine[] ok = [Line("1", Outcome.Ok, "db.Tickets")];
         RunLine[] failed = [Line("1", Outcome.NotTranslated, "db.Tickets", error) with { Sql = null }];
 
+        var compared = Comparison.Compare([Run(ok)], [Run(failed)], [Run(ok)], []);
+
         var report = Report.Write(
-            new ReportData("S", "a", "b", 1, Comparison.Compare([Run(ok)], [Run(failed)], [Run(ok)], []), [], ListUnsupported: false));
+            new ReportData("S", "a", "b", 1, compared, Comparison.GroupFailures(compared), [], ListUnsupported: false));
 
         Assert.Contains("### 1. InvalidOperationException: The LINQ expression '…' could not be translated.\n", report);
         Assert.Contains("- Error: InvalidOperationException: The LINQ expression 'e0' could not be translated.\n", report);

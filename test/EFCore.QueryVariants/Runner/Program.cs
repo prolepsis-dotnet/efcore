@@ -8,8 +8,10 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.QueryVariants;
 
 // Started by the tool, not by hand.
-//   run --seed S --model M --database sqlite|sqlserver --count N --output F [--database-name D] [--skip-to-after ID]
-//   drop --database-name D
+//   run    --seed S --model M --database sqlite|sqlserver --count N --output F [--database-name D] [--skip-to-after ID] [--path P ...]
+//   shrink the same, with --id PATH, --known-issues F and [--exclude PATH ...]; writes the smaller queries that fail in the same way, the smallest last
+//   drop   --database-name D
+// With --path, only the queries with those paths run.
 // Exit codes: 0 all queries ran, whatever their outcome; 2 the run itself failed. Anything else is a crash.
 try
 {
@@ -27,7 +29,7 @@ try
 
             return 0;
 
-        case "run":
+        case "run" or "shrink":
             var kind = Enum.Parse<ModelKind>(Get("model"));
             using (var connection = new SqliteConnection("Data Source=:memory:"))
             {
@@ -40,15 +42,20 @@ try
             return 0;
 
         default:
-            throw new ArgumentException("The first argument must be 'run' or 'drop'.");
+            throw new ArgumentException("The first argument must be 'run', 'shrink' or 'drop'.");
     }
 
     void Run(ModelKind kind, Action<DbContextOptionsBuilder> configure, bool isSqlServer)
     {
-        var variants = Generator.Generate(Get("seed"), int.Parse(Get("count"))).AsEnumerable();
+        var variants = Generator.Generate(Get("seed"), int.Parse(Get("count")));
+        if (options["--path"].ToList() is [_, ..] paths)
+        {
+            variants = paths.Select(p => Shrinker.Find(variants, p)).ToList();
+        }
+
         if (Find("skip-to-after") is { } last)
         {
-            variants = variants.SkipWhile(v => v.Id != last).Skip(1);
+            variants = variants.SkipWhile(v => v.Id != last).Skip(1).ToList();
         }
 
         using var db = new HelpDesk(kind, configure);
@@ -63,7 +70,26 @@ try
             Data.Seed(db);
             var executor = new Executor(kind, configure);
             using var output = new StreamWriter(Get("output"), append: true) { AutoFlush = true };
-            foreach (var variant in variants)
+            if (args[0] == "shrink")
+            {
+                var database = Get("database");
+                var knownIssues = JsonSerializer.Deserialize<List<KnownIssue>>(File.ReadAllText(Get("known-issues")))!;
+                foreach (var line in Shrinker.Shrink(
+                             Shrinker.Find(variants, Get("id")), v => RunOne(v), l => knownIssues.Any(k => k.Matches(l, database)),
+                             options["--exclude"].ToList()))
+                {
+                    output.WriteLine(JsonSerializer.Serialize(line));
+                }
+            }
+            else
+            {
+                foreach (var variant in variants)
+                {
+                    output.WriteLine(JsonSerializer.Serialize(RunOne(variant)));
+                }
+            }
+
+            RunLine RunOne(Variant variant)
             {
                 // What to report if this query takes the process down.
                 File.WriteAllText(
@@ -83,7 +109,7 @@ try
                     Thread.Sleep(Timeout.Infinite);
                 }
 
-                output.WriteLine(JsonSerializer.Serialize(executor.Run(variant)));
+                return executor.Run(variant);
             }
         }
         finally

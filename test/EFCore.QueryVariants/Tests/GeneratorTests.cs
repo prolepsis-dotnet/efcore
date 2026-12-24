@@ -70,6 +70,13 @@ public class GeneratorTests
             >= 5);
 
     [Fact]
+    public void Distinct_groups_are_not_generated()
+        => Assert.DoesNotContain(
+            Variants.Values.SelectMany(v => v),
+            v => QueryChain.Parse(v.Body) is var chain
+                && chain.Steps.Where((s, i) => s.Method == "Distinct" && Expressions.IsGrouping(chain.ElementTypes[i])).Any());
+
+    [Fact]
     public void Comparisons_of_one_member_are_combined()
         => Assert.Contains(
             Variants["WhereEnum"],
