@@ -11,8 +11,10 @@ using Microsoft.Data.Sqlite;
 namespace Microsoft.EntityFrameworkCore.QueryVariants;
 
 /// <summary>Runs queries on this build of EF Core and compares the results with the same query on objects in memory.</summary>
-public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure)
+public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure, int commandTimeout = Executor.DefaultCommandTimeout)
 {
+    public const int DefaultCommandTimeout = 10;
+
     private readonly Graph _graph = Data.Graph(kind);
 
     public RunLine Run(Variant variant)
@@ -39,7 +41,7 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure)
         }
 
         using var db = new HelpDesk(kind, configure);
-        db.Database.SetCommandTimeout(10);
+        db.Database.SetCommandTimeout(commandTimeout);
         var set = (IQueryable)db.Tickets;
         var query = new QueryPreparer(variant.Root, db).Visit(HasLeftJoin ? variant.Body : ReplaceLeftJoins(variant.Body));
         string? sql = null, sqlError = null;

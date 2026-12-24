@@ -46,6 +46,24 @@ public class GroupShrinkerTests
     }
 
     [Fact]
+    public async Task Query_that_worked_before_does_not_show_what_is_still_broken()
+    {
+        var runs = new Runs { WorksBefore = ["1/0"] };
+        runs.Shrinks["1"] = [["1/0"], ["1/1"]];
+
+        Assert.Equal("1/1", (await runs.ShrinkAsync(Category.StillBroken))?.After.Id);
+    }
+
+    [Fact]
+    public async Task Query_that_is_judged_by_ef_core_10_works_there()
+    {
+        var runs = new Runs { UncheckedOnEF10 = ["1/0", "1/0/0"] };
+        runs.Shrinks["1"] = [["1/0", "1/0/0"]];
+
+        Assert.Equal("1/0/0", (await runs.ShrinkAsync(Category.NewlyBroken))?.After.Id);
+    }
+
+    [Fact]
     public async Task Only_dead_ends_give_up_after_some_rounds()
     {
         var paths = Enumerable.Range(0, 100).Select(i => $"1/{i}").ToArray();
@@ -68,12 +86,14 @@ public class GroupShrinkerTests
         // What each shrink from a query returns: the first time, the second time...
         public Dictionary<string, List<string[]>> Shrinks { get; } = [];
         public string[] FailsBefore { get; init; } = [];
+        public string[] WorksBefore { get; init; } = [];
+        public string[] UncheckedOnEF10 { get; init; } = [];
         public string[] FailsOnEF10 { get; init; } = [];
         public List<string> Log { get; } = [];
 
         public Task<Compared?> ShrinkAsync(Category category)
             => GroupShrinker.ShrinkAsync(
-                new Compared("sqlite", "Plain", Line("1", false), Line("1", true), Line("1", false), Outcome.Wrong, category, null),
+                new Compared("sqlite", "Plain", Line("1", category == Category.StillBroken), Line("1", true), Line("1", false), Outcome.Wrong, category, null),
                 (start, excluded) =>
                 {
                     Log.Add($"{start} without {string.Join(' ', excluded)}");
@@ -83,7 +103,11 @@ public class GroupShrinkerTests
                     return Task.FromResult<IReadOnlyList<RunLine>>(paths.Select(p => Line(p, true)).ToList());
                 },
                 paths => Task.FromResult<(IReadOnlyList<RunLine>, IReadOnlyList<RunLine>)>(
-                    (paths.Select(p => Line(p, FailsBefore.Contains(p))).ToList(), paths.Select(p => Line(p, FailsOnEF10.Contains(p))).ToList())));
+                    (
+                        paths.Select(p => Line(p, FailsBefore.Contains(p) || category == Category.StillBroken && !WorksBefore.Contains(p))).ToList(),
+                        paths.Select(
+                            p => UncheckedOnEF10.Contains(p) ? Line(p, false) with { Outcome = Outcome.Unchecked } : Line(p, FailsOnEF10.Contains(p)))
+                            .ToList())));
 
         private static RunLine Line(string id, bool fails)
             => new(id, [], id, fails ? Outcome.Wrong : Outcome.Ok);

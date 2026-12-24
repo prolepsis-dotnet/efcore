@@ -19,6 +19,17 @@ public class RunnerProcessTests(BuildsFixture fixture) : IClassFixture<BuildsFix
     }
 
     [Fact]
+    public async Task Timeout_is_run_again_with_more_time()
+    {
+        var variants = Generator.Generate("SelectScalars", 20);
+
+        var lines = await RunAsync("--timeout-on", variants[7].Id);
+
+        Assert.Equal(variants.Select(v => v.Id), lines.Select(l => l.Id));
+        Assert.All(lines, l => Assert.Equal((Outcome.Ok, null), (l.Outcome, l.Error)));
+    }
+
+    [Fact]
     public async Task Problem_with_the_run_itself_stops_it()
     {
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => RunAsync("--seed", "Nope"));

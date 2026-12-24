@@ -16,4 +16,8 @@ public static class ErrorText
     /// <summary>The error without names and numbers. Failures with the same text probably have the same cause.</summary>
     public static string Generalize(string? error)
         => Regex.Replace(Regex.Replace(Shorten(error), "'[^']*'", "'…'"), @"\d+", "N");
+
+    /// <summary>Whether the command took too long on SQL Server. The innermost error depends on the operating system.</summary>
+    public static bool IsTimeout(string? error)
+        => error != null && Regex.IsMatch(error, "wait operation timed out|Execution Timeout Expired|Unknown error 258");
 }

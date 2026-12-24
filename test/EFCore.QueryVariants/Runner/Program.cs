@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.QueryVariants;
 
 // Started by the tool, not by hand.
-//   run    --seed S --model M --database sqlite|sqlserver --count N --output F [--database-name D] [--skip-to-after ID] [--path P ...]
+//   run    --seed S --model M --database sqlite|sqlserver --count N --output F [--database-name D] [--command-timeout SECONDS] [--skip-to-after ID] [--path P ...]
 //   shrink the same, with --id PATH, --known-issues F and [--exclude PATH ...]; writes the smaller queries that fail in the same way, the smallest last
 //   drop   --database-name D
 // With --path, only the queries with those paths run.
@@ -68,7 +68,8 @@ try
         try
         {
             Data.Seed(db);
-            var executor = new Executor(kind, configure);
+            var commandTimeout = int.Parse(Find("command-timeout") ?? $"{Executor.DefaultCommandTimeout}");
+            var executor = new Executor(kind, configure, commandTimeout);
             using var output = new StreamWriter(Get("output"), append: true) { AutoFlush = true };
             if (args[0] == "shrink")
             {
@@ -107,6 +108,13 @@ try
                 if (variant.Id == Find("hang-on"))
                 {
                     Thread.Sleep(Timeout.Infinite);
+                }
+
+                if (variant.Id == Find("timeout-on") && commandTimeout == Executor.DefaultCommandTimeout)
+                {
+                    return new RunLine(
+                        variant.Id, variant.Mutations.ToArray(), CSharpPrinter.Print(variant.Body), Outcome.Throws,
+                        Error: "Win32Exception: The wait operation timed out.");
                 }
 
                 return executor.Run(variant);

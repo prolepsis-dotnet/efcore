@@ -77,7 +77,7 @@ public class RunnerProcess(TimeSpan? patience = null)
             if (exitCode == 0)
             {
                 File.Delete(currentFile);
-                return Read(request.OutputFile);
+                return command == "run" ? await RunSlowAgainAsync(build, request) : Read(request.OutputFile);
             }
 
             // The runner drops its database, except when it goes down.
@@ -103,6 +103,29 @@ public class RunnerProcess(TimeSpan? patience = null)
             await File.AppendAllTextAsync(request.OutputFile, JsonSerializer.Serialize(line) + "\n");
             resume = ["--skip-to-after", line.Id];
         }
+    }
+
+    // On a busy machine, a query can take too long although nothing is wrong with it. So it gets more time, and nothing else runs with it. Many
+    // of them have a real cause, and it would take too long to run them all.
+    private async Task<IReadOnlyList<RunLine>> RunSlowAgainAsync(Build build, RunRequest request)
+    {
+        var lines = Read(request.OutputFile);
+        var slow = lines.Where(l => ErrorText.IsTimeout(l.Error)).Select(l => l.Id).Take(5).ToList();
+        if (slow.Count == 0 || request.ExtraOptions.Contains("--command-timeout"))
+        {
+            return lines;
+        }
+
+        var again = await new RunnerProcess(TimeSpan.FromMinutes(2)).RunAllAsync(
+            "run", build,
+            request with
+            {
+                Paths = slow, OutputFile = request.OutputFile + ".again", ExtraOptions = [.. request.ExtraOptions, "--command-timeout", "60"]
+            });
+        lines = lines.Select(l => again.FirstOrDefault(a => a.Id == l.Id) ?? l).ToList();
+        await File.WriteAllLinesAsync(request.OutputFile, lines.Select(l => JsonSerializer.Serialize(l)));
+        File.Delete(request.OutputFile + ".again");
+        return lines;
     }
 
     // The runner writes the current file before each query, so when that stops changing, a query hangs.

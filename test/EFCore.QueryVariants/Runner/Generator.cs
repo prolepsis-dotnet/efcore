@@ -31,10 +31,13 @@ public static class Generator
             var expressions = new Expressions(random);
             var chain = start;
             var mutations = new List<string>();
-            while (mutations.Count < 1 + i % 3)
+            // Many bugs are a small change away from the starting query, so every other variant only changes what is in it. If that doesn't work,
+            // anything goes.
+            var tries = i % 2 == 0 ? 100 : 0;
+            while (mutations.Count < 1 + i / 2 % 3)
             {
                 var mutator = expressions.Pick(Mutators.All);
-                if (mutator.TryApply(chain, expressions) is { } changed)
+                if (mutator.TryApply(chain, expressions) is { } changed && (tries-- <= 0 || changed.Steps.Count == start.Steps.Count))
                 {
                     chain = changed;
                     mutations.Add(mutator.Name);

@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.Linq.Expressions;
+using System.Reflection;
 
 namespace Microsoft.EntityFrameworkCore.QueryVariants;
 
@@ -67,10 +68,21 @@ public static class Shrinker
     public static IEnumerable<Expression> Candidates(Expression body)
     {
         var chain = QueryChain.Parse(body);
-        return DropSteps().Concat(DropRowMembers()).Concat(SimplifyNodes()).OfType<QueryChain>().Select(c => c.ToExpression());
+        return DropSteps().Concat(SimplifyJoins()).Concat(DropRowMembers()).Concat(SimplifyNodes()).OfType<QueryChain>().Select(c => c.ToExpression());
 
         IEnumerable<QueryChain?> DropSteps()
             => Enumerable.Range(0, chain.Steps.Count).Select(chain.Without);
+
+        // The other outer joins have a DefaultIfEmpty to drop.
+        IEnumerable<QueryChain?> SimplifyJoins()
+            => from i in Enumerable.Range(0, chain.Steps.Count)
+               from method in chain.Steps[i].Method switch
+               {
+                   "GroupJoin" => ["Join", "LeftJoin"],
+                   "LeftJoin" => ["Join"],
+                   _ => (string[])[]
+               }
+               select chain.With(i, chain.Steps[i] with { Method = method });
 
         IEnumerable<QueryChain?> DropRowMembers()
         {
@@ -92,18 +104,13 @@ public static class Shrinker
 
         IEnumerable<QueryChain?> SimplifyNodes()
         {
-            for (var i = 0; i < chain.Steps.Count; i++)
+            var finder = new ReplacementFinder();
+            foreach (var argument in chain.Steps.SelectMany(s => s.Arguments))
             {
-                if (chain.Steps[i].Lambda is { } lambda)
-                {
-                    var finder = new ReplacementFinder();
-                    finder.Visit(lambda.Body);
-                    foreach (var (node, replacement) in finder.Found)
-                    {
-                        yield return Change(i, Expression.Lambda(new NodeReplacer(node, replacement).Visit(lambda.Body)!, lambda.Parameters));
-                    }
-                }
+                finder.Visit(argument);
             }
+
+            return finder.Found.Select(f => chain.Replace(f.Node, f.Replacement));
         }
 
         QueryChain? Change(int index, LambdaExpression lambda)
@@ -113,8 +120,28 @@ public static class Shrinker
     private static IEnumerable<Variant> GetSmaller(Variant variant)
         => Candidates(variant.Body).Select((body, i) => variant with { Id = $"{variant.Id}/{i}", Body = body });
 
+    // Halves first. Single values only when there are few, because each candidate has to run.
+    private static IEnumerable<T[]> GetShorter<T>(T[] values)
+    {
+        var half = values.Length / 2;
+        IEnumerable<T[]> halves = values.Length switch
+        {
+            0 => [],
+            1 => [[]],
+            _ => [values[..half], values[half..]]
+        };
+        return values.Length is > 2 and <= 8
+            ? halves.Concat(Enumerable.Range(0, values.Length).Select(i => values.Where((_, j) => j != i).ToArray()))
+            : halves;
+    }
+
+    private static IEnumerable<Expression> GetShorterVariables<T>(ListKind kind, IEnumerable<T> values)
+        => GetShorter(values.ToArray()).Select(v => Expressions.ListVariable(kind, v));
+
     private sealed class ReplacementFinder : ExpressionVisitor
     {
+        private readonly HashSet<Expression> _variables = [];
+
         public List<(Expression Node, Expression Replacement)> Found { get; } = [];
 
         protected override Expression VisitBinary(BinaryExpression node)
@@ -147,16 +174,41 @@ public static class Shrinker
 
         protected override Expression VisitMember(MemberExpression node)
         {
-            if (node.Expression is ConstantExpression && Expressions.IsScalar(node.Type))
+            // A shared variable is replaced everywhere at once.
+            if (Expressions.IsVariable(node) && _variables.Add(node))
             {
-                Found.Add((node, Expression.Constant(Expression.Lambda(node).Compile().DynamicInvoke(), node.Type)));
+                var value = Expression.Lambda(node).Compile().DynamicInvoke();
+                if (Expressions.IsScalar(node.Type))
+                {
+                    Found.Add((node, Expression.Constant(value, node.Type)));
+                }
+                else if (Expressions.GetListKind(node.Type) is { } kind)
+                {
+                    var shorter = (IEnumerable<Expression>)typeof(Shrinker)
+                        .GetMethod(nameof(GetShorterVariables), BindingFlags.NonPublic | BindingFlags.Static)!
+                        .MakeGenericMethod(Expressions.Element(node)).Invoke(null, [kind, value])!;
+                    Found.AddRange(shorter.Select(s => ((Expression)node, s)));
+                }
             }
 
             return base.VisitMember(node);
         }
 
+        protected override Expression VisitNewArray(NewArrayExpression node)
+        {
+            Found.AddRange(
+                GetShorter(node.Expressions.ToArray()).Where(v => v.Length > 0)
+                    .Select(v => ((Expression)node, (Expression)Expression.NewArrayInit(node.Type.GetElementType()!, v))));
+            return base.VisitNewArray(node);
+        }
+
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
+            if (node.Method.DeclaringType == typeof(Values) || node.Method.Name == "DefaultIfEmpty")
+            {
+                Found.Add((node, node.Arguments[0]));
+            }
+
             if ((node.Method.DeclaringType == typeof(Enumerable) || node.Method.DeclaringType == typeof(Queryable))
                 && node.Arguments is [var source, LambdaExpression or UnaryExpression { NodeType: ExpressionType.Quote }])
             {

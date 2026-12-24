@@ -28,6 +28,28 @@ public class GeneratorTests
         Assert.Equal(300, again.Select(v => v.Id).Distinct().Count());
     }
 
+    [Theory, MemberData(nameof(SeedNames))]
+    public void Half_of_the_variants_stay_close_to_the_starting_query(string seed)
+    {
+        var steps = QueryChain.Parse(Seeds.All[seed].Body).Steps.Count;
+
+        Assert.InRange(Variants[seed].Count(v => QueryChain.Parse(v.Body).Steps.Count == steps), 200, 400);
+    }
+
+    // The more ways there are to change a query, the more they get in the way of the bugs that need only a small change.
+    [Fact]
+    public void Simple_bug_is_found_more_than_once()
+    {
+        using var database = new TestDatabase();
+
+        // Our issue 73.
+        var wrong = Generator.Generate("WhereEnum", 1000).Where(
+                v => !v.Mutations.Contains("join") && Regex.IsMatch(CSharpPrinter.Print(v.Body), @"\.Channel\b.*\.Channel\b"))
+            .Count(v => database.Run(v.Body, v.Root).Outcome == Outcome.Wrong);
+
+        Assert.True(wrong >= 3, $"{wrong}");
+    }
+
     [Fact]
     public void Unknown_seed_lists_the_known_ones()
         => Assert.Contains("WhereEnum", Assert.Throws<ArgumentException>(() => Generator.Generate("Nope", 1)).Message);

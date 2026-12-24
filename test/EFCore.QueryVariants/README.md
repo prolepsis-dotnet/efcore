@@ -15,7 +15,8 @@ dotnet run --project test/EFCore.QueryVariants/Tool -- --seed WhereEnum --before
 - `--seed` is the name of a starting query in `Runner/Seeds.cs`.
 - `--before` and `--after` are each a published version, or the path of a checkout, which gets built. To turn on an AppContext switch, add
   it: `"11.0.1;Microsoft.EntityFrameworkCore.Issue12345"`. That shows what a fix changes, if it can be switched off.
-- `--count` is the number of variants for each model and database. The default is 500, which takes about a minute after building.
+- `--count` is the number of variants for each model and database. The default is 1000, which takes one to two minutes after building. Half of the
+  variants only change what is in the starting query, and the others also add operators.
 - `--sqlite-only` skips SQL Server, and `--list-unsupported` lists the queries that no build can translate.
 
 SQL Server is used only if `QUERY_VARIANTS_SQLSERVER` is set to a connection string. The tool creates databases named `QueryVariants_...` and
@@ -39,6 +40,9 @@ The tool prints the path of `report.md`, in `artifacts/query-variants`. The JSON
 Failures with the same cause are in one group, which shows one query. "Shrunk" means that everything that isn't needed for the failure was
 removed from it. Different groups can still have one cause.
 
+A query that takes longer than 10 seconds on SQL Server runs again on its own, with a limit of 60 seconds. For each model and build, that happens
+for at most 5 queries. The others are reported as they are.
+
 What is a correct result? The tool runs the same query on objects in memory, where reading through a null reference gives null, as in SQL. The
 exceptions are judged by EF Core 10 instead, and the summary says how many there are:
 
@@ -56,13 +60,21 @@ model lacks something that the bug needs, extend the model and its rows in `Runn
 Cast values that are read through an optional reference: `(int?)t.Order!.Total` in a projection or a key. Without the cast, EF Core fails by
 design when there is no order.
 
-These operators can be used: `Where`, `Select`, `GroupBy`, `OrderBy`, `ThenBy`, `Skip`, `Take` and `Distinct`. Inside them, there can be more. A
-projection must create a `Row`, which the report shows as an anonymous type.
+These operators can be used: `Where`, `Select`, `GroupBy`, `OrderBy`, `ThenBy`, `Skip`, `Take`, `Distinct`, `SelectMany`, `Join`, `LeftJoin` and
+`GroupJoin`. Inside them, there can be more. A projection must create a `Row`, which the report shows as an anonymous type.
+
+- Write `Tables.All<Order>()` for `db.Orders`.
+- The result of a join is always a row with the outer and the inner element, such as `(t, a) => new Row<Ticket, Agent>(t, a)`. For a left join, use
+  `OptionalRow`. Its `B` can be null, so cast the values that are read through it. Another projection can follow in a `Select`.
+- `GroupJoin` must be followed by `SelectMany(x => x.B.DefaultIfEmpty(), (x, i) => new OptionalRow<...>(x.A, i))`.
+- Local variables and lists become variables in the query, so EF Core sends them as parameters.
+
+`LeftJoin` runs as `GroupJoin` with `SelectMany` on versions before EF Core 10, which don't have it.
 
 New ways to change a query go in `Runner/Mutators.cs`. Three rules keep false alarms out:
 
 - Never compare a value that can be null with `<` or `>`, and never order-compare strings. C# and SQL disagree about those.
-- `Skip`, `Take` and `FirstOrDefault` need an ordering on a unique value.
+- `Skip`, `Take` and `FirstOrDefault` need an ordering on a unique value. After a join, that is the ids of both sides together.
 - Expression trees must be the ones that the C# compiler creates. Some bugs depend on it.
 
 ## Add a known issue
@@ -72,7 +84,7 @@ match. Make them narrow: a wide one hides other bugs. A known issue never hides 
 
 ## What it can't find
 
-- Bugs in operators that it doesn't generate, such as joins, set operations and `Include`, and in mappings that the model lacks, such as
+- Bugs in operators that it doesn't generate, such as set operations and `Include`, and in mappings that the model lacks, such as
   inheritance, owned types and JSON columns.
 - Bugs in both EF Core and LINQ to Objects, and slow SQL.
 - Bugs that need data that `Runner/Data.cs` doesn't have.

@@ -1,7 +1,9 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.Collections;
 using System.Linq.Expressions;
+using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 
 namespace Microsoft.EntityFrameworkCore.QueryVariants;
@@ -78,6 +80,94 @@ public class ShrinkerTests
         Assert.Contains("db.Tickets.GroupBy(t => new { A = t.Priority, B = t.IsOpen }).Select(g => new { A = g.Count() })", candidates);
         Assert.Contains("db.Tickets.GroupBy(t => t.Priority).Select(g => new { A = g.Key, B = g.Count() })", candidates);
     }
+
+    [Fact]
+    public void Candidates_of_joins()
+    {
+        Assert.Contains(
+            "db.Tickets.Select(r => new { A = r.Id })",
+            After(
+                q => q.Join(Tables.All<Order>(), t => t.OrderId, o => (int?)o.Id, (t, o) => new Row<Ticket, Order>(t, o))
+                    .Select(r => new Row<int>(r.A.Id))));
+        Assert.Contains(
+            "db.Tickets.Join(db.Orders, t => t.OrderId, o => (int?)o.Id, (t, o) => new { A = t, B = o })", Candidates(Seeds.All["LeftJoinOrders"]));
+        Assert.Contains(
+            "db.Tickets.LeftJoin(db.Comments, t => t.Id, c => c.TicketId, (t, c) => new { A = t, B = c })", Candidates(Seeds.All["GroupJoinComments"]));
+        Assert.Contains("db.Tickets.SelectMany(t => t.Comments, (t, c) => new { A = t, B = c })", Candidates(Seeds.All["SelectManyDefaultIfEmpty"]));
+        Assert.Contains(
+            "db.Tickets.Join(db.Agents, t => t.AgentId, a => a.Id, (t, a) => new { A = t, B = a })",
+            After(
+                q => q.Join(Tables.All<Agent>().Where(a => a.Level > 1), t => t.AgentId, a => a.Id, (t, a) => new Row<Ticket, Agent>(t, a))));
+
+        // Without the projection of the seed.
+        static List<string> Candidates(LambdaExpression seed)
+            => After(new Variant("id", [], QueryChain.Parse(seed.Body).Without(1)!.ToExpression(), seed.Parameters[0]));
+    }
+
+    [Fact]
+    public void Candidates_of_a_long_list()
+    {
+        var candidates = Shrinker.Candidates(Contains(Enumerable.Range(0, 2500).ToArray())).Select(CSharpPrinter.Print).ToList();
+
+        Assert.Equal(3, candidates.Count);
+        Assert.StartsWith("var p0 = Enumerable.Range(0, 1250).ToArray();", candidates[1]);
+    }
+
+    [Fact]
+    public void Candidates_of_a_short_list()
+    {
+        Assert.Equal(["1", "2, 3", "2, 3", "1, 3", "1, 2"], Lists([1, 2, 3]));
+        Assert.Equal(["1", "2"], Lists([1, 2]));
+        Assert.Equal([""], Lists([1]));
+        Assert.Empty(Lists([]));
+
+        static IEnumerable<string> Lists(int[] values)
+            => Shrinker.Candidates(Contains(values)).Skip(1).Select(c => Regex.Match(CSharpPrinter.Print(c), @"\{ (.*?) \}").Groups[1].Value);
+    }
+
+    [Fact]
+    public void Candidates_of_a_list_in_the_query()
+        => Assert.Equal(
+            ["db.Tickets", "db.Tickets.Where(t => new int[] { 1 }.Contains(t.Id))", "db.Tickets.Where(t => new int[] { t.Priority }.Contains(t.Id))"],
+            Shrinker.Candidates(
+                TestDatabase.Where(
+                    t => Expressions.Contains(
+                        Expression.NewArrayInit(typeof(int), Expression.Constant(1), Expression.Property(t, "Priority")),
+                        Expression.Property(t, "Id"))).Body).Select(CSharpPrinter.Print));
+
+    [Fact]
+    public void Shared_list_stays_shared()
+    {
+        var list = Expressions.ListVariable(ListKind.List, new[] { 1, 2 });
+        var body = TestDatabase.Where(
+            t => Expression.OrElse(
+                Expressions.Contains(list, Expression.Property(t, "Id")), Expressions.Contains(list, Expression.Property(t, "Priority")))).Body;
+
+        var candidates = Shrinker.Candidates(body).Select(CSharpPrinter.Print).ToList();
+
+        Assert.Contains("var p0 = new int[] { 1 }.ToList();\ndb.Tickets.Where(t => p0.Contains(t.Id) || p0.Contains(t.Priority))", candidates);
+        Assert.Equal(candidates.Count, candidates.Distinct().Count());
+    }
+
+    [Fact]
+    public void Mark_is_dropped()
+    {
+        var body = TestDatabase.Where(
+            t => Expression.Equal(
+                Expression.Property(t, "Id"),
+                Expression.Call(typeof(Values), nameof(Values.AsConstant), [typeof(int)], Expressions.Variable(1, typeof(int))))).Body;
+
+        Assert.Contains("var p0 = 1;\ndb.Tickets.Where(t => t.Id == p0)", Shrinker.Candidates(body).Select(CSharpPrinter.Print));
+    }
+
+    private static Expression Contains(int[] values)
+        => TestDatabase.Where(t => Expressions.Contains(Expressions.ListVariable(ListKind.Array, values), Expression.Property(t, "Id"))).Body;
+
+    private static List<string> After(Expression<Func<IQueryable<Ticket>, IQueryable>> query)
+        => After(Create(query));
+
+    private static List<string> After(Variant variant)
+        => Shrinker.Candidates(variant.Body).Select(CSharpPrinter.Print).ToList();
 
     [Fact]
     public void Shrinking_keeps_the_same_failure()
@@ -171,9 +261,24 @@ public class ShrinkerTests
         return counter.Count;
     }
 
+    // An outer join counts more than an inner one, and a list more than the same list with fewer values.
     private sealed class NodeCounter : ExpressionVisitor
     {
         public int Count { get; private set; }
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            Count += node.Method.Name == "LeftJoin" ? 1 : 0;
+            return base.VisitMethodCall(node);
+        }
+
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            Count += Expressions.IsVariable(node) && Expression.Lambda(node).Compile().DynamicInvoke() is IEnumerable list and not string
+                ? list.Cast<object?>().Count()
+                : 0;
+            return base.VisitMember(node);
+        }
 
         public override Expression? Visit(Expression? node)
         {

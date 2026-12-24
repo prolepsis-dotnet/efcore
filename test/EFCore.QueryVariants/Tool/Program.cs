@@ -12,7 +12,7 @@ const string usage =
     dotnet run --project test/EFCore.QueryVariants/Tool -- --seed SEED --before SOURCE --after SOURCE [options]
 
       SOURCE              A published version (11.0.1), or the path of a checkout. Add ;NAME to turn on an AppContext switch.
-      --count N           Variants for each model and database. Default: 500.
+      --count N           Variants for each model and database. Default: 1000.
       --sqlite-only       Don't use SQL Server.
       --list-unsupported  List the queries that no build can translate.
 
@@ -33,7 +33,7 @@ try
 
     string Get(string name) => options.GetValueOrDefault(name) ?? throw new ArgumentException($"{name} is missing.\n\n{usage}");
     var (seed, beforeSource, afterSource) = (Get("--seed"), Get("--before"), Get("--after"));
-    if (!int.TryParse(options.GetValueOrDefault("--count", "500"), out var count) || count < 1)
+    if (!int.TryParse(options.GetValueOrDefault("--count", "1000"), out var count) || count < 1)
     {
         throw new ArgumentException("--count must be a positive number.");
     }

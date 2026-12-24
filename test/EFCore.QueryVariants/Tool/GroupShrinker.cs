@@ -50,6 +50,12 @@ public static class GroupShrinker
     }
 
     private static bool ShowsTheSame(Compared original, Compared smaller)
-        => (original.Category != Category.NewlyBroken || smaller.Before.Outcome == Outcome.Ok || smaller.Before.Outcome == original.Before.Outcome)
-            && smaller.EF10.Outcome == Outcome.Ok == (original.EF10.Outcome == Outcome.Ok);
+        => (original.Category == Category.StillBroken
+                ? !Works(smaller.Before)
+                : Works(smaller.Before) || smaller.Before.Outcome == original.Before.Outcome)
+            && Works(smaller.EF10) == Works(original.EF10);
+
+    // When the right result isn't known, the one of EF Core 10 counts as right.
+    private static bool Works(RunLine line)
+        => line.Outcome is Outcome.Ok or Outcome.Unchecked;
 }

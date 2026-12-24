@@ -123,11 +123,15 @@ public static class Mutators
 
     private static QueryChain? AddJoin(QueryChain chain, Expressions expressions)
     {
-        var index = PickIndex(chain, expressions);
         // More joins would only make the results large.
-        return Expressions.HasEntities(chain.ElementTypes[index]) && chain.Steps.Count(s => s.InnerType != null) < 3
-            ? chain.Insert(index, expressions.Join(chain.ElementTypes[index]))
-            : null;
+        if (chain.Steps.Count(s => s.InnerType != null) >= 3)
+        {
+            return null;
+        }
+
+        var index = expressions.Pick(
+            Enumerable.Range(0, chain.ElementTypes.Count).Where(i => Expressions.HasEntities(chain.ElementTypes[i])).ToList());
+        return chain.Insert(index, expressions.Join(chain.ElementTypes[index]));
     }
 
     /// <summary>Makes an inner join from a left join, or the other way around.</summary>
