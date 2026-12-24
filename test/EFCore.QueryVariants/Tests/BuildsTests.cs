@@ -42,6 +42,38 @@ public class BuildsTests
     }
 
     [Fact]
+    public async Task Two_tools_dont_build_the_same_runner_at_the_same_time()
+    {
+        var name = "test-" + Guid.NewGuid().ToString("N");
+        Task<IDisposable> second;
+        using (await Builds.LockAsync(name))
+        {
+            using var other = await Builds.LockAsync(name + "-other");
+            second = Builds.LockAsync(name);
+            await Task.Delay(500, TestContext.Current.CancellationToken);
+            Assert.False(second.IsCompleted);
+        }
+
+        (await second.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken)).Dispose();
+    }
+
+    [Fact]
+    public void Runs_that_start_in_the_same_second_have_their_own_folders()
+    {
+        var folders = Enumerable.Range(0, 20).Select(_ => Builds.NewResultsFolder("Test")).ToList();
+        try
+        {
+            Assert.Equal(folders.Count, folders.Distinct().Count());
+            Assert.All(folders, f => Assert.StartsWith("Test-", Path.GetFileName(f)));
+            Assert.All(folders, f => Assert.Empty(Directory.GetFileSystemEntries(f)));
+        }
+        finally
+        {
+            folders.Distinct().ToList().ForEach(Directory.Delete);
+        }
+    }
+
+    [Fact]
     public async Task Same_assemblies_are_refused()
     {
         var before = await Builds.PrepareAsync("11.0.1");

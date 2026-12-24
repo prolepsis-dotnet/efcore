@@ -2,7 +2,6 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.Diagnostics;
-using System.Globalization;
 using Microsoft.EntityFrameworkCore.QueryVariants;
 
 const string usage =
@@ -48,10 +47,7 @@ try
         Builds.PrepareAsync(beforeSource), Builds.PrepareAsync(afterSource), Builds.PrepareAsync("10.0.16"));
     Builds.EnsureDifferent(builds[0], builds[1]);
 
-    var folder = Path.Combine(
-        Builds.RepoRoot, "artifacts", "query-variants",
-        $"{seed}-{DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}");
-    Directory.CreateDirectory(folder);
+    var folder = Builds.NewResultsFolder(seed);
 
     Console.WriteLine($"Running {count} variants on {databases.Length * models.Length} combinations of database and model, for 3 builds...");
     var stopwatch = Stopwatch.StartNew();
