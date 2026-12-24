@@ -729,6 +729,53 @@ public abstract class NonSharedModelUpdatesTestBase(NonSharedFixture fixture)
             });
     }
 
+    [Theory, MemberData(nameof(IsAsyncData))] // Issue #38300
+    public virtual async Task Replacing_TPH_entity_in_collection_with_same_type_does_not_update_discriminator(bool async)
+    {
+        var contextFactory = await InitializeNonSharedTest<DbContext>(
+            onModelCreating: mb =>
+            {
+                mb.Entity<Plan38300>().HasMany(p => p.Commands).WithOne().HasForeignKey(c => c.OwnerId);
+                mb.Entity<Command38300>().HasDiscriminator(c => c.CommandType)
+                    .HasValue<CommandA38300>("A")
+                    .HasValue<CommandB38300>("B");
+            });
+
+        await ExecuteWithStrategyInTransactionAsync(
+            contextFactory,
+            async context =>
+            {
+                context.Add(new Plan38300 { Commands = { new CommandA38300 { Label = "Old", OnlyA = "A" } } });
+                await context.SaveChangesAsync();
+            },
+            async context =>
+            {
+                var plan = await context.Set<Plan38300>().Include(p => p.Commands).SingleAsync();
+                var oldCommand = plan.Commands.Single();
+                plan.Commands.Remove(oldCommand);
+
+                // The discriminator value doesn't match the type, and must not be written.
+                plan.Commands.Add(new CommandA38300 { Id = oldCommand.Id, CommandType = "B", Label = "New", OnlyA = "A2" });
+
+                if (async)
+                {
+                    await context.SaveChangesAsync();
+                }
+                else
+                {
+                    context.SaveChanges();
+                }
+            },
+            async context =>
+            {
+                var plan = await context.Set<Plan38300>().Include(p => p.Commands).SingleAsync();
+                var command = Assert.IsType<CommandA38300>(Assert.Single(plan.Commands));
+                Assert.Equal("A", command.CommandType);
+                Assert.Equal("New", command.Label);
+                Assert.Equal("A2", command.OnlyA);
+            });
+    }
+
     private class Plan38300
     {
         public int Id { get; set; }
@@ -745,6 +792,7 @@ public abstract class NonSharedModelUpdatesTestBase(NonSharedFixture fixture)
     {
         public int Id { get; set; }
         public int OwnerId { get; set; }
+        public string? CommandType { get; set; }
         public string? Label { get; set; }
     }
 

@@ -1334,7 +1334,8 @@ public class ModificationCommand : IModificationCommand, INonTrackedModification
             // A discriminator can't be marked as modified, but when a Modified entry replaces a Deleted entry of a different type,
             // the row still has the discriminator value of the deleted entry.
             bool IsReplacedDiscriminator(IColumnMappingBase mapping, IUpdateEntry entry, IProperty property)
-                => entry.SharedIdentityEntry is { EntityState: EntityState.Deleted }
+                => entry.SharedIdentityEntry is { EntityState: EntityState.Deleted } replacedEntry
+                    && replacedEntry.EntityType != entry.EntityType
                     && property == entry.EntityType.FindDiscriminatorProperty()
                     && !mapping.Column.ProviderValueComparer.Equals(
                         Update.ColumnModification.GetCurrentProviderValue(entry, property),
