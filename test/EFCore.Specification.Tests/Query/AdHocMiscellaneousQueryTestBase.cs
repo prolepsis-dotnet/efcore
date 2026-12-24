@@ -1716,6 +1716,104 @@ public abstract class AdHocMiscellaneousQueryTestBase(NonSharedFixture fixture)
 
     #endregion
 
+    #region Combined_comparisons
+
+    [Fact]
+    public virtual async Task Equality_and_inline_Contains_of_enum_with_string_conversion()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextCombinedComparisons>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+
+        var tickets = await context.Tickets
+            .Where(t => t.Channel == ContextCombinedComparisons.Channel.Web
+                && new[] { ContextCombinedComparisons.Channel.Web, ContextCombinedComparisons.Channel.Phone }.Contains(t.Channel))
+            .ToListAsync();
+
+        Assert.Equal(2, Assert.Single(tickets).Id);
+    }
+
+    [Fact]
+    public virtual async Task Equality_and_inline_Contains_of_char()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextCombinedComparisons>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+
+        var tickets = await context.Tickets
+            .Where(t => t.Grade == 'B' && new[] { 'B', 'C' }.Contains(t.Grade))
+            .ToListAsync();
+
+        Assert.Equal(2, Assert.Single(tickets).Id);
+    }
+
+    [Fact]
+    public virtual async Task Equality_of_enum_discriminator_and_OfType()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextCombinedComparisons>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+
+        var tickets = await context.Tickets
+            .Where(t => t.Kind == ContextCombinedComparisons.Kind.Bug)
+            .OfType<ContextCombinedComparisons.Bug>()
+            .ToListAsync();
+
+        Assert.Equal(2, Assert.Single(tickets).Id);
+    }
+
+    // Protected so that it can be used by inheriting tests, and so that things like unused setters are not removed.
+    protected class ContextCombinedComparisons(DbContextOptions options) : DbContext(options)
+    {
+        public DbSet<Ticket> Tickets { get; set; } = null!;
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+            => modelBuilder.Entity<Ticket>(b =>
+            {
+                b.Property(t => t.Id).ValueGeneratedNever();
+                b.Property(t => t.Channel).HasConversion<string>();
+                b.HasDiscriminator(t => t.Kind)
+                    .HasValue<Ticket>(Kind.Other)
+                    .HasValue<Bug>(Kind.Bug)
+                    .HasValue<Feature>(Kind.Feature);
+            });
+
+        public Task SeedAsync()
+        {
+            AddRange(
+                new Ticket { Id = 1, Channel = Channel.Email, Grade = 'A' },
+                new Bug { Id = 2, Channel = Channel.Web, Grade = 'B' },
+                new Feature { Id = 3, Channel = Channel.Phone, Grade = 'C' });
+
+            return SaveChangesAsync();
+        }
+
+        public class Ticket
+        {
+            public int Id { get; set; }
+            public Channel Channel { get; set; }
+            public char Grade { get; set; }
+            public Kind Kind { get; set; }
+        }
+
+        public class Bug : Ticket;
+
+        public class Feature : Ticket;
+
+        public enum Channel
+        {
+            Email,
+            Web,
+            Phone
+        }
+
+        public enum Kind
+        {
+            Other,
+            Bug,
+            Feature
+        }
+    }
+
+    #endregion
+
     #region 27083
 
     [Theory, MemberData(nameof(IsAsyncData))]

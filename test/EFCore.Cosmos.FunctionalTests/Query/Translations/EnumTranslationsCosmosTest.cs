@@ -108,6 +108,130 @@ WHERE (c["Enum"] = @basicEnum)
 
     #endregion Equality
 
+    #region Combined comparisons of one column
+
+    public override async Task Equality_and_inline_Contains()
+    {
+        await base.Equality_and_inline_Contains();
+
+        AssertSql(
+            """
+SELECT VALUE c
+FROM root c
+WHERE ((c["Enum"] = 1) AND c["Enum"] IN (1, 2))
+""");
+    }
+
+    public override async Task Equality_and_Equals()
+    {
+        await base.Equality_and_Equals();
+
+        AssertSql(
+            """
+SELECT VALUE c
+FROM root c
+WHERE ((c["Enum"] = 1) AND (c["Enum"] = 1))
+""");
+    }
+
+    public override async Task Equality_and_Equals_in_separate_Where_calls()
+    {
+        await base.Equality_and_Equals_in_separate_Where_calls();
+
+        AssertSql(
+            """
+SELECT VALUE c
+FROM root c
+WHERE ((c["Enum"] = 1) AND (c["Enum"] = 1))
+""");
+    }
+
+    public override async Task Inequality_or_negated_inline_Contains()
+    {
+        await base.Inequality_or_negated_inline_Contains();
+
+        AssertSql(
+            """
+SELECT VALUE c
+FROM root c
+WHERE ((c["Enum"] != 1) OR c["Enum"] NOT IN (1, 2))
+""");
+    }
+
+    public override async Task Equality_or_inline_Contains()
+    {
+        await base.Equality_or_inline_Contains();
+
+        AssertSql(
+            """
+SELECT VALUE c
+FROM root c
+WHERE ((c["Enum"] = 1) OR c["Enum"] IN (1, 2))
+""");
+    }
+
+    public override async Task Inequality_and_negated_inline_Contains()
+    {
+        await base.Inequality_and_negated_inline_Contains();
+
+        AssertSql(
+            """
+SELECT VALUE c
+FROM root c
+WHERE ((c["Enum"] != 1) AND c["Enum"] NOT IN (1, 2))
+""");
+    }
+
+    public override async Task Equality_and_inline_Contains_without_common_values()
+    {
+        await base.Equality_and_inline_Contains_without_common_values();
+
+        AssertSql(
+            """
+SELECT VALUE c
+FROM root c
+WHERE ((c["Enum"] = 0) AND c["Enum"] IN (1, 2))
+""");
+    }
+
+    public override async Task Equality_and_inline_Contains_of_nullable_enum()
+    {
+        await base.Equality_and_inline_Contains_of_nullable_enum();
+
+        AssertSql(
+            """
+SELECT VALUE c
+FROM root c
+WHERE ((c["Enum"] = 1) AND c["Enum"] IN (1, null))
+""");
+    }
+
+    public override async Task Equality_to_null_and_inline_Contains_of_nullable_enum()
+    {
+        await base.Equality_to_null_and_inline_Contains_of_nullable_enum();
+
+        AssertSql(
+            """
+SELECT VALUE c
+FROM root c
+WHERE ((c["Enum"] = null) AND c["Enum"] IN (1, null))
+""");
+    }
+
+    public override async Task Equality_and_inline_Contains_of_enum_cast_to_int()
+    {
+        await base.Equality_and_inline_Contains_of_enum_cast_to_int();
+
+        AssertSql(
+            """
+SELECT VALUE c
+FROM root c
+WHERE ((c["Enum"] = 1) AND c["Enum"] IN (1, 2))
+""");
+    }
+
+    #endregion Combined comparisons of one column
+
     public override async Task Bitwise_and_enum_constant()
     {
         await base.Bitwise_and_enum_constant();
