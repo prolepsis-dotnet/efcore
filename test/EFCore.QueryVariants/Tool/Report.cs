@@ -50,12 +50,23 @@ public static class Report
         Line($"| Not supported by any build | {Count(Category.NotSupported)} |");
         Line($"| Fine | {Count(Category.Fine)} |");
         Line($"| Left out, because the right result isn't known | {Count(Category.LeftOut)} |");
+        Line(
+            "| Judged by EF Core 10, not by the query on objects in memory | "
+            + $"{data.Compared.Count(c => c.EF10.Outcome == Outcome.Unchecked)} |");
         Line();
 
+        var leftOut = Find(Category.LeftOut).MinBy(c => c.After.CSharp.Length);
         if (data.Groups.Count == 0)
         {
-            Line("Nothing is newly or still broken.");
+            Line(
+                leftOut == null
+                    ? "Nothing is newly or still broken."
+                    : $"Nothing is newly or still broken, but {Queries(Count(Category.LeftOut))} couldn't be judged. The smallest:");
             Line();
+            if (leftOut != null)
+            {
+                Block("csharp", leftOut.After.CSharp);
+            }
         }
 
         WriteGroups("Newly broken", Category.NewlyBroken);
@@ -97,7 +108,10 @@ public static class Report
                 WriteQuery(smallest);
                 if (isWrong)
                 {
-                    Line($"- Expected: {Result(smallest.After.Expected ?? smallest.EF10.Result)}");
+                    Line(
+                        smallest.After.Expected == null && smallest.EF10.Outcome != Outcome.Unchecked
+                            ? $"- Expected: not known. Before the change: {Result(smallest.Before.Result)}"
+                            : $"- Expected: {Result(smallest.After.Expected ?? smallest.EF10.Result)}");
                     Line($"- Actual: {Result(smallest.After.Result)}");
                 }
                 else

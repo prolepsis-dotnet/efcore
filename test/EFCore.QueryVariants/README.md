@@ -40,13 +40,21 @@ Failures with the same cause are in one group, which shows one query. "Shrunk" m
 removed from it. Different groups can still have one cause.
 
 What is a correct result? The tool runs the same query on objects in memory, where reading through a null reference gives null, as in SQL. The
-exception is a query on the `RequiredFiltered` model that uses `Agent`. There, a filter hides some of the agents that tickets require, and the
-result of EF Core 10 counts as correct.
+exceptions are judged by EF Core 10 instead, and the summary says how many there are:
+
+- Queries on the `RequiredFiltered` model that use `Agent`. There, a filter hides some of the agents that tickets require.
+- Queries that fail in memory, such as `t.Title.Length` when `Title` is null.
+
+If EF Core 10 fails on such a query too, a result that differs from the one before the change is reported as newly broken. Decide yourself which
+one is right.
 
 ## Add a starting query
 
 Add it to `Runner/Seeds.cs`, with a link to its issue. Take the query from the issue, and write it for the model in `Runner/Model.cs`. If the
 model lacks something that the bug needs, extend the model and its rows in `Runner/Data.cs`. That changes the variants of all starting queries.
+
+Cast values that are read through an optional reference: `(int?)t.Order!.Total` in a projection or a key. Without the cast, EF Core fails by
+design when there is no order.
 
 These operators can be used: `Where`, `Select`, `GroupBy`, `OrderBy`, `ThenBy`, `Skip`, `Take` and `Distinct`. Inside them, there can be more. A
 projection must create a `Row`, which the report shows as an anonymous type.
@@ -68,6 +76,11 @@ match. Make them narrow: a wide one hides other bugs. A known issue never hides 
   inheritance, owned types and JSON columns.
 - Bugs in both EF Core and LINQ to Objects, and slow SQL.
 - Bugs that need data that `Runner/Data.cs` doesn't have.
+
+## Free disk space
+
+The runners of all builds stay in `artifacts/query-variants/runners`, about 85 MB each. The folder can be deleted at any time when the tool isn't
+running.
 
 ## Test the tool
 

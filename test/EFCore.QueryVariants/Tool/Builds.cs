@@ -134,7 +134,7 @@ public static class Builds
         }
 
         var files = Directory.GetFiles(temporary, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal).ToList();
-        var target = Path.Combine(OutputRoot, "runners", HashOf(files, [temporary])[..16]);
+        var target = Path.Combine(OutputRoot, "runners", HashOf(files, [])[..16]);
         if (!Directory.Exists(target))
         {
             try

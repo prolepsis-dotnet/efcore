@@ -33,6 +33,15 @@ public class BuildsTests
     }
 
     [Fact]
+    public async Task Runner_folder_is_used_again()
+    {
+        var first = await Builds.PrepareAsync("11.0.1");
+
+        Assert.Equal(first.RunnerFolder, (await Builds.PrepareAsync("11.0.1")).RunnerFolder);
+        Assert.NotEqual(first.RunnerFolder, (await Builds.PrepareAsync("11.0.1;Microsoft.EntityFrameworkCore.Issue1")).RunnerFolder);
+    }
+
+    [Fact]
     public async Task Same_assemblies_are_refused()
     {
         var before = await Builds.PrepareAsync("11.0.1");

@@ -35,6 +35,21 @@ public class ComparisonTests
     public void Unchecked_result_is_compared_with_ef_core_10(string before, string after, string? ef10, Category expected)
         => Assert.Equal(expected, Compare(Unchecked(before), Unchecked(after), Unchecked(ef10)).Category);
 
+    [Theory]
+    [InlineData(Outcome.NotTranslated)]
+    [InlineData(Outcome.Throws)]
+    [InlineData(Outcome.SqlError)]
+    public void Without_ef_core_10_a_new_failure_is_still_newly_broken(Outcome after)
+        => Assert.Equal(Category.NewlyBroken, Compare(Unchecked("a"), Line(after), Line(Outcome.NotTranslated)).Category);
+
+    [Fact]
+    public void Without_ef_core_10_a_changed_result_is_newly_broken()
+        => Assert.Equal(Category.NewlyBroken, Compare(Unchecked("a"), Unchecked("b"), Line(Outcome.NotTranslated)).Category);
+
+    [Fact]
+    public void Result_that_nothing_can_judge_is_left_out()
+        => Assert.Equal(Category.LeftOut, Compare(Line(Outcome.Throws), Unchecked("b"), Line(Outcome.NotTranslated)).Category);
+
     [Fact]
     public void Query_that_was_unchecked_and_now_fails_is_newly_broken()
         => Assert.Equal(Category.NewlyBroken, Compare(Unchecked("a"), Line(Outcome.Throws), Unchecked("a")).Category);

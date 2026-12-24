@@ -109,6 +109,19 @@ public class Expected(ParameterExpression root, List<Ticket> data) : ExpressionV
                 node.Method.DeclaringType!, node.Method.Name, [selector.Parameters[0].Type, body.Type], Visit(node.Arguments[0]), lambda);
         }
 
+        if (node.Method.Name is "Min" or "Max" or "Average"
+            && node.Arguments is [var source, LambdaExpression value]
+            && Visit(value.Body) is var lifted
+            && lifted.Type != value.ReturnType)
+        {
+            // SQL ignores null here, and so does LINQ to Objects when the value is nullable.
+            Type[] types = node.Method.GetGenericArguments().Length == 1
+                ? [value.Parameters[0].Type]
+                : [value.Parameters[0].Type, lifted.Type];
+            return Expression.Call(
+                node.Method.DeclaringType!, node.Method.Name, types, Visit(source), Expression.Lambda(lifted, value.Parameters));
+        }
+
         if (node.Method is { Name: "Equals", IsStatic: false })
         {
             return Expression.Call(

@@ -31,9 +31,10 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure)
                 expectedRows = expected.Select(Format).ToList();
                 expectedKeys = GetKeys(expected, orderings, variant.Root);
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                return line with { Outcome = Outcome.NoExpected, Error = Describe(Innermost(exception)) };
+                // For example a member of a null string, which is null in SQL. The tool compares the result with EF Core 10's instead.
+                isChecked = false;
             }
         }
 

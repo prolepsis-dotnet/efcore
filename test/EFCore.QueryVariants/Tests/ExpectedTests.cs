@@ -50,6 +50,19 @@ public class ExpectedTests
             Assert.Null);
 
     [Fact]
+    public void Aggregates_ignore_values_of_a_null_reference()
+    {
+        var totals = Tickets.Where(t => t.Order != null).Select(t => t.Order!.Total).ToList();
+
+        Assert.Equal(
+            [new Row<double, int, int>(totals.Average(), totals.Min() + 5, totals.Max())],
+            Run<Row<double, int, int>>(
+                tickets => tickets.GroupBy(t => 1).Select(
+                    g => new Row<double, int, int>(
+                        g.Average(t => t.Order!.Total), g.Min(t => t.Order!.Total + 5), g.Max(t => t.Order!.Total)))));
+    }
+
+    [Fact]
     public void Null_keys_are_ordered_first()
         => Assert.Null(Run<Ticket>(tickets => tickets.OrderBy(t => t.Order!.Total)).First().Order);
 

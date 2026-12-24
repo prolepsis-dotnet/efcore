@@ -56,12 +56,22 @@ public sealed class ExecutorTests : IDisposable
     }
 
     [Fact]
-    public void Failing_in_memory_means_nothing_is_expected()
+    public void Query_that_fails_in_memory_runs_unchecked()
     {
-        var line = Run(ModelKind.Plain, tickets => tickets.Where(t => 1 / (t.Id - t.Id) == 1));
+        // Title can be null.
+        var line = Run(ModelKind.Plain, tickets => tickets.Where(t => t.Title!.Length > 0));
 
-        Assert.Equal(Outcome.NoExpected, line.Outcome);
-        Assert.Contains("DivideByZero", line.Error);
+        Assert.Equal(Outcome.Unchecked, line.Outcome);
+        Assert.Contains("Ticket#", line.Result);
+    }
+
+    [Fact]
+    public void Query_that_fails_in_memory_and_in_ef_core_shows_the_failure()
+    {
+        var line = Run(ModelKind.Plain, tickets => tickets.Where(t => t.Title!.Length > 0), dropTables: true);
+
+        Assert.Equal(Outcome.SqlError, line.Outcome);
+        Assert.Contains("no such table", line.Error);
     }
 
     [Fact]

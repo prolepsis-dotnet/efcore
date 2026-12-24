@@ -61,6 +61,7 @@ public class ReportTests
             | Not supported by any build | 1 |
             | Fine | 1 |
             | Left out, because the right result isn't known | 1 |
+            | Judged by EF Core 10, not by the query on objects in memory | 0 |
 
             ## Newly broken
 
@@ -163,6 +164,30 @@ public class ReportTests
 
         Assert.Contains("db.Tickets.Last()", Report.Write(new ReportData("S", "a", "b", 1, compared, [], [], ListUnsupported: true)));
         Assert.DoesNotContain("db.Tickets.Last()", Report.Write(new ReportData("S", "a", "b", 1, compared, [], [], ListUnsupported: false)));
+    }
+
+    [Fact]
+    public void Left_out_queries_are_never_called_fine()
+    {
+        RunLine[] lines = [Line("1", Outcome.Ok, "db.Tickets"), Line("2", Outcome.Unchecked, "db.Tickets.Any()") with { Result = "a" }];
+        RunLine[] ef10 = [lines[0], lines[1] with { Outcome = Outcome.Throws }];
+        var compared = Comparison.Compare([Run(lines)], [Run(lines)], [Run(ef10)], []);
+
+        var report = Report.Write(new ReportData("S", "a", "b", 2, compared, [], [], ListUnsupported: false));
+
+        Assert.Contains("Nothing is newly or still broken, but 1 query couldn't be judged. The smallest:\n\n```csharp\ndb.Tickets.Any()\n```\n", report);
+    }
+
+    [Fact]
+    public void Changed_result_without_a_right_one_shows_both()
+    {
+        RunLine[] before = [Line("1", Outcome.Unchecked, "db.Tickets") with { Result = "a" }];
+        RunLine[] ef10 = [before[0] with { Outcome = Outcome.Throws, Result = null }];
+        var compared = Comparison.Compare([Run(before)], [Run([before[0] with { Result = "b" }])], [Run(ef10)], []);
+
+        var report = Report.Write(new ReportData("S", "a", "b", 1, compared, Comparison.GroupFailures(compared), [], ListUnsupported: false));
+
+        Assert.Contains("- Expected: not known. Before the change: `a`\n- Actual: `b`\n", report);
     }
 
     [Fact]

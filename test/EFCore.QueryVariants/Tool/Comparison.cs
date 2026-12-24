@@ -52,7 +52,7 @@ public static class Comparison
                 line =>
                 {
                     var (database, model) = (run.First.Database, run.First.Model);
-                    var (b, a, e) = (Judge(line.First, line.Third), Judge(line.Second, line.Third), Judge(line.Third, line.Third));
+                    var (b, a, e) = (Judge(line.First, line), Judge(line.Second, line), Judge(line.Third, line));
                     var knownIssue = knownIssues.FirstOrDefault(k => k.Matches(line.Second, database));
                     var category = GetCategory(line.First, line.Second, b, a, e, knownIssue);
                     return new Compared(
@@ -72,11 +72,14 @@ public static class Comparison
             .GroupBy(g => (g.Group.Category, g.Group.Database, g.Key), g => g.Group)
             .Select(g => g.First() with { Items = g.SelectMany(group => group.Items).ToList() }).ToList();
 
-    // Without an expected result, EF Core 10 decides what is right.
-    private static Outcome Judge(RunLine line, RunLine ef10)
+    // Without an expected result, EF Core 10 decides what is right. If it fails too, then a result that isn't the same as before is reported,
+    // and one that is the same can't be judged.
+    private static Outcome Judge(RunLine line, (RunLine Before, RunLine After, RunLine EF10) all)
         => line.Outcome != Outcome.Unchecked ? line.Outcome
-            : ef10.Outcome != Outcome.Unchecked ? Outcome.NoExpected
-            : line.Result == ef10.Result ? Outcome.Ok
+            : all.EF10.Outcome == Outcome.Unchecked ? line.Result == all.EF10.Result ? Outcome.Ok : Outcome.Wrong
+            : all.Before.Outcome != Outcome.Unchecked ? Outcome.NoExpected
+            : all.After.Outcome == Outcome.Unchecked && all.After.Result == all.Before.Result ? Outcome.NoExpected
+            : line == all.Before ? Outcome.Ok
             : Outcome.Wrong;
 
     private static Category GetCategory(
