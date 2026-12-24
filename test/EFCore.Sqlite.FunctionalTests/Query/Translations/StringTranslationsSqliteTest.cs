@@ -1417,6 +1417,33 @@ GROUP BY "b"."Int"
 """);
     }
 
+    public override async Task Join_with_predicate_that_is_always_false()
+    {
+        await base.Join_with_predicate_that_is_always_false();
+
+        AssertSql(
+            """
+SELECT "b"."Int" AS "Key", COALESCE(group_concat(NULL, '|'), '') AS "Strings"
+FROM "BasicTypesEntities" AS "b"
+GROUP BY "b"."Int"
+""");
+    }
+
+    public override async Task Join_with_ordering_and_predicate_that_is_always_false()
+    {
+        // group_concat with an ORDER BY clause requires SQLite 3.44.0.
+        Assert.SkipUnless(SqliteTestEnvironment.VersionAtLeast3_44, "Requires SQLite 3.44.0 for ORDER BY in aggregate functions.");
+
+        await base.Join_with_ordering_and_predicate_that_is_always_false();
+
+        AssertSql(
+            """
+SELECT "b"."Int" AS "Key", COALESCE(group_concat(NULL, '|' ORDER BY "b"."Id"), '') AS "Strings"
+FROM "BasicTypesEntities" AS "b"
+GROUP BY "b"."Int"
+""");
+    }
+
     public override async Task Join_with_ordering()
     {
         // group_concat with an ORDER BY clause requires SQLite 3.44.0.

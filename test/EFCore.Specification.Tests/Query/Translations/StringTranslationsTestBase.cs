@@ -867,6 +867,33 @@ public abstract class StringTranslationsTestBase<TFixture>(TFixture fixture) : Q
             });
 
     [Fact]
+    public virtual Task Join_with_predicate_that_is_always_false()
+    {
+        var ids = Array.Empty<int>();
+
+        return AssertQuery(
+            ss => ss.Set<BasicTypesEntity>()
+                .GroupBy(c => c.Int)
+                .Select(g => new { g.Key, Strings = string.Join("|", g.Where(e => ids.Contains(e.Id)).Select(e => e.String)) }),
+            elementSorter: x => x.Key);
+    }
+
+    [Fact]
+    public virtual Task Join_with_ordering_and_predicate_that_is_always_false()
+    {
+        var ids = Array.Empty<int>();
+
+        return AssertQuery(
+            ss => ss.Set<BasicTypesEntity>()
+                .GroupBy(c => c.Int)
+                .Select(g => new
+                {
+                    g.Key, Strings = string.Join("|", g.Where(e => ids.Contains(e.Id)).OrderBy(e => e.Id).Select(e => e.String))
+                }),
+            elementSorter: x => x.Key);
+    }
+
+    [Fact]
     public virtual Task Join_with_ordering()
         => AssertQuery(
             ss => ss.Set<BasicTypesEntity>()

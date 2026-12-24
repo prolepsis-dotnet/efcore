@@ -18,6 +18,19 @@ public class TPTGearsOfWarQuerySqlServerTest : TPTGearsOfWarQueryRelationalTestB
     public virtual void Check_all_tests_overridden()
         => TestHelpers.AssertAllMethodsOverridden(GetType());
 
+    public override async Task GroupBy_Count_of_required_property_that_is_null(bool async)
+    {
+        await base.GroupBy_Count_of_required_property_that_is_null(async);
+
+        AssertSql(
+            """
+SELECT [g].[Rank] AS [Key], COUNT(CAST(NULL AS int)) AS [Own], COUNT(CAST(NULL AS int)) AS [Navigation], COUNT_BIG(CAST(NULL AS int)) AS [LongNavigation]
+FROM [Gears] AS [g]
+INNER JOIN [Cities] AS [c] ON [g].[CityOfBirthName] = [c].[Name]
+GROUP BY [g].[Rank]
+""");
+    }
+
     public override async Task Non_string_concat_uses_appropriate_type_mapping(bool async)
     {
         await base.Non_string_concat_uses_appropriate_type_mapping(async);

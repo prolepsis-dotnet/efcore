@@ -1475,6 +1475,41 @@ GROUP BY [b].[Int]
 """);
     }
 
+    public override async Task Join_with_predicate_that_is_always_false()
+    {
+        if (!SqlServerTestEnvironment.IsFunctions2017Supported)
+
+        {
+            throw SkipException.ForSkip("Requires IsFunctions2017Supported");
+        }
+
+        await base.Join_with_predicate_that_is_always_false();
+
+        AssertSql(
+            """
+SELECT [b].[Int] AS [Key], ISNULL(STRING_AGG(CAST(NULL AS nvarchar(max)), N'|'), N'') AS [Strings]
+FROM [BasicTypesEntities] AS [b]
+GROUP BY [b].[Int]
+""");
+    }
+
+    public override async Task Join_with_ordering_and_predicate_that_is_always_false()
+    {
+        if (!SqlServerTestEnvironment.IsFunctions2017Supported)
+        {
+            throw SkipException.ForSkip("Requires IsFunctions2017Supported");
+        }
+
+        await base.Join_with_ordering_and_predicate_that_is_always_false();
+
+        AssertSql(
+            """
+SELECT [b].[Int] AS [Key], ISNULL(STRING_AGG(CAST(NULL AS nvarchar(max)), N'|') WITHIN GROUP (ORDER BY [b].[Id]), N'') AS [Strings]
+FROM [BasicTypesEntities] AS [b]
+GROUP BY [b].[Int]
+""");
+    }
+
     public override async Task Join_with_ordering()
     {
         if (!SqlServerTestEnvironment.IsFunctions2017Supported)

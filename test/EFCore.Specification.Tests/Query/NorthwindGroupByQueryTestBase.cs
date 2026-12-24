@@ -387,6 +387,98 @@ public abstract class NorthwindGroupByQueryTestBase<TFixture>(TFixture fixture) 
             elementSorter: e => e.Key);
 
     [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_aggregates_with_predicate_that_is_always_false(bool async)
+    {
+        var ids = Array.Empty<int>();
+
+        return AssertQuery(
+            async,
+            ss => ss.Set<Order>()
+                .GroupBy(o => o.EmployeeID)
+                .Select(g => new
+                {
+                    g.Key,
+                    Count = g.Count(o => ids.Contains(o.OrderID)),
+                    LongCount = g.LongCount(o => ids.Contains(o.OrderID)),
+                    DistinctCount = g.Where(o => ids.Contains(o.OrderID)).Select(o => o.CustomerID).Distinct().Count(),
+                    Min = g.Where(o => ids.Contains(o.OrderID)).Min(o => (int?)o.OrderID),
+                    Max = g.Where(o => ids.Contains(o.OrderID)).Max(o => o.CustomerID),
+                    Sum = g.Where(o => ids.Contains(o.OrderID)).Sum(o => o.OrderID),
+                    Average = g.Where(o => ids.Contains(o.OrderID)).Average(o => (int?)o.OrderID)
+                }),
+            elementSorter: e => e.Key);
+    }
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_aggregates_through_navigation_with_predicate_that_is_always_false(bool async)
+    {
+        var cities = Array.Empty<string>();
+
+        return AssertQuery(
+            async,
+            ss => ss.Set<Order>()
+                .GroupBy(o => o.EmployeeID)
+                .Select(g => new
+                {
+                    g.Key,
+                    Count = g.Count(o => cities.Contains(o.Customer!.City)),
+                    LongCount = g.LongCount(o => cities.Contains(o.Customer!.City))
+                }),
+            elementSorter: e => e.Key);
+    }
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_aggregates_over_subquery_with_predicate_that_is_always_false(bool async)
+    {
+        var counts = Array.Empty<int>();
+
+        return AssertQuery(
+            async,
+            ss => ss.Set<Order>()
+                .GroupBy(o => o.EmployeeID)
+                .Select(g => new
+                {
+                    g.Key,
+                    Count = g.Count(o => counts.Contains(o.OrderDetails.Count())),
+                    Max = g.Select(o => o.OrderDetails
+                            .OrderBy(od => od.ProductID)
+                            .Select(od => counts.Contains(od.ProductID) ? (int?)od.ProductID : null)
+                            .FirstOrDefault())
+                        .Max()
+                }),
+            elementSorter: e => e.Key);
+    }
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_distinct_aggregate_over_subquery_with_predicate_that_is_always_false(bool async)
+    {
+        var counts = Array.Empty<int>();
+
+        return AssertQuery(
+            async,
+            ss => ss.Set<Order>()
+                .GroupBy(o => o.EmployeeID)
+                .Select(g => new
+                {
+                    g.Key,
+                    Count = g.Where(o => counts.Contains(o.OrderDetails.Count())).Select(o => (int?)o.OrderID).Distinct().Count()
+                }),
+            elementSorter: e => e.Key);
+    }
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Aggregate_without_GroupBy_with_predicate_that_is_always_false(bool async)
+    {
+        var ids = Array.Empty<int>();
+
+        return AssertQuery(
+            async,
+            ss => ss.Set<Customer>()
+                .Select(c => new { c.CustomerID, Max = c.Orders.Max(o => ids.Contains(o.OrderID) ? (int?)o.OrderID : null) }),
+            elementSorter: e => e.CustomerID);
+    }
+
+    [Theory, MemberData(nameof(IsAsyncData))]
     public virtual Task GroupBy_key_and_aggregate_through_same_navigation(bool async)
         => AssertQuery(
             async,

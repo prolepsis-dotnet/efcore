@@ -15,6 +15,74 @@ public class NorthwindGroupByQuerySqliteTest : NorthwindGroupByQueryRelationalTe
         Fixture.TestSqlLoggerFactory.SetTestOutputHelper(testOutputHelper);
     }
 
+    public override async Task GroupBy_distinct_aggregate_over_subquery_with_predicate_that_is_always_false(bool async)
+    {
+        await base.GroupBy_distinct_aggregate_over_subquery_with_predicate_that_is_always_false(async);
+
+        AssertSql(
+            """
+SELECT "o"."EmployeeID" AS "Key", COUNT(DISTINCT (NULL)) AS "Count"
+FROM "Orders" AS "o"
+GROUP BY "o"."EmployeeID"
+""");
+    }
+
+    public override async Task Aggregate_without_GroupBy_with_predicate_that_is_always_false(bool async)
+    {
+        await base.Aggregate_without_GroupBy_with_predicate_that_is_always_false(async);
+
+        AssertSql(
+            """
+SELECT "c"."CustomerID", (
+    SELECT MAX(NULL)
+    FROM "Orders" AS "o"
+    WHERE "c"."CustomerID" = "o"."CustomerID") AS "Max"
+FROM "Customers" AS "c"
+""");
+    }
+
+    public override async Task GroupBy_aggregates_with_predicate_that_is_always_false(bool async)
+    {
+        await base.GroupBy_aggregates_with_predicate_that_is_always_false(async);
+
+        AssertSql(
+            """
+SELECT "o"."EmployeeID" AS "Key", COUNT(NULL) AS "Count", COUNT(NULL) AS "LongCount", COUNT(DISTINCT (NULL)) AS "DistinctCount", MIN(NULL) AS "Min", MAX(NULL) AS "Max", COALESCE(SUM(NULL), 0) AS "Sum", AVG(NULL) AS "Average"
+FROM "Orders" AS "o"
+GROUP BY "o"."EmployeeID"
+""");
+    }
+
+    public override async Task GroupBy_aggregates_through_navigation_with_predicate_that_is_always_false(bool async)
+    {
+        await base.GroupBy_aggregates_through_navigation_with_predicate_that_is_always_false(async);
+
+        AssertSql(
+            """
+SELECT "o"."EmployeeID" AS "Key", COUNT(NULL) AS "Count", COUNT(NULL) AS "LongCount"
+FROM "Orders" AS "o"
+LEFT JOIN "Customers" AS "c" ON "o"."CustomerID" = "c"."CustomerID"
+GROUP BY "o"."EmployeeID"
+""");
+    }
+
+    public override async Task GroupBy_aggregates_over_subquery_with_predicate_that_is_always_false(bool async)
+    {
+        await base.GroupBy_aggregates_over_subquery_with_predicate_that_is_always_false(async);
+
+        AssertSql(
+            """
+SELECT "o"."EmployeeID" AS "Key", COUNT(NULL) AS "Count", MAX((
+    SELECT NULL
+    FROM "Order Details" AS "o1"
+    WHERE "o"."OrderID" = "o1"."OrderID"
+    ORDER BY "o1"."ProductID"
+    LIMIT 1)) AS "Max"
+FROM "Orders" AS "o"
+GROUP BY "o"."EmployeeID"
+""");
+    }
+
     public override async Task SelectMany_DefaultIfEmpty_over_GroupBy(bool async)
     {
         await base.SelectMany_DefaultIfEmpty_over_GroupBy(async);

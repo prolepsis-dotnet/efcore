@@ -4169,6 +4169,21 @@ public abstract class GearsOfWarQueryTestBase<TFixture>(TFixture fixture) : Quer
             assertOrder: true);
 
     [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_Count_of_required_property_that_is_null(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Gear>()
+                .GroupBy(g => g.Rank)
+                .Select(g => new
+                {
+                    g.Key,
+                    Own = g.Count(x => x.FullName == null),
+                    Navigation = g.Count(x => x.CityOfBirth.Name == null),
+                    LongNavigation = g.LongCount(x => x.CityOfBirth.Name == null)
+                }),
+            elementSorter: e => e.Key);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
     public virtual Task GroupBy_Property_Include_Select_Average(bool async)
         => AssertQueryScalar(
             async,

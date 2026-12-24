@@ -129,7 +129,7 @@ public class SqlServerSqlNullabilityProcessor(
 
         return arguments is not null || orderings is not null
             ? aggregateFunctionExpression.Update(
-                arguments ?? aggregateFunctionExpression.Arguments,
+                arguments is null ? aggregateFunctionExpression.Arguments : ApplyTypeToNullArgument(arguments),
                 orderings ?? aggregateFunctionExpression.Orderings)
             : aggregateFunctionExpression;
     }
@@ -173,8 +173,57 @@ public class SqlServerSqlNullabilityProcessor(
             return sqlFunctionExpression;
         }
 
-        return base.VisitSqlFunction(sqlFunctionExpression, allowOptimizedExpansion, out nullable);
+        var result = base.VisitSqlFunction(sqlFunctionExpression, allowOptimizedExpansion, out nullable);
+
+        // SQL Server rejects aggregate functions over an untyped NULL, e.g. COUNT(NULL). We get those when the aggregate's predicate is
+        // found to be always false, since the CASE expression that contains the predicate then gets simplified to NULL.
+        // Note that the aggregate function must stay: without a GROUP BY, it's what makes the query return a single row.
+        return IsAggregateFunction(sqlFunctionExpression)
+            ? result switch
+            {
+                SqlFunctionExpression aggregate when IsAggregateFunction(aggregate)
+                    => aggregate.Update(aggregate.Instance, ApplyTypeToNullArgument(aggregate.Arguments!)),
+
+                // The base implementation wraps SUM in COALESCE
+                SqlFunctionExpression { Name: "COALESCE", Arguments: [SqlFunctionExpression aggregate, var defaultValue] } coalesce
+                    when IsAggregateFunction(aggregate)
+                    => coalesce.Update(
+                        coalesce.Instance,
+                        [aggregate.Update(aggregate.Instance, ApplyTypeToNullArgument(aggregate.Arguments!)), defaultValue]),
+
+                _ => result
+            }
+            : result;
+
+        static bool IsAggregateFunction(SqlFunctionExpression function)
+            => function is
+            {
+                IsBuiltIn: true,
+                Arguments.Count: > 0,
+                Name: "COUNT" or "COUNT_BIG" or "MIN" or "MAX" or "SUM" or "AVG" or "STDEV" or "STDEVP" or "VAR" or "VARP" or "STRING_AGG"
+            };
     }
+
+    // Only the first argument is aggregated; STRING_AGG has a second one, for the separator.
+    private IReadOnlyList<SqlExpression> ApplyTypeToNullArgument(IReadOnlyList<SqlExpression> arguments)
+        => ApplyTypeToNull(arguments[0]) is var typed && typed == arguments[0]
+            ? arguments
+            : [typed, .. arguments.Skip(1)];
+
+    private SqlExpression ApplyTypeToNull(SqlExpression expression)
+        => expression switch
+        {
+            SqlConstantExpression { Value: null, TypeMapping: { } typeMapping }
+                => Dependencies.SqlExpressionFactory.Convert(expression, expression.Type, GetSystemTypeMapping(typeMapping)),
+            DistinctExpression distinct => distinct.Update(ApplyTypeToNull(distinct.Operand)),
+            _ => expression
+        };
+
+    // CAST can't convert to an alias type (CREATE TYPE ... FROM). We don't know the type behind the alias, so use the default for the CLR type.
+    private RelationalTypeMapping GetSystemTypeMapping(RelationalTypeMapping typeMapping)
+        => Dependencies.TypeMappingSource.FindMapping(typeMapping.StoreType) is null
+            ? Dependencies.TypeMappingSource.FindMapping(typeMapping.Converter?.ProviderClrType ?? typeMapping.ClrType) ?? typeMapping
+            : typeMapping;
 
     /// <summary>
     ///     This is an internal API that supports the Entity Framework Core infrastructure and not subject to
@@ -274,6 +323,28 @@ public class SqlServerSqlNullabilityProcessor(
                 }
 
                 return result;
+            }
+
+            // SqlServerAggregateArgumentPostprocessor lifts some arguments of aggregate functions out to a subquery. When such an argument
+            // turns out to be NULL, the subquery's column needs a type, since the aggregate function over it gets rejected otherwise.
+            case OuterApplyExpression or CrossJoinExpression:
+            {
+                var result = (JoinExpressionBase)base.VisitExtension(node);
+
+                return result.Table is SelectExpression { Projection: [var projection] } select
+                    && ApplyTypeToNull(projection.Expression) is var typed
+                    && typed != projection.Expression
+                        ? result.Update(
+                            select.Update(
+                                select.Tables,
+                                select.Predicate,
+                                select.GroupBy,
+                                select.Having,
+                                [projection.Update(typed)],
+                                select.Orderings,
+                                select.Offset,
+                                select.Limit))
+                        : result;
             }
 
             default:
