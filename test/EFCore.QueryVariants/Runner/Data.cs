@@ -1,0 +1,105 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+
+namespace Microsoft.EntityFrameworkCore.QueryVariants;
+
+/// <summary>
+///     The rows, as an object graph. They are chosen so that a wrong query gives a wrong answer: nulls, empty collections, duplicate values,
+///     a group with one row, and references with and without children.
+/// </summary>
+public static class Data
+{
+    public const int HiddenQuantity = 9;
+
+    /// <summary>
+    ///     What a query should see. For <see cref="ModelKind.Filtered" />, a reference to a hidden row is null and hidden children are missing.
+    /// </summary>
+    public static List<Ticket> Graph(ModelKind kind)
+    {
+        var regions = new[] { new Region { Id = 1, Name = "north" }, new Region { Id = 2, Name = "south" } };
+        var agents = new[]
+        {
+            new Agent { Id = 1, Name = "ann", Level = 1, Skills = [Skill(1, 1, 3), Skill(2, 1, 1)] },
+            new Agent { Id = 2, Name = "bob", Level = 3 },
+            new Agent { Id = 3, Name = "cat", Level = 2, Skills = [Skill(3, 3, 2)] }
+        };
+
+        var lineId = 1;
+        var orders = Enumerable.Range(1, 7).Select(
+            i => new Order
+            {
+                Id = i,
+                Status = (Status)(i % 2),
+                Total = 10 * (i % 4),
+                Discount = i % 3 == 0 ? null : i,
+                Hidden = i is 4 or 5,
+                RegionId = (i % 3) switch { 0 => 1, 1 => null, _ => 2 },
+                Region = regions.SingleOrDefault(r => r.Id == (i % 3) switch { 0 => 1, 1 => null, _ => 2 }),
+                Lines = Enumerable.Range(0, i % 3)
+                    .Select(n => new Line { Id = lineId++, OrderId = i, Quantity = n == 1 ? HiddenQuantity : i }).ToList()
+            }).ToArray();
+
+        var commentId = 1;
+        var tickets = Enumerable.Range(1, 14).Select(
+            i =>
+            {
+                int? orderId = i % 2 == 1 ? 1 + i / 2 : i == 8 ? 2 : null;
+                return new Ticket
+                {
+                    Id = i,
+                    Channel = i == 14 ? Channel.Phone : (Channel)(i % 2),
+                    Source = (Channel)(i % 3),
+                    IsOpen = i % 3 != 0,
+                    Priority = i % 4,
+                    Score = i % 5 == 0 ? null : i % 3,
+                    Title = i % 4 == 0 ? null : i % 3 == 0 ? "a" : "b",
+                    OrderId = orderId,
+                    Order = orders.SingleOrDefault(o => o.Id == orderId),
+                    AgentId = 1 + i % 3,
+                    Agent = agents[i % 3],
+                    Comments = Enumerable.Range(0, i % 4).Select(
+                        n =>
+                        {
+                            int? authorId = n == 0 ? null : 1 + (i + n) % 3;
+                            return new Comment
+                            {
+                                Id = commentId++,
+                                TicketId = i,
+                                Length = 3 * n + i % 5,
+                                Hidden = n == 2 || i == 6,
+                                AuthorId = authorId,
+                                Author = agents.SingleOrDefault(a => a.Id == authorId)
+                            };
+                        }).ToList()
+                };
+            }).ToList();
+
+        if (kind == ModelKind.Filtered)
+        {
+            foreach (var ticket in tickets)
+            {
+                ticket.Comments.RemoveAll(c => c.Hidden);
+                if (ticket.Order is { Hidden: true })
+                {
+                    ticket.Order = null;
+                }
+
+                ticket.Order?.Lines.RemoveAll(l => l.Quantity == HiddenQuantity);
+            }
+        }
+
+        return tickets;
+
+        static Skill Skill(int id, int agentId, int rank)
+            => new() { Id = id, AgentId = agentId, Rank = rank };
+    }
+
+    /// <summary>Creates the database and inserts all rows, including those that a filter hides.</summary>
+    public static void Seed(HelpDesk db)
+    {
+        db.Database.EnsureCreated();
+        db.ChangeTracker.AutoDetectChangesEnabled = false;
+        db.AddRange(Graph(ModelKind.Plain));
+        db.SaveChanges();
+    }
+}
