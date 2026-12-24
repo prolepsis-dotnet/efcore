@@ -555,6 +555,181 @@ public abstract class NullSemanticsQueryTestBase<TFixture>(TFixture fixture) : Q
             elementSorter: e => (e.Id1, e.Id2));
 
     [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task SelectMany_with_correlated_equality_uses_csharp_semantics(bool async)
+        => AssertQuery(
+            async,
+            ss => from e1 in ss.Set<NullSemanticsEntity1>()
+                  from e2 in ss.Set<NullSemanticsEntity2>().Where(e2 => e2.NullableIntB == e1.NullableIntA)
+                  select new
+                  {
+                      Id1 = e1.Id,
+                      Id2 = e2.Id,
+                      e1.NullableIntA,
+                      e2.NullableIntB
+                  },
+            elementSorter: e => (e.Id1, e.Id2));
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task SelectMany_with_correlated_equality_and_DefaultIfEmpty_uses_csharp_semantics(bool async)
+        => AssertQuery(
+            async,
+            ss => from e1 in ss.Set<NullSemanticsEntity1>()
+                  from e2 in ss.Set<NullSemanticsEntity2>().Where(e2 => e2.NullableIntB == e1.NullableIntA).DefaultIfEmpty()
+                  select new
+                  {
+                      Id1 = e1.Id,
+                      Id2 = (int?)e2.Id,
+                      e1.NullableIntA,
+                      e2.NullableIntB
+                  },
+            elementSorter: e => (e.Id1, e.Id2));
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task SelectMany_with_correlated_equality_and_condition_on_inner_uses_csharp_semantics(bool async)
+        => AssertQuery(
+            async,
+            ss => from e1 in ss.Set<NullSemanticsEntity1>()
+                  from e2 in ss.Set<NullSemanticsEntity2>().Where(e2 => e2.NullableIntB == e1.NullableIntA && e2.IntA != 1)
+                  select new
+                  {
+                      Id1 = e1.Id,
+                      Id2 = e2.Id,
+                      e1.NullableIntA,
+                      e2.NullableIntB
+                  },
+            elementSorter: e => (e.Id1, e.Id2));
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task SelectMany_with_correlated_equality_and_condition_on_inner_and_DefaultIfEmpty_uses_csharp_semantics(bool async)
+        => AssertQuery(
+            async,
+            ss => from e1 in ss.Set<NullSemanticsEntity1>()
+                  from e2 in ss.Set<NullSemanticsEntity2>().Where(e2 => e2.NullableIntB == e1.NullableIntA && e2.IntA != 1)
+                      .DefaultIfEmpty()
+                  select new
+                  {
+                      Id1 = e1.Id,
+                      Id2 = (int?)e2.Id,
+                      e1.NullableIntA,
+                      e2.NullableIntB
+                  },
+            elementSorter: e => (e.Id1, e.Id2));
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task SelectMany_with_correlated_equality_and_Take_uses_csharp_semantics(bool async)
+        => AssertQuery(
+            async,
+            ss => from e1 in ss.Set<NullSemanticsEntity1>()
+                  from e2 in ss.Set<NullSemanticsEntity2>().Where(e2 => e2.NullableIntB == e1.NullableIntA).OrderBy(e2 => e2.Id).Take(2)
+                  select new
+                  {
+                      Id1 = e1.Id,
+                      Id2 = e2.Id,
+                      e1.NullableIntA,
+                      e2.NullableIntB
+                  },
+            elementSorter: e => (e.Id1, e.Id2));
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task SelectMany_with_correlated_equality_with_one_nullable_side(bool async)
+        => AssertQuery(
+            async,
+            ss => from e1 in ss.Set<NullSemanticsEntity1>()
+                  from e2 in ss.Set<NullSemanticsEntity2>().Where(e2 => e2.IntB == e1.NullableIntA)
+                  select new
+                  {
+                      Id1 = e1.Id,
+                      Id2 = e2.Id,
+                      e1.NullableIntA,
+                      e2.IntB
+                  },
+            elementSorter: e => (e.Id1, e.Id2));
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task SelectMany_with_correlated_equality_and_null_check_on_outer_key(bool async)
+        => AssertQuery(
+            async,
+            ss => from e1 in ss.Set<NullSemanticsEntity1>()
+                  from e2 in ss.Set<NullSemanticsEntity2>()
+                      .Where(e2 => e1.NullableIntA != null && e2.NullableIntB == e1.NullableIntA)
+                  select new
+                  {
+                      Id1 = e1.Id,
+                      Id2 = e2.Id,
+                      e1.NullableIntA,
+                      e2.NullableIntB
+                  },
+            elementSorter: e => (e.Id1, e.Id2));
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task SelectMany_with_correlated_equality_and_null_check_on_inner_key(bool async)
+        => AssertQuery(
+            async,
+            ss => from e1 in ss.Set<NullSemanticsEntity1>()
+                  from e2 in ss.Set<NullSemanticsEntity2>()
+                      .Where(e2 => e2.NullableIntB != null && e2.NullableIntB == e1.NullableIntA)
+                  select new
+                  {
+                      Id1 = e1.Id,
+                      Id2 = e2.Id,
+                      e1.NullableIntA,
+                      e2.NullableIntB
+                  },
+            elementSorter: e => (e.Id1, e.Id2));
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task SelectMany_with_correlated_equality_after_null_check_on_outer(bool async)
+        => AssertQuery(
+            async,
+            ss => from e1 in ss.Set<NullSemanticsEntity1>().Where(e1 => e1.NullableIntA.HasValue)
+                  from e2 in ss.Set<NullSemanticsEntity2>().Where(e2 => e2.NullableIntB == e1.NullableIntA)
+                  select new
+                  {
+                      Id1 = e1.Id,
+                      Id2 = e2.Id,
+                      e1.NullableIntA,
+                      e2.NullableIntB
+                  },
+            elementSorter: e => (e.Id1, e.Id2));
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Projecting_collection_with_correlated_equality_uses_csharp_semantics(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<NullSemanticsEntity1>().OrderBy(e1 => e1.Id).Select(
+                e1 => ss.Set<NullSemanticsEntity2>().Where(e2 => e2.NullableIntB == e1.NullableIntA).Select(e2 => e2.Id).ToList()),
+            assertOrder: true,
+            elementAsserter: (e, a) => AssertCollection(e, a, elementSorter: id => id));
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Projecting_single_result_with_correlated_equality_uses_csharp_semantics(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<NullSemanticsEntity1>().OrderBy(e1 => e1.Id).Select(
+                e1 => ss.Set<NullSemanticsEntity2>().Where(e2 => e2.NullableIntB == e1.NullableIntA).OrderBy(e2 => e2.Id)
+                    .FirstOrDefault()),
+            assertOrder: true);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_nullable_key_Select_first_element_uses_csharp_semantics(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<NullSemanticsEntity1>().GroupBy(e => e.NullableIntA).Select(g => g.OrderBy(e => e.Id).FirstOrDefault()),
+            elementSorter: e => e?.Id);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupJoin_uses_database_semantics(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<NullSemanticsEntity1>().OrderBy(e1 => e1.Id).GroupJoin(
+                ss.Set<NullSemanticsEntity2>(),
+                e1 => e1.NullableIntA,
+                e2 => e2.NullableIntB,
+                (e1, g) => g.Select(e2 => e2.Id).ToList()),
+            assertOrder: true,
+            elementAsserter: (e, a) => AssertCollection(e, a, elementSorter: id => id));
+
+    [Theory, MemberData(nameof(IsAsyncData))]
     public virtual Task Contains_with_local_array_closure_with_null(bool async)
     {
         string?[] ids = ["Foo", null];
@@ -802,6 +977,18 @@ public abstract class NullSemanticsQueryTestBase<TFixture>(TFixture fixture) : Q
         context.Entities1
             .Where(e => e.NullableBoolA == e.NullableBoolB)
             .Select(e => e.Id).ToList();
+    }
+
+    [Fact]
+    public virtual void SelectMany_with_correlated_equality_using_relational_null_semantics()
+    {
+        using var context = CreateContext(useRelationalNulls: true);
+        var result = context.Entities1
+            .SelectMany(e1 => context.Entities2.Where(e2 => e2.NullableIntB == e1.NullableIntA), (e1, e2) => e1.NullableIntA)
+            .ToList();
+
+        Assert.NotEmpty(result);
+        Assert.DoesNotContain(null, result);
     }
 
     [Fact]

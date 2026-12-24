@@ -2722,6 +2722,203 @@ INNER JOIN [Entities2] AS [e0] ON [e].[NullableIntA] = [e0].[NullableIntB] OR ([
 """);
     }
 
+    public override async Task SelectMany_with_correlated_equality_uses_csharp_semantics(bool async)
+    {
+        await base.SelectMany_with_correlated_equality_uses_csharp_semantics(async);
+
+        AssertSql(
+            """
+SELECT [e].[Id] AS [Id1], [e0].[Id] AS [Id2], [e].[NullableIntA], [e0].[NullableIntB]
+FROM [Entities1] AS [e]
+INNER JOIN [Entities2] AS [e0] ON [e].[NullableIntA] = [e0].[NullableIntB] OR ([e].[NullableIntA] IS NULL AND [e0].[NullableIntB] IS NULL)
+""");
+    }
+
+    public override async Task SelectMany_with_correlated_equality_and_DefaultIfEmpty_uses_csharp_semantics(bool async)
+    {
+        await base.SelectMany_with_correlated_equality_and_DefaultIfEmpty_uses_csharp_semantics(async);
+
+        AssertSql(
+            """
+SELECT [e].[Id] AS [Id1], [e0].[Id] AS [Id2], [e].[NullableIntA], [e0].[NullableIntB]
+FROM [Entities1] AS [e]
+LEFT JOIN [Entities2] AS [e0] ON [e].[NullableIntA] = [e0].[NullableIntB] OR ([e].[NullableIntA] IS NULL AND [e0].[NullableIntB] IS NULL)
+""");
+    }
+
+    public override async Task SelectMany_with_correlated_equality_and_condition_on_inner_uses_csharp_semantics(bool async)
+    {
+        await base.SelectMany_with_correlated_equality_and_condition_on_inner_uses_csharp_semantics(async);
+
+        AssertSql(
+            """
+SELECT [e].[Id] AS [Id1], [e1].[Id] AS [Id2], [e].[NullableIntA], [e1].[NullableIntB]
+FROM [Entities1] AS [e]
+INNER JOIN (
+    SELECT [e0].[Id], [e0].[NullableIntB]
+    FROM [Entities2] AS [e0]
+    WHERE [e0].[IntA] <> 1
+) AS [e1] ON [e].[NullableIntA] = [e1].[NullableIntB] OR ([e].[NullableIntA] IS NULL AND [e1].[NullableIntB] IS NULL)
+""");
+    }
+
+    public override async Task SelectMany_with_correlated_equality_and_condition_on_inner_and_DefaultIfEmpty_uses_csharp_semantics(bool async)
+    {
+        await base.SelectMany_with_correlated_equality_and_condition_on_inner_and_DefaultIfEmpty_uses_csharp_semantics(async);
+
+        AssertSql(
+            """
+SELECT [e].[Id] AS [Id1], [e1].[Id] AS [Id2], [e].[NullableIntA], [e1].[NullableIntB]
+FROM [Entities1] AS [e]
+LEFT JOIN (
+    SELECT [e0].[Id], [e0].[NullableIntB]
+    FROM [Entities2] AS [e0]
+    WHERE [e0].[IntA] <> 1
+) AS [e1] ON [e].[NullableIntA] = [e1].[NullableIntB] OR ([e].[NullableIntA] IS NULL AND [e1].[NullableIntB] IS NULL)
+""");
+    }
+
+    public override async Task SelectMany_with_correlated_equality_and_Take_uses_csharp_semantics(bool async)
+    {
+        await base.SelectMany_with_correlated_equality_and_Take_uses_csharp_semantics(async);
+
+        AssertSql(
+            """
+SELECT [e].[Id] AS [Id1], [e2].[Id] AS [Id2], [e].[NullableIntA], [e2].[NullableIntB]
+FROM [Entities1] AS [e]
+INNER JOIN (
+    SELECT [e1].[Id], [e1].[NullableIntB]
+    FROM (
+        SELECT [e0].[Id], [e0].[NullableIntB], ROW_NUMBER() OVER(PARTITION BY [e0].[NullableIntB] ORDER BY [e0].[Id]) AS [row]
+        FROM [Entities2] AS [e0]
+    ) AS [e1]
+    WHERE [e1].[row] <= 2
+) AS [e2] ON [e].[NullableIntA] = [e2].[NullableIntB] OR ([e].[NullableIntA] IS NULL AND [e2].[NullableIntB] IS NULL)
+""");
+    }
+
+    public override async Task SelectMany_with_correlated_equality_with_one_nullable_side(bool async)
+    {
+        await base.SelectMany_with_correlated_equality_with_one_nullable_side(async);
+
+        AssertSql(
+            """
+SELECT [e].[Id] AS [Id1], [e0].[Id] AS [Id2], [e].[NullableIntA], [e0].[IntB]
+FROM [Entities1] AS [e]
+INNER JOIN [Entities2] AS [e0] ON [e].[NullableIntA] = [e0].[IntB]
+""");
+    }
+
+    public override async Task SelectMany_with_correlated_equality_and_null_check_on_outer_key(bool async)
+    {
+        await base.SelectMany_with_correlated_equality_and_null_check_on_outer_key(async);
+
+        AssertSql(
+            """
+SELECT [e].[Id] AS [Id1], [e0].[Id] AS [Id2], [e].[NullableIntA], [e0].[NullableIntB]
+FROM [Entities1] AS [e]
+INNER JOIN [Entities2] AS [e0] ON [e].[NullableIntA] = [e0].[NullableIntB]
+""");
+    }
+
+    public override async Task SelectMany_with_correlated_equality_and_null_check_on_inner_key(bool async)
+    {
+        await base.SelectMany_with_correlated_equality_and_null_check_on_inner_key(async);
+
+        AssertSql(
+            """
+SELECT [e].[Id] AS [Id1], [e1].[Id] AS [Id2], [e].[NullableIntA], [e1].[NullableIntB]
+FROM [Entities1] AS [e]
+INNER JOIN (
+    SELECT [e0].[Id], [e0].[NullableIntB]
+    FROM [Entities2] AS [e0]
+    WHERE [e0].[NullableIntB] IS NOT NULL
+) AS [e1] ON [e].[NullableIntA] = [e1].[NullableIntB]
+""");
+    }
+
+    public override async Task SelectMany_with_correlated_equality_after_null_check_on_outer(bool async)
+    {
+        await base.SelectMany_with_correlated_equality_after_null_check_on_outer(async);
+
+        AssertSql(
+            """
+SELECT [e].[Id] AS [Id1], [e0].[Id] AS [Id2], [e].[NullableIntA], [e0].[NullableIntB]
+FROM [Entities1] AS [e]
+INNER JOIN [Entities2] AS [e0] ON [e].[NullableIntA] = [e0].[NullableIntB]
+WHERE [e].[NullableIntA] IS NOT NULL
+""");
+    }
+
+    public override async Task Projecting_collection_with_correlated_equality_uses_csharp_semantics(bool async)
+    {
+        await base.Projecting_collection_with_correlated_equality_uses_csharp_semantics(async);
+
+        AssertSql(
+            """
+SELECT [e].[Id], [e0].[Id]
+FROM [Entities1] AS [e]
+LEFT JOIN [Entities2] AS [e0] ON [e].[NullableIntA] = [e0].[NullableIntB] OR ([e].[NullableIntA] IS NULL AND [e0].[NullableIntB] IS NULL)
+ORDER BY [e].[Id]
+""");
+    }
+
+    public override async Task Projecting_single_result_with_correlated_equality_uses_csharp_semantics(bool async)
+    {
+        await base.Projecting_single_result_with_correlated_equality_uses_csharp_semantics(async);
+
+        AssertSql(
+            """
+SELECT [e2].[Id], [e2].[BoolA], [e2].[BoolB], [e2].[BoolC], [e2].[IntA], [e2].[IntB], [e2].[IntC], [e2].[NullableBoolA], [e2].[NullableBoolB], [e2].[NullableBoolC], [e2].[NullableIntA], [e2].[NullableIntB], [e2].[NullableIntC], [e2].[NullableStringA], [e2].[NullableStringB], [e2].[NullableStringC], [e2].[StringA], [e2].[StringB], [e2].[StringC]
+FROM [Entities1] AS [e]
+LEFT JOIN (
+    SELECT [e1].[Id], [e1].[BoolA], [e1].[BoolB], [e1].[BoolC], [e1].[IntA], [e1].[IntB], [e1].[IntC], [e1].[NullableBoolA], [e1].[NullableBoolB], [e1].[NullableBoolC], [e1].[NullableIntA], [e1].[NullableIntB], [e1].[NullableIntC], [e1].[NullableStringA], [e1].[NullableStringB], [e1].[NullableStringC], [e1].[StringA], [e1].[StringB], [e1].[StringC]
+    FROM (
+        SELECT [e0].[Id], [e0].[BoolA], [e0].[BoolB], [e0].[BoolC], [e0].[IntA], [e0].[IntB], [e0].[IntC], [e0].[NullableBoolA], [e0].[NullableBoolB], [e0].[NullableBoolC], [e0].[NullableIntA], [e0].[NullableIntB], [e0].[NullableIntC], [e0].[NullableStringA], [e0].[NullableStringB], [e0].[NullableStringC], [e0].[StringA], [e0].[StringB], [e0].[StringC], ROW_NUMBER() OVER(PARTITION BY [e0].[NullableIntB] ORDER BY [e0].[Id]) AS [row]
+        FROM [Entities2] AS [e0]
+    ) AS [e1]
+    WHERE [e1].[row] <= 1
+) AS [e2] ON [e].[NullableIntA] = [e2].[NullableIntB] OR ([e].[NullableIntA] IS NULL AND [e2].[NullableIntB] IS NULL)
+ORDER BY [e].[Id]
+""");
+    }
+
+    public override async Task GroupBy_nullable_key_Select_first_element_uses_csharp_semantics(bool async)
+    {
+        await base.GroupBy_nullable_key_Select_first_element_uses_csharp_semantics(async);
+
+        AssertSql(
+            """
+SELECT [e3].[Id], [e3].[BoolA], [e3].[BoolB], [e3].[BoolC], [e3].[IntA], [e3].[IntB], [e3].[IntC], [e3].[NullableBoolA], [e3].[NullableBoolB], [e3].[NullableBoolC], [e3].[NullableIntA], [e3].[NullableIntB], [e3].[NullableIntC], [e3].[NullableStringA], [e3].[NullableStringB], [e3].[NullableStringC], [e3].[StringA], [e3].[StringB], [e3].[StringC]
+FROM (
+    SELECT [e].[NullableIntA]
+    FROM [Entities1] AS [e]
+    GROUP BY [e].[NullableIntA]
+) AS [e1]
+LEFT JOIN (
+    SELECT [e2].[Id], [e2].[BoolA], [e2].[BoolB], [e2].[BoolC], [e2].[IntA], [e2].[IntB], [e2].[IntC], [e2].[NullableBoolA], [e2].[NullableBoolB], [e2].[NullableBoolC], [e2].[NullableIntA], [e2].[NullableIntB], [e2].[NullableIntC], [e2].[NullableStringA], [e2].[NullableStringB], [e2].[NullableStringC], [e2].[StringA], [e2].[StringB], [e2].[StringC]
+    FROM (
+        SELECT [e0].[Id], [e0].[BoolA], [e0].[BoolB], [e0].[BoolC], [e0].[IntA], [e0].[IntB], [e0].[IntC], [e0].[NullableBoolA], [e0].[NullableBoolB], [e0].[NullableBoolC], [e0].[NullableIntA], [e0].[NullableIntB], [e0].[NullableIntC], [e0].[NullableStringA], [e0].[NullableStringB], [e0].[NullableStringC], [e0].[StringA], [e0].[StringB], [e0].[StringC], ROW_NUMBER() OVER(PARTITION BY [e0].[NullableIntA] ORDER BY [e0].[Id]) AS [row]
+        FROM [Entities1] AS [e0]
+    ) AS [e2]
+    WHERE [e2].[row] <= 1
+) AS [e3] ON [e1].[NullableIntA] = [e3].[NullableIntA] OR ([e1].[NullableIntA] IS NULL AND [e3].[NullableIntA] IS NULL)
+""");
+    }
+
+    public override async Task GroupJoin_uses_database_semantics(bool async)
+    {
+        await base.GroupJoin_uses_database_semantics(async);
+
+        AssertSql(
+            """
+SELECT [e].[Id], [e0].[Id]
+FROM [Entities1] AS [e]
+LEFT JOIN [Entities2] AS [e0] ON [e].[NullableIntA] = [e0].[NullableIntB]
+ORDER BY [e].[Id]
+""");
+    }
+
     public override async Task Contains_with_local_array_closure_with_null(bool async)
     {
         await base.Contains_with_local_array_closure_with_null(async);
@@ -3110,6 +3307,18 @@ FROM [Entities1] AS [e]
 SELECT [e].[Id]
 FROM [Entities1] AS [e]
 WHERE [e].[NullableBoolA] = [e].[NullableBoolB]
+""");
+    }
+
+    public override void SelectMany_with_correlated_equality_using_relational_null_semantics()
+    {
+        base.SelectMany_with_correlated_equality_using_relational_null_semantics();
+
+        AssertSql(
+            """
+SELECT [e].[NullableIntA]
+FROM [Entities1] AS [e]
+INNER JOIN [Entities2] AS [e0] ON [e].[NullableIntA] = [e0].[NullableIntB]
 """);
     }
 

@@ -3413,7 +3413,27 @@ public sealed partial class SelectExpression : TableExpressionBase
 
             if (joinPredicate != null)
             {
+                var joinPredicateWithNullChecks = joinPredicate;
                 joinPredicate = RemoveRedundantNullChecks(joinPredicate, outerColumnExpressions);
+
+                // SqlNullabilityProcessor.ProcessJoinPredicate() treats a single equality as the keys of a LINQ join, where null doesn't
+                // match null. That's right for navigations and GroupJoin, whose correlation predicate has a null check on the outer key
+                // (removed just above). But an equality without a null check comes from a predicate in the query, or matches the elements of
+                // a GroupBy to their key, and there null equals null.
+                // As in RelationalQueryableMethodTranslatingExpressionVisitor.CreateJoinPredicate(), the AND with an always-true predicate
+                // causes SqlNullabilityProcessor to compensate for nulls; it also removes the always-true predicate.
+                if (joinPredicate is SqlBinaryExpression { OperatorType: ExpressionType.Equal } keyComparison
+                    && CanBeNull(keyComparison.Left, joinPredicateWithNullChecks)
+                    && CanBeNull(keyComparison.Left, outer.Predicate)
+                    && CanBeNull(keyComparison.Right, updatedPredicate))
+                {
+                    joinPredicate = new SqlBinaryExpression(
+                        ExpressionType.AndAlso,
+                        keyComparison,
+                        new SqlConstantExpression(true, typeof(bool), keyComparison.TypeMapping),
+                        typeof(bool),
+                        keyComparison.TypeMapping);
+                }
             }
 
             // we can't convert apply to join in case of distinct and group by, if the projection doesn't already contain the join keys
@@ -3649,6 +3669,23 @@ public sealed partial class SelectExpression : TableExpressionBase
                         ? new SqlBinaryExpression(ExpressionType.AndAlso, left, right, left.Type, left.TypeMapping)
                         : left
                     : right;
+
+            // Whether the key can be null in rows for which the given predicate, if any, is true.
+            static bool CanBeNull(SqlExpression key, SqlExpression? predicate)
+                => key is not ColumnExpression { IsNullable: false }
+                    && !ContainsNullCheck(key, predicate);
+
+            static bool ContainsNullCheck(SqlExpression key, SqlExpression? predicate)
+                => predicate switch
+                {
+                    SqlBinaryExpression { OperatorType: ExpressionType.AndAlso } andAlso
+                        => ContainsNullCheck(key, andAlso.Left) || ContainsNullCheck(key, andAlso.Right),
+                    SqlBinaryExpression { OperatorType: ExpressionType.NotEqual, Right: SqlConstantExpression { Value: null } } nullCheck
+                        => nullCheck.Left.Equals(key),
+                    SqlUnaryExpression { OperatorType: ExpressionType.NotEqual } nullCheck
+                        => nullCheck.Operand.Equals(key),
+                    _ => false
+                };
 
             static SqlExpression? RemoveRedundantNullChecks(SqlExpression predicate, List<SqlExpression> outerColumnExpressions)
             {

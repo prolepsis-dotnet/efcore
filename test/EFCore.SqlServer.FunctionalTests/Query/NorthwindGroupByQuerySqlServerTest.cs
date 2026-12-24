@@ -92,7 +92,7 @@ LEFT JOIN (
         FROM [Orders] AS [o0]
     ) AS [o3]
     WHERE [o3].[row] <= 1
-) AS [o4] ON [o2].[CustomerID] = [o4].[CustomerID]
+) AS [o4] ON [o2].[CustomerID] = [o4].[CustomerID] OR ([o2].[CustomerID] IS NULL AND [o4].[CustomerID] IS NULL)
 """);
     }
 
@@ -199,7 +199,7 @@ LEFT JOIN (
         FROM [Orders] AS [o0]
     ) AS [o2]
     WHERE [o2].[row] <= 1
-) AS [o3] ON [o1].[CustomerID] = [o3].[CustomerID]
+) AS [o3] ON [o1].[CustomerID] = [o3].[CustomerID] OR ([o1].[CustomerID] IS NULL AND [o3].[CustomerID] IS NULL)
 """);
     }
 
@@ -234,7 +234,7 @@ LEFT JOIN (
         FROM [Orders] AS [o0]
     ) AS [o2]
     WHERE [o2].[row] <= 1
-) AS [o3] ON [o1].[CustomerID] = [o3].[CustomerID]
+) AS [o3] ON [o1].[CustomerID] = [o3].[CustomerID] OR ([o1].[CustomerID] IS NULL AND [o3].[CustomerID] IS NULL)
 """);
     }
 
@@ -2538,7 +2538,7 @@ LEFT JOIN (
         WHERE [e0].[Title] = N'Sales Representative' AND [e0].[EmployeeID] = 1
     ) AS [e2]
     WHERE [e2].[row] <= 1
-) AS [e3] ON [e1].[Title] = [e3].[Title]
+) AS [e3] ON [e1].[Title] = [e3].[Title] OR ([e1].[Title] IS NULL AND [e3].[Title] IS NULL)
 """);
     }
 
@@ -2570,7 +2570,7 @@ FROM (
     FROM [Customers] AS [c]
     GROUP BY [c].[City]
 ) AS [c1]
-LEFT JOIN [Customers] AS [c0] ON [c1].[City] = [c0].[City]
+LEFT JOIN [Customers] AS [c0] ON [c1].[City] = [c0].[City] OR ([c1].[City] IS NULL AND [c0].[City] IS NULL)
 ORDER BY [c1].[City]
 """);
     }
@@ -2587,7 +2587,7 @@ FROM (
     FROM [Customers] AS [c]
     GROUP BY [c].[City]
 ) AS [c1]
-LEFT JOIN [Customers] AS [c0] ON [c1].[City] = [c0].[City]
+LEFT JOIN [Customers] AS [c0] ON [c1].[City] = [c0].[City] OR ([c1].[City] IS NULL AND [c0].[City] IS NULL)
 ORDER BY [c1].[City]
 """);
     }
@@ -2608,7 +2608,7 @@ LEFT JOIN (
     SELECT [c0].[CustomerID], [c0].[Address], [c0].[City], [c0].[CompanyName], [c0].[ContactName], [c0].[ContactTitle], [c0].[Country], [c0].[Fax], [c0].[Phone], [c0].[PostalCode], [c0].[Region]
     FROM [Customers] AS [c0]
     WHERE [c0].[CustomerID] LIKE N'A%'
-) AS [c2] ON [c1].[City] = [c2].[City]
+) AS [c2] ON [c1].[City] = [c2].[City] OR ([c1].[City] IS NULL AND [c2].[City] IS NULL)
 ORDER BY [c1].[City]
 """);
     }
@@ -2625,7 +2625,7 @@ FROM (
     FROM [Customers] AS [c]
     GROUP BY [c].[City]
 ) AS [c1]
-LEFT JOIN [Customers] AS [c0] ON [c1].[City] = [c0].[City]
+LEFT JOIN [Customers] AS [c0] ON [c1].[City] = [c0].[City] OR ([c1].[City] IS NULL AND [c0].[City] IS NULL)
 ORDER BY [c1].[City], [c0].[CustomerID]
 """);
     }
@@ -3231,7 +3231,7 @@ LEFT JOIN (
         FROM [Orders] AS [o0]
     ) AS [o3]
     WHERE [o3].[row] <= 1
-) AS [o4] ON [o2].[CustomerID] = [o4].[CustomerID]
+) AS [o4] ON [o2].[CustomerID] = [o4].[CustomerID] OR ([o2].[CustomerID] IS NULL AND [o4].[CustomerID] IS NULL)
 """);
     }
 
@@ -3293,7 +3293,7 @@ LEFT JOIN (
         FROM [Orders] AS [o0]
     ) AS [o3]
     WHERE [o3].[row] <= 1
-) AS [o4] ON [o2].[CustomerID] = [o4].[CustomerID]
+) AS [o4] ON [o2].[CustomerID] = [o4].[CustomerID] OR ([o2].[CustomerID] IS NULL AND [o4].[CustomerID] IS NULL)
 """);
     }
 
@@ -3321,7 +3321,7 @@ LEFT JOIN (
         FROM [Orders] AS [o0]
     ) AS [o3]
     WHERE [o3].[row] <= 1
-) AS [o4] ON [o2].[CustomerID] = [o4].[CustomerID]
+) AS [o4] ON [o2].[CustomerID] = [o4].[CustomerID] OR ([o2].[CustomerID] IS NULL AND [o4].[CustomerID] IS NULL)
 """);
     }
 
@@ -3386,7 +3386,7 @@ LEFT JOIN (
         FROM [Orders] AS [o0]
     ) AS [o3]
     WHERE [o3].[row] <= 1
-) AS [o4] ON [o2].[CustomerID] = [o4].[CustomerID]
+) AS [o4] ON [o2].[CustomerID] = [o4].[CustomerID] OR ([o2].[CustomerID] IS NULL AND [o4].[CustomerID] IS NULL)
 ORDER BY [c].[City], [o4].[OrderID]
 """);
     }
@@ -3415,7 +3415,7 @@ LEFT JOIN (
         FROM [Orders] AS [o0]
     ) AS [o3]
     WHERE [o3].[row] <= 1
-) AS [o4] ON [o2].[CustomerID] = [o4].[CustomerID]
+) AS [o4] ON [o2].[CustomerID] = [o4].[CustomerID] OR ([o2].[CustomerID] IS NULL AND [o4].[CustomerID] IS NULL)
 """);
     }
 
@@ -3443,7 +3443,7 @@ LEFT JOIN (
         FROM [Orders] AS [o0]
     ) AS [o3]
     WHERE [o3].[row] <= 1
-) AS [o4] ON [o2].[CustomerID] = [o4].[CustomerID]
+) AS [o4] ON [o2].[CustomerID] = [o4].[CustomerID] OR ([o2].[CustomerID] IS NULL AND [o4].[CustomerID] IS NULL)
 WHERE [c].[City] = N'London'
 """);
     }
@@ -3467,7 +3467,7 @@ LEFT JOIN (
         FROM [Orders] AS [o0]
     ) AS [o2]
     WHERE [o2].[row] <= 1
-) AS [o3] ON [o1].[CustomerID] = [o3].[CustomerID]
+) AS [o3] ON [o1].[CustomerID] = [o3].[CustomerID] OR ([o1].[CustomerID] IS NULL AND [o3].[CustomerID] IS NULL)
 """);
     }
 
@@ -3495,7 +3495,7 @@ LEFT JOIN (
         FROM [Orders] AS [o0]
     ) AS [o3]
     WHERE [o3].[row] <= 1
-) AS [o4] ON [o2].[CustomerID] = [o4].[CustomerID]
+) AS [o4] ON [o2].[CustomerID] = [o4].[CustomerID] OR ([o2].[CustomerID] IS NULL AND [o4].[CustomerID] IS NULL)
 """);
     }
 
@@ -3524,7 +3524,7 @@ LEFT JOIN (
         FROM [Orders] AS [o0]
     ) AS [o4]
     WHERE [o4].[row] <= 1
-) AS [o5] ON [o3].[CustomerID] = [o5].[CustomerID]
+) AS [o5] ON [o3].[CustomerID] = [o5].[CustomerID] OR ([o3].[CustomerID] IS NULL AND [o5].[CustomerID] IS NULL)
 ORDER BY [o3].[c], [o3].[c0]
 """);
     }
@@ -3681,7 +3681,7 @@ FROM (
     FROM [Orders] AS [o]
     GROUP BY [o].[CustomerID]
 ) AS [o1]
-LEFT JOIN [Orders] AS [o0] ON [o1].[CustomerID] = [o0].[CustomerID]
+LEFT JOIN [Orders] AS [o0] ON [o1].[CustomerID] = [o0].[CustomerID] OR ([o1].[CustomerID] IS NULL AND [o0].[CustomerID] IS NULL)
 ORDER BY [o1].[CustomerID]
 """);
     }
@@ -3894,7 +3894,7 @@ OUTER APPLY (
             WHERE [o0].[CustomerID] = [c].[CustomerID]
         ) AS [o2]
         WHERE [o2].[row] <= 1
-    ) AS [o3] ON [o1].[CustomerID] = [o3].[CustomerID]
+    ) AS [o3] ON [o1].[CustomerID] = [o3].[CustomerID] OR ([o1].[CustomerID] IS NULL AND [o3].[CustomerID] IS NULL)
 ) AS [s]
 WHERE [c].[CustomerID] LIKE N'F%'
 ORDER BY [c].[CustomerID]
@@ -4040,7 +4040,7 @@ FROM (
     GROUP BY [o].[CustomerID]
     HAVING [o].[CustomerID] LIKE N'F%'
 ) AS [o1]
-LEFT JOIN [Orders] AS [o0] ON [o1].[CustomerID] = [o0].[CustomerID]
+LEFT JOIN [Orders] AS [o0] ON [o1].[CustomerID] = [o0].[CustomerID] OR ([o1].[CustomerID] IS NULL AND [o0].[CustomerID] IS NULL)
 ORDER BY [o1].[CustomerID]
 """);
     }
@@ -4375,7 +4375,7 @@ LEFT JOIN (
         ) AS [s0]
     ) AS [s2]
     WHERE 1 < [s2].[row] AND [s2].[row] <= 3
-) AS [s3] ON [s1].[Key] = [s3].[Key]
+) AS [s3] ON [s1].[Key] = [s3].[Key] OR ([s1].[Key] IS NULL AND [s3].[Key] IS NULL)
 ORDER BY [s1].[Key]
 """);
     }
