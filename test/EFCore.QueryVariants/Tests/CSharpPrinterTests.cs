@@ -62,7 +62,7 @@ public class CSharpPrinterTests
     [Fact]
     public void Everything_compiles()
     {
-        var source = new StringBuilder("using System;\nusing System.Collections.Immutable;\nusing System.Linq;\nusing Microsoft.EntityFrameworkCore;\nusing Microsoft.EntityFrameworkCore.QueryVariants;\nclass Queries\n{\n");
+        var source = new StringBuilder("using System;\nusing System.Collections.Generic;\nusing System.Collections.Immutable;\nusing System.Linq;\nusing Microsoft.EntityFrameworkCore;\nusing Microsoft.EntityFrameworkCore.QueryVariants;\nclass Queries\n{\n");
         foreach (var name in Seeds.All.Keys)
         {
             foreach (var variant in Generator.Generate(name, 300))

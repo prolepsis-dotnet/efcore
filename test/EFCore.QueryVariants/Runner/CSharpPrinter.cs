@@ -59,6 +59,11 @@ public static class CSharpPrinter
                     return PrintNode(quote.Operand);
                 case UnaryExpression { NodeType: ExpressionType.Not } not when not.Type == typeof(bool):
                     return ("!" + Print(not.Operand, Unary), Unary);
+                case UnaryExpression
+                    {
+                        NodeType: ExpressionType.Convert, Operand: UnaryExpression { NodeType: ExpressionType.Convert, Operand: var value } boxed
+                    } unboxed when boxed.Type == typeof(object) && unboxed.Type == typeof(string):
+                    return ($"(string)(object){Print(value, Unary)}", Unary);
                 case UnaryExpression { NodeType: ExpressionType.Convert } convert when convert.Type == typeof(object):
                     return PrintNode(convert.Operand);
                 case UnaryExpression { NodeType: ExpressionType.Convert } convert:
@@ -156,6 +161,13 @@ public static class CSharpPrinter
                     : (((FieldInfo)member).GetValue(instance), ((FieldInfo)member).FieldType);
                 name = $"p{_variables.Count}";
                 _variables.Add((instance, member), name);
+                if (value is IReadOnlySet<int> set && type == typeof(IReadOnlySet<int>))
+                {
+                    // With var, the query would call another Contains.
+                    Declarations.Add($"IReadOnlySet<int> {name} = new HashSet<int> {{ {string.Join(", ", set)} }};");
+                    return name;
+                }
+
                 var declared = value == null || Nullable.GetUnderlyingType(type) != null ? TypeName(type) : "var";
                 Declarations.Add($"{declared} {name} = {(Expressions.GetListKind(type) is { } kind ? List(kind, value!) : Literal(value))};");
             }

@@ -376,7 +376,8 @@ public static class Mutators
                 return node;
             }
 
-            if (node.Method.Name == nameof(Enumerable.OrderBy))
+            if (node.Method.Name is nameof(Enumerable.OrderBy) or nameof(Enumerable.OrderByDescending)
+                or nameof(Enumerable.MinBy) or nameof(Enumerable.MaxBy))
             {
                 // It decides which element comes first, so it must stay unique.
                 Visit(node.Arguments[0]);

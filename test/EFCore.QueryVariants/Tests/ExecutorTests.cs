@@ -17,14 +17,20 @@ public sealed class ExecutorTests : IDisposable
         => _connection.Dispose();
 
     [Fact]
-    public void Seeds_are_ok_on_11_0_1_except_the_known_bug()
+    public void Seeds_are_ok_on_11_0_1_except_the_known_bugs()
     {
         var executor = CreateExecutor(ModelKind.Plain);
 
         Assert.All(
             Seeds.All,
             seed => Assert.Equal(
-                seed.Key == "Issue40074" ? Outcome.NotTranslated : Outcome.Ok,
+                seed.Key switch
+                {
+                    "Issue40074" => Outcome.NotTranslated,
+                    // Its issue is only partly fixed. There is still an error when the collection is empty.
+                    "DefaultIfEmptyValues" => Outcome.Throws,
+                    _ => Outcome.Ok
+                },
                 executor.Run(new Variant(seed.Key, [], seed.Value.Body, seed.Value.Parameters[0])).Outcome));
     }
 

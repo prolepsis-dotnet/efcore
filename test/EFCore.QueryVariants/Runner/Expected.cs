@@ -75,6 +75,17 @@ public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
             return base.VisitUnary(node);
         }
 
+        if (node is { NodeType: ExpressionType.Convert, Operand: UnaryExpression { NodeType: ExpressionType.Convert, Operand: var value } }
+            && node.Type == typeof(string)
+            && value.Type.IsEnum)
+        {
+            // (string)(object)t.Source reads the text that is stored for the value.
+            var boxed = Expression.Convert(Visit(value), typeof(object));
+            return Expression.Condition(
+                Expression.Equal(boxed, Expression.Constant(null)), Expression.Constant(null, typeof(string)),
+                Expression.Call(boxed, nameof(ToString), null));
+        }
+
         var operand = Visit(node.Operand);
         return node.NodeType switch
         {
@@ -140,6 +151,15 @@ public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
                 : [value.Parameters[0].Type, lifted.Type];
             return Expression.Call(
                 node.Method.DeclaringType!, node.Method.Name, types, Visit(source), Expression.Lambda(lifted, value.Parameters));
+        }
+
+        if (node.Method.DeclaringType == typeof(string) && node.Method.Name == nameof(string.StartsWith))
+        {
+            // Without a text or a prefix there is no match. In memory, that would fail.
+            var (text, prefix) = (Visit(node.Object)!, Visit(node.Arguments[0]));
+            var none = Expression.Constant(null, typeof(string));
+            return Expression.AndAlso(
+                Expression.AndAlso(Expression.NotEqual(text, none), Expression.NotEqual(prefix, none)), node.Update(text, [prefix]));
         }
 
         if (node.Method is { Name: "Equals", IsStatic: false })

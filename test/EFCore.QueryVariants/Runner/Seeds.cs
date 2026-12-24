@@ -52,8 +52,49 @@ public static class Seeds
                     .SelectMany(x => x.B.DefaultIfEmpty(), (x, c) => new OptionalRow<Ticket, Comment>(x.A, c))
                     .Select(r => new Row<int, int?>(r.A.Id, (int?)r.B!.Length))),
 
-            ["SelectScalars"] = Seed(tickets => tickets.Select(t => new Row<int, string?>(t.Id, t.Title)))
+            ["SelectScalars"] = Seed(tickets => tickets.Select(t => new Row<int, string?>(t.Id, t.Title))),
+
+            // https://redirect.github.com/dotnet/efcore/issues/11881
+            ["StartsWithVariable"] = WhereStartsWith("b"),
+
+            // https://redirect.github.com/dotnet/efcore/issues/35950
+            ["DefaultIfEmptyValues"] = Seed(
+                tickets => tickets
+                    .SelectMany(
+                        t => t.Comments.Where(c => c.TicketId > 500).OrderBy(c => c.Id).Take(1).Select(c => c.Length).DefaultIfEmpty(),
+                        (t, i) => new Row<Ticket, int>(t, i))
+                    .Select(r => new Row<int>(r.B))),
+
+            // https://redirect.github.com/dotnet/efcore/issues/37204
+            ["NullableListParameter"] = WhereParameterContains(["10", "a", "aa"]),
+
+            // https://redirect.github.com/dotnet/efcore/issues/25566
+            ["MinBy"] = Seed(tickets => tickets.Select(t => new Row<int, int?>(t.Id, (int?)t.Comments.MinBy(c => c.Id)!.Length))),
+
+            // https://redirect.github.com/dotnet/efcore/issues/36247
+            ["ConvertedEnumCast"] = Seed(tickets => tickets.Where(t => ((string)(object)t.Source).StartsWith("W"))),
+
+            // https://redirect.github.com/dotnet/efcore/issues/7776
+            ["SharedSubquery"] = Seed(
+                tickets => tickets
+                    .Select(
+                        t => new OptionalRow<Ticket, Comment>(
+                            t, Tables.All<Comment>().OrderByDescending(c => c.Id).FirstOrDefault(c => c.TicketId == t.Id)))
+                    .Select(r => new Row<int, int?, int?>(r.A.Id, (int?)r.B!.Length, r.B!.AuthorId))),
+
+            // https://redirect.github.com/dotnet/efcore/issues/37081
+            ["ReadOnlyListContains"] = WhereSetContains(new HashSet<int> { 1, 2 })
         };
+
+    private static Expression<Func<IQueryable<Ticket>, IQueryable>> WhereSetContains(IReadOnlySet<int> ids)
+        => Seed(tickets => tickets.Where(t => ids.Contains(t.Id)));
+
+    // The parameter must not be a list. That is why there is a Select.
+    private static Expression<Func<IQueryable<Ticket>, IQueryable>> WhereParameterContains(List<string?> titles)
+        => Seed(tickets => tickets.Where(t => Values.AsParameter(titles.Select(x => x)).Contains(t.Title)));
+
+    private static Expression<Func<IQueryable<Ticket>, IQueryable>> WhereStartsWith(string prefix)
+        => Seed(tickets => tickets.Where(t => t.Title!.StartsWith(prefix)));
 
     private static Expression<Func<IQueryable<Ticket>, IQueryable>> WhereContains(List<int> ids)
         => Seed(tickets => tickets.Where(t => ids.Contains(t.Id)));
@@ -64,6 +105,8 @@ public static class Seeds
         var definition = values.Count switch
         {
             1 => typeof(Row<>),
+            // An entity from a subquery can be missing.
+            2 when values[1] is MethodCallExpression && HelpDesk.IsEntity(values[1].Type) => typeof(OptionalRow<,>),
             2 => typeof(Row<,>),
             3 => typeof(Row<,,>),
             4 => typeof(Row<,,,>),
