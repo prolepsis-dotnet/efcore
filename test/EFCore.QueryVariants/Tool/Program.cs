@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.Diagnostics;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore.QueryVariants;
 
 const string usage =
@@ -14,6 +15,7 @@ const string usage =
       --count N           Variants for each model and database. Default: 1000.
       --sqlite-only       Don't use SQL Server.
       --list-unsupported  List the queries that no build can translate.
+      --fixing N          The number of the issue that the change fixes. If it is a known issue, its queries are reported like all others.
 
     Set QUERY_VARIANTS_SQLSERVER to a connection string to run on SQL Server too.
     Exit codes: 0 nothing is newly or still broken, 1 something is, 2 the tool failed.
@@ -26,7 +28,7 @@ try
     for (var i = 0; i < args.Length; i++)
     {
         options[args[i]] = args[i] is "--sqlite-only" or "--list-unsupported" ? ""
-            : args[i] is "--seed" or "--before" or "--after" or "--count" && i + 1 < args.Length ? args[++i]
+            : args[i] is "--seed" or "--before" or "--after" or "--count" or "--fixing" && i + 1 < args.Length ? args[++i]
             : throw new ArgumentException($"Unknown or incomplete option '{args[i]}'.\n\n{usage}");
     }
 
@@ -40,7 +42,7 @@ try
     var useSqlServer = !options.ContainsKey("--sqlite-only")
         && SqlServerInstance.GetConnectionString(Environment.GetEnvironmentVariable(SqlServerInstance.Variable)) != null;
     string[] databases = useSqlServer ? ["sqlite", "sqlserver"] : ["sqlite"];
-    var knownIssues = KnownIssues.Load();
+    var knownIssues = KnownIssues.Without(KnownIssues.Load(), options.GetValueOrDefault("--fixing", ""));
 
     Console.WriteLine("Building...");
     var builds = await Task.WhenAll(
@@ -51,18 +53,23 @@ try
 
     Console.WriteLine($"Running {count} variants on {databases.Length * models.Length} combinations of database and model, for 3 builds...");
     var stopwatch = Stopwatch.StartNew();
-    var results = await Task.WhenAll(
-        builds.Zip(["before", "after", "ef10"]).Select(
-            build => Task.WhenAll(
-                databases.SelectMany(database => models.Select(model => (database, model))).Select(
-                    async r => new RunResult(
-                        r.database, r.model,
-                        await new RunnerProcess().RunAsync(
-                            build.First,
-                            new RunRequest(seed, r.model, r.database, count, Path.Combine(folder, $"{build.Second}-{r.database}-{r.model}.jsonl"))))))));
+    var requests =
+        (from build in builds.Zip(["before", "after", "ef10"])
+         from database in databases
+         from model in models
+         select (Build: build.First,
+             Request: new RunRequest(seed, model, database, count, Path.Combine(folder, $"{build.Second}-{database}-{model}.jsonl")))).ToList();
+    var process = new RunnerProcess();
+    var lines = await Task.WhenAll(requests.Select(r => process.RunAsync(r.Build, r.Request)));
+    lines = [.. await process.RunSlowAgainAsync(requests.Zip(lines, (r, l) => (r.Build, r.Request, l)).ToList())];
+    var results = requests.Zip(lines, (r, l) => new RunResult(r.Request.Database, r.Request.Model, l)).Chunk(databases.Length * models.Length).ToList();
 
     var compared = Comparison.Compare(results[0], results[1], results[2], knownIssues);
     var groups = Comparison.GroupFailures(compared);
+
+    var fixedInPart = KnownIssues.FindFixedInPart(compared);
+    var knownIssuesFile = Path.Combine(folder, "known-issues.json");
+    File.WriteAllText(knownIssuesFile, JsonSerializer.Serialize(knownIssues.Where(k => !fixedInPart.Contains(k.Issue))));
     if (groups.Count > 0)
     {
         Console.WriteLine($"Shrinking a query for each of {groups.Count} groups of failures...");
@@ -82,6 +89,11 @@ try
         Console.WriteLine("SQL Server was not run.");
     }
 
+    if (!Comparison.HasDifferences(compared))
+    {
+        Console.WriteLine(Report.NoDifference);
+    }
+
     foreach (var (category, number) in compared.CountBy(c => c.Category).OrderBy(c => c.Key))
     {
         Console.WriteLine($"{number,7} {category}");
@@ -99,7 +111,6 @@ try
             return group;
         }
 
-        var process = new RunnerProcess();
         var round = 0;
         var shrunk = await GroupShrinker.ShrinkAsync(
             original,
@@ -114,7 +125,10 @@ try
         return group with { Shrunk = shrunk };
 
         RunRequest CreateRequest(string build, int number)
-            => new(seed, original.Model, original.Database, count, Path.Combine(folder, $"shrink-{index}-{number}-{build}.jsonl"));
+            => new(seed, original.Model, original.Database, count, Path.Combine(folder, $"shrink-{index}-{number}-{build}.jsonl"))
+            {
+                KnownIssuesFile = knownIssuesFile
+            };
     }
 }
 catch (Exception exception)

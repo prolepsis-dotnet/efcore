@@ -23,7 +23,14 @@ public class RunnerProcessTests(BuildsFixture fixture) : IClassFixture<BuildsFix
     {
         var variants = Generator.Generate("SelectScalars", 20);
 
-        var lines = await RunAsync("--timeout-on", variants[7].Id);
+        var build = await Builds.PrepareAsync("11.0.1");
+        var request = fixture.Request("SelectScalars", 20) with { ExtraOptions = ["--timeout-on", variants[7].Id] };
+        var process = new RunnerProcess();
+
+        var first = await process.RunAsync(build, request);
+        Assert.True(ErrorText.IsTimeout(first[7].Error));
+
+        var lines = Assert.Single(await process.RunSlowAgainAsync([(build, request, first)]));
 
         Assert.Equal(variants.Select(v => v.Id), lines.Select(l => l.Id));
         Assert.All(lines, l => Assert.Equal((Outcome.Ok, null), (l.Outcome, l.Error)));
@@ -67,5 +74,6 @@ public class HangingRunnerTests(BuildsFixture fixture) : IClassFixture<BuildsFix
 
         Assert.Equal(variants.Select(v => v.Id), lines.Select(l => l.Id));
         Assert.Equal((Outcome.Throws, "The process stopped responding"), (lines[9].Outcome, lines[9].Error));
+        Assert.True(ErrorText.IsTimeout(lines[9].Error));
     }
 }

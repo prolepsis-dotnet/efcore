@@ -11,6 +11,9 @@ public record RunRequest(string Seed, string Model, string Database, int Count, 
     public IReadOnlyList<string> Paths { get; init; } = [];
 
     public IReadOnlyList<string> ExtraOptions { get; init; } = [];
+
+    /// <summary>While a query is shrunk, it must not turn into one of these.</summary>
+    public string KnownIssuesFile { get; init; } = KnownIssues.FilePath;
 }
 
 /// <summary>
@@ -34,10 +37,48 @@ public class RunnerProcess(TimeSpan? patience = null)
             {
                 ExtraOptions =
                 [
-                    "--id", path, .. excluded.SelectMany(e => new[] { "--exclude", e }), "--known-issues", KnownIssues.FilePath,
+                    "--id", path, .. excluded.SelectMany(e => new[] { "--exclude", e }), "--known-issues", request.KnownIssuesFile,
                     .. request.ExtraOptions
                 ]
             });
+
+    /// <summary>
+    ///     On a busy machine, a query can take too long although nothing is wrong with it. So the slow ones get more time, and nothing else runs
+    ///     with them: call this when all other runs are done. Some of them have a real cause, and it would take too long to run them all.
+    /// </summary>
+    public async Task<IReadOnlyList<IReadOnlyList<RunLine>>> RunSlowAgainAsync(
+        IReadOnlyList<(Build Build, RunRequest Request, IReadOnlyList<RunLine> Lines)> runs)
+    {
+        const int maxForEachRun = 5;
+        const int maxStillSlow = 5;
+
+        var results = new List<IReadOnlyList<RunLine>>();
+        var stillSlow = 0;
+        foreach (var (build, request, lines) in runs)
+        {
+            var slow = lines.Where(l => ErrorText.IsTimeout(l.Error)).Select(l => l.Id).Take(maxForEachRun).ToList();
+            if (slow.Count == 0 || stillSlow >= maxStillSlow)
+            {
+                results.Add(lines);
+                continue;
+            }
+
+            var again = await new RunnerProcess(_patience * 2).RunAsync(
+                "run", build,
+                request with
+                {
+                    Paths = slow, OutputFile = request.OutputFile + ".again", ExtraOptions = [.. request.ExtraOptions, "--command-timeout", "60"]
+                });
+            stillSlow += again.Count(l => ErrorText.IsTimeout(l.Error));
+
+            var merged = lines.Select(l => again.FirstOrDefault(a => a.Id == l.Id) ?? l).ToList();
+            await File.WriteAllLinesAsync(request.OutputFile, merged.Select(l => JsonSerializer.Serialize(l)));
+            File.Delete(request.OutputFile + ".again");
+            results.Add(merged);
+        }
+
+        return results;
+    }
 
     private async Task<IReadOnlyList<RunLine>> RunAsync(string command, Build build, RunRequest request)
     {
@@ -77,7 +118,7 @@ public class RunnerProcess(TimeSpan? patience = null)
             if (exitCode == 0)
             {
                 File.Delete(currentFile);
-                return command == "run" ? await RunSlowAgainAsync(build, request) : Read(request.OutputFile);
+                return Read(request.OutputFile);
             }
 
             // The runner drops its database, except when it goes down.
@@ -99,33 +140,10 @@ public class RunnerProcess(TimeSpan? patience = null)
                 return File.Exists(request.OutputFile) ? Read(request.OutputFile) : [];
             }
 
-            var line = hangs ? current! with { Error = "The process stopped responding" } : current!;
+            var line = hangs ? current! with { Error = ErrorText.NotResponding } : current!;
             await File.AppendAllTextAsync(request.OutputFile, JsonSerializer.Serialize(line) + "\n");
             resume = ["--skip-to-after", line.Id];
         }
-    }
-
-    // On a busy machine, a query can take too long although nothing is wrong with it. So it gets more time, and nothing else runs with it. Many
-    // of them have a real cause, and it would take too long to run them all.
-    private async Task<IReadOnlyList<RunLine>> RunSlowAgainAsync(Build build, RunRequest request)
-    {
-        var lines = Read(request.OutputFile);
-        var slow = lines.Where(l => ErrorText.IsTimeout(l.Error)).Select(l => l.Id).Take(5).ToList();
-        if (slow.Count == 0 || request.ExtraOptions.Contains("--command-timeout"))
-        {
-            return lines;
-        }
-
-        var again = await new RunnerProcess(TimeSpan.FromMinutes(2)).RunAllAsync(
-            "run", build,
-            request with
-            {
-                Paths = slow, OutputFile = request.OutputFile + ".again", ExtraOptions = [.. request.ExtraOptions, "--command-timeout", "60"]
-            });
-        lines = lines.Select(l => again.FirstOrDefault(a => a.Id == l.Id) ?? l).ToList();
-        await File.WriteAllLinesAsync(request.OutputFile, lines.Select(l => JsonSerializer.Serialize(l)));
-        File.Delete(request.OutputFile + ".again");
-        return lines;
     }
 
     // The runner writes the current file before each query, so when that stops changing, a query hangs.

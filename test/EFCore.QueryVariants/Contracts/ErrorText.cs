@@ -17,7 +17,13 @@ public static class ErrorText
     public static string Generalize(string? error)
         => Regex.Replace(Regex.Replace(Shorten(error), "'[^']*'", "'…'"), @"\d+", "N");
 
-    /// <summary>Whether the command took too long on SQL Server. The innermost error depends on the operating system.</summary>
+    /// <summary>The error of a query that was stopped because its process did nothing for too long.</summary>
+    public const string NotResponding = "The process stopped responding";
+
+    /// <summary>
+    ///     Whether the query took too long. On SQL Server, that is an error of the command, and the innermost one depends on the operating
+    ///     system. On SQLite, the whole process has to be stopped.
+    /// </summary>
     public static bool IsTimeout(string? error)
-        => error != null && Regex.IsMatch(error, "wait operation timed out|Execution Timeout Expired|Unknown error 258");
+        => error != null && Regex.IsMatch(error, $"wait operation timed out|Execution Timeout Expired|Unknown error 258|^{NotResponding}");
 }

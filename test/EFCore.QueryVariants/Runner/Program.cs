@@ -76,7 +76,7 @@ try
                 var database = Get("database");
                 var knownIssues = JsonSerializer.Deserialize<List<KnownIssue>>(File.ReadAllText(Get("known-issues")))!;
                 foreach (var line in Shrinker.Shrink(
-                             Shrinker.Find(variants, Get("id")), v => RunOne(v), l => knownIssues.Any(k => k.Matches(l, database)),
+                             Shrinker.Find(variants, Get("id")), v => RunOne(v), l => knownIssues.Any(k => k.Matches(l, database, kind.ToString(), worksOnEF10: null)),
                              options["--exclude"].ToList()))
                 {
                     output.WriteLine(JsonSerializer.Serialize(line));

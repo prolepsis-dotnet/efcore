@@ -16,7 +16,10 @@ public enum Category
     Fine,
 
     /// <summary>The right result isn't known, so it can't be judged.</summary>
-    LeftOut
+    LeftOut,
+
+    /// <summary>It took too long after the change. That can be the machine's fault, so it can't be judged either.</summary>
+    TooSlow
 }
 
 /// <summary>What one build did with every query, on one database and model.</summary>
@@ -24,7 +27,14 @@ public record RunResult(string Database, string Model, IReadOnlyList<RunLine> Li
 
 /// <summary>One query on the three builds.</summary>
 public record Compared(
-    string Database, string Model, RunLine Before, RunLine After, RunLine EF10, Outcome Outcome, Category Category, KnownIssue? KnownIssue);
+    string Database, string Model, RunLine Before, RunLine After, RunLine EF10, Outcome Outcome, Category Category, KnownIssue? KnownIssue)
+{
+    public bool WorksOnEF10
+        => EF10.Outcome is Outcome.Ok or Outcome.Unchecked;
+
+    public bool IsBecauseOf(KnownIssue issue, RunLine line)
+        => issue.Matches(line, Database, Model, WorksOnEF10);
+}
 
 /// <summary>Failures that probably have one cause.</summary>
 public record FailureGroup(Category Category, string Database, string Cause, IReadOnlyList<Compared> Items)
@@ -47,17 +57,24 @@ public static class Comparison
         EnsureSameQueries(before, after);
         EnsureSameQueries(before, ef10);
 
-        return before.Zip(after, ef10).SelectMany(
+        var compared = before.Zip(after, ef10).SelectMany(
             run => run.First.Lines.Zip(run.Second.Lines, run.Third.Lines).Select(
                 line =>
                 {
                     var (database, model) = (run.First.Database, run.First.Model);
                     var (b, a, e) = (Judge(line.First, line), Judge(line.Second, line), Judge(line.Third, line));
-                    var knownIssue = knownIssues.FirstOrDefault(k => k.Matches(line.Second, database));
-                    var category = GetCategory(line.First, line.Second, b, a, e, knownIssue);
-                    return new Compared(
-                        database, model, line.First, line.Second, line.Third, a, category, category == Category.Known ? knownIssue : null);
+                    var category = GetCategory(line.First, line.Second, b, a, e);
+                    var result = new Compared(database, model, line.First, line.Second, line.Third, a, category, KnownIssue: null);
+                    return category == Category.StillBroken && knownIssues.FirstOrDefault(k => result.IsBecauseOf(k, line.Second)) is { } issue
+                        ? result with { Category = Category.Known, KnownIssue = issue }
+                        : result;
                 })).ToList();
+
+        // When the change fixes some queries of a known issue, the others mean that the fix is incomplete. So they aren't known any more.
+        var fixedIssues = compared.Where(c => c.Category == Category.Fixed)
+            .Select(c => knownIssues.FirstOrDefault(k => c.IsBecauseOf(k, c.Before))?.Issue).ToHashSet();
+        return compared.Select(
+            c => c.Category == Category.Known && fixedIssues.Contains(c.KnownIssue!.Issue) ? c with { Category = Category.StillBroken } : c).ToList();
     }
 
     public static IReadOnlyList<FailureGroup> GroupFailures(IReadOnlyList<Compared> compared)
@@ -72,6 +89,11 @@ public static class Comparison
             .GroupBy(g => (g.Group.Category, g.Group.Database, g.Key), g => g.Group)
             .Select(g => g.First() with { Items = g.SelectMany(group => group.Items).ToList() }).ToList();
 
+    /// <summary>Whether any query behaves differently after the change. If not, the run says nothing about the change.</summary>
+    public static bool HasDifferences(IReadOnlyList<Compared> compared)
+        => compared.Any(
+            c => (c.Before.Outcome, c.Before.Result, c.Before.Error, c.Before.Sql) != (c.After.Outcome, c.After.Result, c.After.Error, c.After.Sql));
+
     // Without an expected result, EF Core 10 decides what is right. If it fails too, then a result that isn't the same as before is reported,
     // and one that is the same can't be judged.
     private static Outcome Judge(RunLine line, (RunLine Before, RunLine After, RunLine EF10) all)
@@ -82,9 +104,13 @@ public static class Comparison
             : line == all.Before ? Outcome.Ok
             : Outcome.Wrong;
 
-    private static Category GetCategory(
-        RunLine beforeLine, RunLine afterLine, Outcome before, Outcome after, Outcome ef10, KnownIssue? knownIssue)
+    private static Category GetCategory(RunLine beforeLine, RunLine afterLine, Outcome before, Outcome after, Outcome ef10)
     {
+        if (ErrorText.IsTimeout(afterLine.Error))
+        {
+            return Category.TooSlow;
+        }
+
         if (before == Outcome.NoExpected || after == Outcome.NoExpected)
         {
             return Category.LeftOut;
@@ -95,9 +121,11 @@ public static class Comparison
             return Category.NotSupported;
         }
 
-        return Severity(after) > Severity(before) ? Category.NewlyBroken
-            : Severity(after) > 0 ? knownIssue != null ? Category.Known : Category.StillBroken
-            : Severity(before) > 0 ? Category.Fixed
+        // A query that was too slow before the change can have worked. If it fails now, that must not go unnoticed.
+        var severityBefore = ErrorText.IsTimeout(beforeLine.Error) ? 0 : Severity(before);
+        return Severity(after) > severityBefore ? Category.NewlyBroken
+            : Severity(after) > 0 ? Category.StillBroken
+            : severityBefore > 0 ? Category.Fixed
             : beforeLine.Sql != afterLine.Sql ? Category.SqlChanged
             : Category.Fine;
     }

@@ -17,6 +17,10 @@ public record ReportData(
 
 public static class Report
 {
+    public const string NoDifference =
+        "The change makes no difference to any of these queries, so this run doesn't show whether it works. "
+        + "Check the two sources, the names of their switches, and that the starting query needs the code that changed.";
+
     private const int MaxResultLength = 600;
 
     public static string Write(ReportData data)
@@ -50,27 +54,27 @@ public static class Report
         Line($"| Not supported by any build | {Count(Category.NotSupported)} |");
         Line($"| Fine | {Count(Category.Fine)} |");
         Line($"| Left out, because the right result isn't known | {Count(Category.LeftOut)} |");
+        Line($"| Too slow to judge | {Count(Category.TooSlow)} |");
         Line(
             "| Judged by EF Core 10, not by the query on objects in memory | "
             + $"{data.Compared.Count(c => c.EF10.Outcome == Outcome.Unchecked)} |");
         Line();
 
-        var leftOut = Find(Category.LeftOut).MinBy(c => c.After.CSharp.Length);
-        if (data.Groups.Count == 0)
+        if (!Comparison.HasDifferences(data.Compared))
         {
-            Line(
-                leftOut == null
-                    ? "Nothing is newly or still broken."
-                    : $"Nothing is newly or still broken, but {Queries(Count(Category.LeftOut))} couldn't be judged. The smallest:");
+            Line($"**{NoDifference.Replace(", so", "**, so")}");
             Line();
-            if (leftOut != null)
-            {
-                Block("csharp", leftOut.After.CSharp);
-            }
         }
 
+        if (data.Groups.Count == 0)
+        {
+            WriteClean();
+        }
+
+        WriteStartingQuery();
         WriteGroups("Newly broken", Category.NewlyBroken);
         WriteGroups("Still broken", Category.StillBroken);
+        WriteTooSlow();
         WriteChangedSql();
         WriteKnownIssues();
         if (data.ListUnsupported && Count(Category.NotSupported) > 0)
@@ -84,6 +88,88 @@ public static class Report
         }
 
         return text.ToString().TrimEnd('\n') + "\n";
+
+        void WriteClean()
+        {
+            var (known, leftOut, tooSlow) = (Count(Category.Known), Count(Category.LeftOut), Count(Category.TooSlow));
+            var exceptions = new List<string>();
+            if (known > 0)
+            {
+                exceptions.Add(known == 1 ? "1 query matches a known issue" : $"{known} queries match known issues");
+            }
+
+            if (tooSlow > 0)
+            {
+                exceptions.Add($"{Queries(tooSlow)} {(tooSlow == 1 ? "was" : "were")} too slow to judge");
+            }
+
+            if (leftOut > 0)
+            {
+                exceptions.Add($"the right result of {Queries(leftOut)} isn't known");
+            }
+
+            var text = exceptions.Count == 0 ? "" : ", but " + string.Join(" and ", exceptions);
+            Line($"Nothing is newly or still broken{text}.{(leftOut > 0 ? " The smallest:" : "")}");
+            Line();
+            if (leftOut > 0)
+            {
+                Block("csharp", Find(Category.LeftOut).MinBy(c => c.After.CSharp.Length)!.After.CSharp);
+            }
+        }
+
+        // Without it, nobody would notice that the query of the bug itself doesn't work yet, when that isn't a failure for the tool.
+        void WriteStartingQuery()
+        {
+            var starting = data.Compared.Where(c => c.After.Mutations.Length == 0).ToList();
+            if (starting.Count == 0)
+            {
+                return;
+            }
+
+            Line("## Starting query");
+            Line();
+            Block("csharp", starting[0].After.CSharp);
+            Line("| On | Before | After | EF Core 10 |");
+            Line("|---|---|---|---|");
+            foreach (var query in starting)
+            {
+                Line($"| {query.Database}, {query.Model} | {Describe(query.Before)} | {Describe(query.After)} | {Describe(query.EF10)} |");
+            }
+
+            Line();
+
+            static string Describe(RunLine line)
+                => ErrorText.IsTimeout(line.Error) ? "too slow"
+                    : line.Outcome switch
+                    {
+                        Outcome.Ok => "works",
+                        Outcome.NotTranslated => "not translated",
+                        Outcome.Throws or Outcome.SqlError => "fails",
+                        Outcome.Wrong => "wrong result",
+                        _ => "runs, the right result isn't known"
+                    };
+        }
+
+        void WriteTooSlow()
+        {
+            var slow = Find(Category.TooSlow).OrderBy(c => c.After.CSharp.Length).DistinctBy(c => (c.Database, c.After.CSharp)).Take(5).ToList();
+            if (slow.Count == 0)
+            {
+                return;
+            }
+
+            Line("## Too slow to judge");
+            Line();
+            Line("They took too long, even alone. That can be the machine's fault, or the change made them slow. The smallest:");
+            Line();
+            foreach (var query in slow)
+            {
+                WriteQuery(query);
+                var when = ErrorText.IsTimeout(query.Before.Error) ? "before and after the change" : "after the change";
+                Line($"- Too slow {when}, on {query.Database}. The SQL is {(query.Before.Sql == query.After.Sql ? "the same" : "different")}.");
+                Line();
+            }
+        }
 
         void WriteGroups(string title, Category category)
         {
@@ -117,6 +203,16 @@ public static class Report
                 else
                 {
                     Line($"- Error: {OneLine(ErrorText.Shorten(smallest.After.Error), MaxResultLength)}");
+                }
+
+                if (ErrorText.IsTimeout(smallest.Before.Error))
+                {
+                    Line("- Before the change, it was too slow to tell whether it works.");
+                }
+
+                foreach (var issue in group.Items.Where(i => i.KnownIssue != null).Select(i => i.KnownIssue!.Issue).Distinct())
+                {
+                    Line($"- The change fixes other queries of {issue}, but not this one.");
                 }
 
                 Line();

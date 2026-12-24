@@ -17,6 +17,8 @@ dotnet run --project test/EFCore.QueryVariants/Tool -- --seed WhereEnum --before
   it: `"11.0.1;Microsoft.EntityFrameworkCore.Issue12345"`. That shows what a fix changes, if it can be switched off.
 - `--count` is the number of variants for each model and database. The default is 1000, which takes one to two minutes after building. Half of the
   variants only change what is in the starting query, and the others also add operators.
+- `--fixing 77` turns off the known issue with that number. Always use it when the change fixes a known issue: without it, a fix that does
+  nothing gives a clean report.
 - `--sqlite-only` skips SQL Server, and `--list-unsupported` lists the queries that no build can translate.
 
 SQL Server is used only if `QUERY_VARIANTS_SQLSERVER` is set to a connection string. The tool creates databases named `QueryVariants_...` and
@@ -33,7 +35,8 @@ The tool prints the path of `report.md`, in `artifacts/query-variants`. The JSON
 | Newly broken | It worked better before the change. Fix it. |
 | Still broken | It failed before the change too. If it has the same cause, the fix is incomplete. If not, it is another bug. |
 | SQL changed | The result is the same, but the SQL isn't. Check that the new SQL isn't worse. |
-| Known issues | Failures that match an entry in `known-issues.json`. |
+| Known issues | Failures that match an entry in `known-issues.json`. If the change fixes some queries of an issue, the others are still broken instead. |
+| Too slow to judge | They took too long after the change, even alone. Nothing is said about them. |
 
 "Works on EF Core 10" means that a failure is a regression in 11. Every query runs on EF Core 10.0.16 too.
 
@@ -41,7 +44,7 @@ Failures with the same cause are in one group, which shows one query. "Shrunk" m
 removed from it. Different groups can still have one cause.
 
 A query that takes longer than 10 seconds on SQL Server runs again on its own, with a limit of 60 seconds. For each model and build, that happens
-for at most 5 queries. The others are reported as they are.
+for at most 5 queries, after everything else is done. What is still too slow isn't judged, and it never counts as broken.
 
 What is a correct result? The tool runs the same query on objects in memory, where reading through a null reference gives null, as in SQL. The
 exceptions are judged by EF Core 10 instead, and the summary says how many there are:
@@ -82,8 +85,12 @@ New ways to change a query go in `Runner/Mutators.cs`. Three rules keep false al
 When a failure is a bug that is tracked somewhere, add it to `known-issues.json`. The error, C# and SQL are regular expressions, and all of them must
 match. Make them narrow: a wide one hides other bugs. A known issue never hides a query that is newly broken.
 
-A null matches anything. For a bug that gives a wrong result, use the error `^$`, so that the entry doesn't match queries that throw. Add an example to
-`Shipped_known_issues_match_their_bugs`, and when the bug is fixed in every build that you compare, remove its entry.
+- A null matches anything.
+- For a bug that gives a wrong result, use the error `^$`, so that the entry doesn't match queries that throw.
+- `Model` and `WorksOnEF10` make an entry narrower. Use `WorksOnEF10` whenever all queries of the bug agree on it.
+- An issue can have several entries, for example one for wrong results and one for errors.
+- Add an example to `Shipped_known_issues_match_their_bugs`, and a similar query with another bug that must not match.
+- When the bug is fixed in every build that you compare, remove its entries.
 
 ## What it can't find
 

@@ -17,6 +17,17 @@ public sealed class ExecutorTests : IDisposable
         => _connection.Dispose();
 
     [Fact]
+    public void Query_that_needs_apply_is_not_translated_on_sqlite()
+    {
+        var line = Run(
+            ModelKind.Plain,
+            tickets => tickets.SelectMany(t => t.Comments.OrderBy(c => c.Id).Take(1).Select(c => c.Length + t.Id), (t, i) => new Row<int, int>(t.Id, i)));
+
+        Assert.Contains("SQL APPLY", line.Error);
+        Assert.Equal(Outcome.NotTranslated, line.Outcome);
+    }
+
+    [Fact]
     public void Seeds_are_ok_on_11_0_1_except_the_known_bugs()
     {
         var executor = CreateExecutor(ModelKind.Plain);

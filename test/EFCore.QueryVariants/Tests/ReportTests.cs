@@ -61,6 +61,7 @@ public class ReportTests
             | Not supported by any build | 1 |
             | Fine | 1 |
             | Left out, because the right result isn't known | 1 |
+            | Too slow to judge | 0 |
             | Judged by EF Core 10, not by the query on objects in memory | 0 |
 
             ## Newly broken
@@ -175,7 +176,76 @@ public class ReportTests
 
         var report = Report.Write(new ReportData("S", "a", "b", 2, compared, [], [], ListUnsupported: false));
 
-        Assert.Contains("Nothing is newly or still broken, but 1 query couldn't be judged. The smallest:\n\n```csharp\ndb.Tickets.Any()\n```\n", report);
+        Assert.Contains("Nothing is newly or still broken, but the right result of 1 query isn't known. The smallest:\n\n```csharp\ndb.Tickets.Any()\n```\n", report);
+    }
+
+    [Fact]
+    public void Clean_report_says_what_it_leaves_out()
+    {
+        RunLine[] before =
+        [
+            Line("1", Outcome.Wrong, "db.Tickets.Any()"), Line("2", Outcome.Ok, "db.Tickets.First()"), Line("3", Outcome.Ok, "db.Tickets.Last()")
+        ];
+        RunLine[] after = [before[0], before[1] with { Outcome = Outcome.SqlError, Error = "Execution Timeout Expired" }, before[2]];
+        KnownIssue[] issues = [new("https://example.com/1", null, "Any", null, null)];
+        var compared = Comparison.Compare([Run(before)], [Run(after)], [Run(before)], issues);
+
+        var report = Report.Write(new ReportData("S", "a", "b", 3, compared, Comparison.GroupFailures(compared), [], ListUnsupported: false));
+
+        Assert.Contains("Nothing is newly or still broken, but 1 query matches a known issue and 1 query was too slow to judge.\n", report);
+        Assert.Contains("## Too slow to judge\n", report);
+        Assert.Contains("```csharp\ndb.Tickets.First()\n```\n\n- Id: `2`, model Plain\n- Too slow after the change, on sqlite. The SQL is the same.\n", report);
+    }
+
+    [Fact]
+    public void Known_issue_that_is_fixed_in_part_is_named()
+    {
+        RunLine[] before = [Line("1", Outcome.Wrong, "db.Tickets.Any()"), Line("2", Outcome.Wrong, "db.Tickets.Any()")];
+        RunLine[] after = [before[0] with { Outcome = Outcome.Ok }, before[1]];
+        KnownIssue[] issues = [new("https://example.com/1", null, "Any", null, null)];
+        var compared = Comparison.Compare([Run(before)], [Run(after)], [Run(before)], issues);
+
+        var report = Report.Write(new ReportData("S", "a", "b", 2, compared, Comparison.GroupFailures(compared), [], ListUnsupported: false));
+
+        Assert.Contains("- The change fixes other queries of https://example.com/1, but not this one.\n", report);
+    }
+
+    [Fact]
+    public void Starting_query_is_always_shown()
+    {
+        RunLine[] before = [Line("1", Outcome.NotTranslated, "db.Tickets", "No") with { Mutations = [] }, Line("2", Outcome.Ok, "db.Tickets.Any()")];
+        RunLine[] after = [before[0], before[1] with { Sql = "SELECT 2" }];
+        RunResult[] Runs(RunLine[] lines) => [Run(lines), new("sqlserver", "Plain", lines)];
+        var compared = Comparison.Compare(Runs(before), Runs(after), Runs(before), []);
+
+        var report = Report.Write(new ReportData("S", "a", "b", 2, compared, [], [], ListUnsupported: false));
+
+        Assert.Contains(
+            """
+            ## Starting query
+
+            ```csharp
+            db.Tickets
+            ```
+
+            | On | Before | After | EF Core 10 |
+            |---|---|---|---|
+            | sqlite, Plain | not translated | not translated | not translated |
+            | sqlserver, Plain | not translated | not translated | not translated |
+
+            """.ReplaceLineEndings("\n"), report);
+        Assert.DoesNotContain("no difference", report);
+    }
+
+    [Fact]
+    public void Change_that_makes_no_difference_is_reported()
+    {
+        RunLine[] lines = [Line("1", Outcome.Ok, "db.Tickets")];
+
+        var report = Report.Write(
+            new ReportData("S", "a", "b", 1, Comparison.Compare([Run(lines)], [Run(lines)], [Run(lines)], []), [], [], ListUnsupported: false));
+
+        Assert.Contains("**The change makes no difference to any of these queries**", report);
     }
 
     [Fact]

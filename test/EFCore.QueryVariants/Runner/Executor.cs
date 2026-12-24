@@ -115,7 +115,9 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
         => exception switch
         {
             SqlException or SqliteException => Outcome.SqlError,
-            InvalidOperationException e when e.Message.Contains("could not be translated") || e.Message.Contains("Translation of")
+            InvalidOperationException e when e.Message.Contains("could not be translated")
+                || e.Message.Contains("Translation of")
+                || e.Message.Contains("requires the SQL APPLY operation")
                 => Outcome.NotTranslated,
             _ => Outcome.Throws
         };
