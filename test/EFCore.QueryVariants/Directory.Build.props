@@ -1,0 +1,23 @@
+<Project>
+  <!--
+    This folder is cut off from the repo's build settings on purpose: the runner compiles against published EF Core packages, and nothing here
+    is shipped, signed, or part of the solution.
+  -->
+  <PropertyGroup>
+    <EFVersion Condition="'$(EFVersion)' == ''">11.0.1</EFVersion>
+    <OutputFolder>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..', 'artifacts', 'query-variants', 'build', '$(EFVersion)', '$(MSBuildProjectName)'))</OutputFolder>
+    <BaseOutputPath>$(OutputFolder)bin\</BaseOutputPath>
+    <BaseIntermediateOutputPath>$(OutputFolder)obj\</BaseIntermediateOutputPath>
+    <AssemblyName>EFCore.QueryVariants.$(MSBuildProjectName)</AssemblyName>
+    <RootNamespace>Microsoft.EntityFrameworkCore.QueryVariants</RootNamespace>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>14</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsPackable>false</IsPackable>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    <NuGetAudit>false</NuGetAudit>
+    <SuppressNETCoreSdkPreviewMessage>true</SuppressNETCoreSdkPreviewMessage>
+  </PropertyGroup>
+</Project>

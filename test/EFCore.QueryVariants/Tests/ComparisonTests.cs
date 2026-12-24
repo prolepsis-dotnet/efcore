@@ -1,0 +1,347 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+
+namespace Microsoft.EntityFrameworkCore.QueryVariants;
+
+public class ComparisonTests
+{
+    [Theory]
+    [InlineData(Outcome.NotTranslated, Outcome.NotTranslated, Outcome.NotTranslated, Category.NotSupported)]
+    [InlineData(Outcome.Ok, Outcome.NotTranslated, Outcome.Ok, Category.NewlyBroken)]
+    [InlineData(Outcome.Ok, Outcome.SqlError, Outcome.Ok, Category.NewlyBroken)]
+    [InlineData(Outcome.Throws, Outcome.Wrong, Outcome.Ok, Category.NewlyBroken)]
+    [InlineData(Outcome.NotTranslated, Outcome.Wrong, Outcome.NotTranslated, Category.NewlyBroken)]
+    [InlineData(Outcome.NotTranslated, Outcome.NotTranslated, Outcome.Ok, Category.StillBroken)]
+    [InlineData(Outcome.Wrong, Outcome.NotTranslated, Outcome.Ok, Category.StillBroken)]
+    [InlineData(Outcome.Wrong, Outcome.Wrong, Outcome.Wrong, Category.StillBroken)]
+    [InlineData(Outcome.Throws, Outcome.SqlError, Outcome.Ok, Category.StillBroken)]
+    [InlineData(Outcome.NotTranslated, Outcome.Ok, Outcome.Ok, Category.Fixed)]
+    [InlineData(Outcome.Ok, Outcome.Ok, Outcome.Wrong, Category.Fine)]
+    [InlineData(Outcome.NoExpected, Outcome.NoExpected, Outcome.NoExpected, Category.LeftOut)]
+    public void Category_follows_from_the_outcomes(Outcome before, Outcome after, Outcome ef10, Category expected)
+        => Assert.Equal(expected, Compare(Line(before), Line(after), Line(ef10)).Category);
+
+    [Fact]
+    public void Other_sql_with_the_same_result_is_reported()
+        => Assert.Equal(
+            Category.SqlChanged, Compare(Line(Outcome.Ok), Line(Outcome.Ok) with { Sql = "SELECT 2" }, Line(Outcome.Ok)).Category);
+
+    [Theory]
+    [InlineData("a", "a", "a", Category.Fine)]
+    [InlineData("a", "b", "a", Category.NewlyBroken)]
+    [InlineData("b", "a", "a", Category.Fixed)]
+    [InlineData("b", "b", "a", Category.StillBroken)]
+    [InlineData("a", "a", null, Category.LeftOut)]
+    public void Unchecked_result_is_compared_with_ef_core_10(string before, string after, string? ef10, Category expected)
+        => Assert.Equal(expected, Compare(Unchecked(before), Unchecked(after), Unchecked(ef10)).Category);
+
+    [Theory]
+    [InlineData(Outcome.NotTranslated)]
+    [InlineData(Outcome.Throws)]
+    [InlineData(Outcome.SqlError)]
+    public void Without_ef_core_10_a_new_failure_is_still_newly_broken(Outcome after)
+        => Assert.Equal(Category.NewlyBroken, Compare(Unchecked("a"), Line(after), Line(Outcome.NotTranslated)).Category);
+
+    [Fact]
+    public void Without_ef_core_10_a_changed_result_is_newly_broken()
+        => Assert.Equal(Category.NewlyBroken, Compare(Unchecked("a"), Unchecked("b"), Line(Outcome.NotTranslated)).Category);
+
+    [Fact]
+    public void Result_that_nothing_can_judge_is_left_out()
+        => Assert.Equal(Category.LeftOut, Compare(Line(Outcome.Throws), Unchecked("b"), Line(Outcome.NotTranslated)).Category);
+
+    [Fact]
+    public void Query_that_was_unchecked_and_now_fails_is_newly_broken()
+        => Assert.Equal(Category.NewlyBroken, Compare(Unchecked("a"), Line(Outcome.Throws), Unchecked("a")).Category);
+
+    [Theory]
+    [InlineData("could not", null, null, null, true)]
+    [InlineData("could not", @"\.Any\(", "SELECT 1", "sqlite", true)]
+    [InlineData("other", null, null, null, false)]
+    [InlineData("could not", @"\.All\(", null, null, false)]
+    [InlineData("could not", null, "SELECT 2", null, false)]
+    [InlineData("could not", null, null, "sqlserver", false)]
+    public void Known_issue_needs_every_pattern_to_match(string? error, string? csharp, string? sql, string? database, bool isKnown)
+    {
+        var line = Line(Outcome.NotTranslated) with { Error = "The expression could not be translated", CSharp = "db.Tickets.Any()" };
+
+        var compared = Compare(line, line, Line(Outcome.Ok), new KnownIssue("#1", error, csharp, sql, database));
+
+        Assert.Equal(isKnown ? Category.Known : Category.StillBroken, compared.Category);
+        Assert.Equal(isKnown ? "#1" : null, compared.KnownIssue?.Issue);
+    }
+
+    [Fact]
+    public void Known_issue_never_hides_a_newly_broken_query()
+        => Assert.Equal(
+            Category.NewlyBroken,
+            Compare(Line(Outcome.Ok), Line(Outcome.Wrong), Line(Outcome.Ok), new KnownIssue("#1", null, "Tickets", null, null)).Category);
+
+    [Fact]
+    public void Known_issue_that_the_change_fixes_only_in_part_is_still_broken()
+    {
+        KnownIssue[] all = [new("#1", "^$", "Half", null, null), new("#1", "Oops", "Half", null, null), new("#2", null, "Never", null, null)];
+        RunLine[] before =
+        [
+            Line(Outcome.Wrong) with { CSharp = "Half" }, Line(Outcome.Wrong) with { Id = "2", CSharp = "Half" },
+            Line(Outcome.Throws) with { Id = "3", CSharp = "Half", Error = "Oops" }, Line(Outcome.Wrong) with { Id = "4", CSharp = "Never" }
+        ];
+        RunLine[] after = [before[0] with { Outcome = Outcome.Ok }, before[1], before[2], before[3]];
+
+        var compared = Comparison.Compare([Run(before)], [Run(after)], [Run(before)], all);
+
+        Assert.Equal(
+            [(Category.Fixed, null), (Category.StillBroken, "#1"), (Category.StillBroken, "#1"), (Category.Known, "#2")],
+            compared.Select(c => (c.Category, c.KnownIssue?.Issue)));
+        Assert.Empty(KnownIssues.FindFixed(compared, all));
+    }
+
+    [Fact]
+    public void Known_issue_can_be_turned_off()
+    {
+        KnownIssue[] all = [new("https://a/issues/77", null, null, null, null), new("https://a/issues/177", null, null, null, null)];
+
+        Assert.Equal(["https://a/issues/177"], KnownIssues.Without(all, "77").Select(k => k.Issue));
+        Assert.Empty(KnownIssues.Without(all, "77,https://a/issues/177"));
+        Assert.Contains("'7'", Assert.Throws<ArgumentException>(() => KnownIssues.Without(all, "7")).Message);
+    }
+
+    [Theory]
+    [InlineData("Filtered", true, Outcome.Ok, true)]
+    [InlineData("^Filtered", true, Outcome.Unchecked, true)]
+    [InlineData("Plain", true, Outcome.Ok, false)]
+    [InlineData("Filtered", true, Outcome.Throws, false)]
+    [InlineData("Filtered", false, Outcome.Throws, true)]
+    [InlineData(null, false, Outcome.Ok, false)]
+    [InlineData(null, null, Outcome.Ok, true)]
+    public void Known_issue_can_need_a_model_and_an_outcome_on_ef_core_10(string? model, bool? worksOnEF10, Outcome ef10, bool isKnown)
+    {
+        var line = Line(Outcome.Throws) with { Error = "Oops" };
+        var issue = new KnownIssue("#1", null, null, null, null) { Model = model, WorksOnEF10 = worksOnEF10 };
+
+        var compared = Comparison.Compare(
+            [new("sqlite", "Filtered", [line])], [new("sqlite", "Filtered", [line])], [new("sqlite", "Filtered", [Line(ef10)])], [issue]).Single();
+
+        Assert.Equal(isKnown ? Category.Known : Category.StillBroken, compared.Category);
+    }
+
+    [Theory]
+    [InlineData(null, "Execution Timeout Expired", Category.TooSlow)]
+    [InlineData(null, "The process stopped responding", Category.TooSlow)]
+    [InlineData("The wait operation timed out", "The wait operation timed out", Category.TooSlow)]
+    [InlineData("The wait operation timed out", null, Category.Fine)]
+    [InlineData("The wait operation timed out", "Invalid column name", Category.NewlyBroken)]
+    public void Slow_query_is_not_broken(string? before, string? after, Category expected)
+    {
+        Assert.Equal(expected, Compare(Create(before), Create(after), Line(Outcome.Ok)).Category);
+
+        static RunLine Create(string? error) => Line(error == null ? Outcome.Ok : Outcome.SqlError) with { Error = error };
+    }
+
+    [Fact]
+    public void Known_issue_that_no_longer_fails_is_reported()
+    {
+        KnownIssue[] all =
+        [
+            new("#1", null, "Fixed", null, null), new("#2", null, "Half", null, null), new("#3", null, "Never", null, null),
+            new("#4", null, "Fixed", null, "sqlserver")
+        ];
+        RunLine[] before =
+        [
+            Line(Outcome.Wrong) with { CSharp = "Fixed" }, Line(Outcome.Wrong) with { Id = "2", CSharp = "Half" },
+            Line(Outcome.Wrong) with { Id = "3", CSharp = "Half" }, Line(Outcome.Ok) with { Id = "4", CSharp = "Never" }
+        ];
+        RunLine[] after = [before[0] with { Outcome = Outcome.Ok }, before[1] with { Outcome = Outcome.Ok }, before[2], before[3]];
+
+        var compared = Comparison.Compare([Run(before)], [Run(after)], [Run(before)], all);
+
+        Assert.Equal(["#1"], KnownIssues.FindFixed(compared, all).Select(k => k.Issue));
+    }
+
+    [Fact]
+    public void Different_variant_lists_are_an_error()
+    {
+        RunLine[] one = [Line(Outcome.Ok)];
+        RunLine[] two = [Line(Outcome.Ok), Line(Outcome.Ok) with { Id = "2" }];
+
+        Assert.Contains(
+            "didn't run the same queries",
+            Assert.Throws<InvalidOperationException>(() => Comparison.Compare([Run(one)], [Run(two)], [Run(one)], [])).Message);
+        Assert.Throws<InvalidOperationException>(() => Comparison.Compare([Run(one)], [Run(one)], [Run(two)], []));
+        Assert.Throws<InvalidOperationException>(() => Comparison.Compare([Run(one)], [], [Run(one)], []));
+    }
+
+    [Fact]
+    public void Failures_with_the_same_cause_are_one_group()
+    {
+        RunLine[] before = [.. Enumerable.Range(1, 6).Select(i => Line(Outcome.Ok) with { Id = $"{i}" })];
+        RunLine[] after =
+        [
+            before[0] with { Outcome = Outcome.Throws, Error = "No column 'a.b' in 12", CSharp = "longer query" },
+            before[1] with { Outcome = Outcome.Throws, Error = "No column 'c' in 3", CSharp = "query" },
+            before[2] with { Outcome = Outcome.Throws, Error = "Something else" },
+            before[3] with { Outcome = Outcome.Wrong, Mutations = ["where", "bool", "where"] },
+            before[4] with { Outcome = Outcome.Wrong, Mutations = ["bool", "where"] },
+            before[5]
+        ];
+
+        var groups = Comparison.GroupFailures(Comparison.Compare([Run(before)], [Run(after)], [Run(before)], []));
+
+        Assert.Equal(
+            [("No column '…' in N", 2, "2"), ("bool, where", 2, "4"), ("Something else", 1, "3")],
+            groups.Select(g => (g.Cause, g.Items.Count, g.Smallest.After.Id)));
+        Assert.All(groups, g => Assert.Equal(Category.NewlyBroken, g.Category));
+    }
+
+    [Fact]
+    public void Groups_that_shrink_to_the_same_query_are_merged()
+    {
+        RunLine[] ok = [.. Enumerable.Range(1, 3).Select(i => Line(Outcome.Ok) with { Id = $"{i}" })];
+        RunLine[] wrong = [.. ok.Select((l, i) => l with { Outcome = Outcome.Wrong, Mutations = [$"m{i}"] })];
+        var groups = Comparison.GroupFailures(Comparison.Compare([Run(ok)], [Run(wrong)], [Run(ok)], []));
+
+        var merged = Comparison.Merge(
+            [WithShrunk(groups[0], "a"), WithShrunk(groups[1], "b"), WithShrunk(groups[2], "a"), groups[0] with { Database = "sqlserver" }]);
+
+        Assert.Equal([("m0", 2), ("m1", 1), ("m0", 1)], merged.Select(g => (g.Cause, g.Items.Count)));
+
+        static FailureGroup WithShrunk(FailureGroup group, string csharp)
+            => group with { Shrunk = group.Smallest with { After = group.Smallest.After with { CSharp = csharp } } };
+    }
+
+    [Fact]
+    public void Shipped_known_issues_match_their_bugs()
+    {
+        var issues = KnownIssues.Load();
+
+        Assert.Equal(
+            "https://github.com/prolepsis-dotnet/efcore/issues/74",
+            Find(
+                "db.Tickets.GroupBy(t => 1).Select(g => new { A = g.Count(t => t.Id == 1 && t.Id == 2) })", "SELECT COUNT(NULL) AS [A]", "sqlserver",
+                "SqlException: Operand data type NULL is invalid for count operator."));
+        Assert.Equal(
+            "https://redirect.github.com/dotnet/efcore/issues/39801",
+            Find(
+                "db.Tickets.GroupBy(t => t.Channel).OrderBy(g => g.Key).Skip(9).Where(g => g.Count() == 1).Select(g => new { A = g.Count() })",
+                "WHERE COUNT(*) = 1", "sqlite", "SqliteException: SQLite Error 1: 'misuse of aggregate: COUNT()'."));
+        Assert.Equal(
+            "https://redirect.github.com/dotnet/efcore/issues/39759",
+            Find("db.Tickets.GroupBy(t => 1).Select(g => new { A = g.Select(t => t.Score).Distinct().Count() })", "COUNT(DISTINCT \"t\".\"Score\")", "sqlite"));
+        Assert.Equal(
+            "https://redirect.github.com/dotnet/efcore/issues/40117",
+            Find(
+                "db.Tickets.GroupBy(t => 1).Select(g => new { A = g.Where(t => t.Comments.Any()).Select(t => t.Title).Distinct().Count() })",
+                "SELECT COUNT([s].[value]) AS [A]\nFROM [Tickets] AS [t]\nOUTER APPLY (\n    SELECT DISTINCT (CASE", "sqlserver"));
+        Assert.Null(
+            Find("db.Tickets.GroupBy(t => 1).Select(g => new { A = g.Select(t => t.Score).Distinct().Count() })", "COUNT([s].[value])", "sqlserver"));
+        Assert.Equal(
+            "https://github.com/prolepsis-dotnet/efcore/issues/74",
+            Find(
+                "db.Tickets.GroupBy(t => 1).Select(g => new { A = g.Where(t => t.Id == 1 && t.Id == 2).Min(t => t.Id) })", "SELECT MIN(NULL) AS [A]", "sqlserver",
+                "SqlException: Operand data type NULL is invalid for min operator."));
+        Assert.Equal(
+            "https://github.com/prolepsis-dotnet/efcore/issues/77",
+            Find(
+                "db.Tickets.SelectMany(t1 => db.Comments.Where(c2 => c2.AuthorId == t1.OrderId), (t1, c) => new { A = t1, B = c })",
+                "SELECT 1\nFROM [Tickets] AS [t]\nINNER JOIN [Comments] AS [c] ON [t].[OrderId] = [c].[AuthorId]", "sqlserver"));
+        Assert.Equal(
+            "https://github.com/prolepsis-dotnet/efcore/issues/79",
+            Find(
+                "var p0 = Enumerable.Range(0, 2500);\ndb.Tickets.GroupBy(t => 1).Select(g => new { A = g.Count(t => p0.Contains(t.Id)) })",
+                "SELECT COUNT(CASE WHEN [t].[Id] IN (SELECT [p0].[value] FROM OPENJSON(@p0)", "sqlserver",
+                "SqlException: Cannot perform an aggregate function on an expression containing an aggregate or a subquery."));
+        Assert.Equal(
+            "https://redirect.github.com/dotnet/efcore/issues/24263",
+            Find(
+                "db.Tickets.Join(db.Comments, t => t.Id, c => c.TicketId, (t, c) => new { A = t, B = c }).Distinct().Select(r => new { A = r.A.Order.RegionId ?? -1 })",
+                "SELECT DISTINCT", "sqlite"));
+        Assert.Equal(
+            "https://redirect.github.com/dotnet/efcore/issues/30915",
+            Find(
+                "db.Tickets.SelectMany(t1 => t1.Order.Lines.Select(l3 => l3.Id).DefaultIfEmpty(), (t1, i) => new { A = t1, B = i })",
+                "LEFT JOIN", "sqlite",
+                "InvalidOperationException: Cannot read the Value property of a Nullable object that has no value. Check HasValue before reading Value."));
+        Assert.Equal(
+            "https://redirect.github.com/dotnet/efcore/issues/30915",
+            Find(
+                "db.Tickets.SelectMany(t => t.Comments.OrderBy(c => c.Id).Take(1).Select(c => c.Length).DefaultIfEmpty(), (t, i) => new { A = t, B = i }).Select(r => new { A = r.B }).Where(r1 => r1.A < 3)",
+                "SELECT 1\nLEFT JOIN", "sqlite"));
+        Assert.Equal(
+            "https://redirect.github.com/dotnet/efcore/issues/40032",
+            Find("db.Tickets.SelectMany(t1 => t1.Order.Lines.Select(l2 => 2).DefaultIfEmpty(), (t1, i) => new { A = t1, B = i })", "LEFT JOIN", "sqlite"));
+        Assert.Equal(
+            "https://redirect.github.com/dotnet/efcore/issues/39690",
+            Find(
+                "db.Tickets.GroupBy(t => t.Channel).Select(g => new { A = db.Lines.Count(), B = g.Count(t => t.Order.Status == Status.Shipped) })",
+                "SELECT COUNT(*)", "sqlite", model: "Filtered", worksOnEF10: true));
+        Assert.Equal(
+            "https://redirect.github.com/dotnet/efcore/issues/39690",
+            Find(
+                "db.Tickets.GroupBy(t => t.Channel).Select(g => new { A = db.Orders.Where(o7 => (int?)o7.Region.Id != 0).Max(o8 => o8.Discount), B = g.Count(t => t.Order.Status == Status.Shipped) })",
+                "", "sqlite", "InvalidOperationException: The LINQ expression 'DbSet<Order>() .Where(o => (int?)o.Region.Id != 0)' could not be translated.",
+                worksOnEF10: true));
+        Assert.Equal(
+            "https://redirect.github.com/dotnet/efcore/pull/39952",
+            Find(
+                "db.Tickets.Select(t => new { A = t, B = db.Comments.OrderByDescending(c => c.Id).FirstOrDefault(c => !(c.TicketId == t.Id)) }).Select(r => new { A = (int?)r.B.Length, B = r.B.AuthorId })",
+                "", "sqlite", "InvalidOperationException: Translating this query requires the SQL APPLY operation, which is not supported on SQLite.",
+                worksOnEF10: true));
+
+        Assert.Equal(
+            "https://github.com/prolepsis-dotnet/efcore/issues/77",
+            Find(
+                "db.Tickets.SelectMany(t1 => db.Orders.Where(o2 => o2.RegionId == t1.OrderId), (t1, o) => new { A = t1, B = o }).Distinct()",
+                "    ) AS [o0] ON [t].[OrderId] = [o0].[Id]\n    INNER JOIN (\n        SELECT 1\n    ) AS [o2] ON [o0].[Total] = [o2].[RegionId]\n) AS [s]",
+                "sqlserver"));
+        Assert.Equal(
+            "https://redirect.github.com/dotnet/efcore/issues/40032",
+            Find(
+                "db.Tickets.SelectMany(t1 => t1.Order.Lines.Select(l2 => l2.Quantity != 2 ? l2.OrderId : 2).DefaultIfEmpty(), (t1, i) => new { A = t1, B = i })",
+                "LEFT JOIN", "sqlite"));
+
+        // Close to a known issue, but not the same bug.
+        const string notLifted =
+            "db.Tickets.GroupBy(t => t.Channel).Select(g => new { A = db.Orders.Count(o1 => o1.Total > 2), B = g.Count(t => t.Comments.Any()), C = g.Count(t => t.Order.Status == Status.Shipped) })";
+        Assert.Null(
+            Find(notLifted, "", "sqlite", "InvalidOperationException: The LINQ expression 'e' could not be translated.", worksOnEF10: true));
+        Assert.Null(Find(notLifted, "SELECT COUNT(*)", "sqlite", worksOnEF10: true));
+        Assert.Null(
+            Find(
+                "db.Tickets.SelectMany(t1 => db.Skills.Where(s2 => s2.Rank == t1.AgentId), (t1, s) => new { A = t1, B = s })",
+                "INNER JOIN [Skills] AS [s] ON [t].[AgentId] = [s].[Rank]", "sqlserver"));
+        Assert.Null(
+            Find(
+                "db.Tickets.Select(t => t.Comments.Select(c => c.Length).Distinct().Count())", "SELECT COUNT(DISTINCT 1) OUTER APPLY (\n SELECT DISTINCT 1",
+                "sqlserver", "InvalidOperationException: Nullable object must have a value."));
+        Assert.Null(
+            Find(
+                "db.Tickets.SelectMany(t1 => db.Comments.Where(c2 => c2.AuthorId == t1.OrderId), (t1, c) => new { A = t1, B = c })",
+                "INNER JOIN [Comments] AS [c] ON [t].[OrderId] = [c].[AuthorId] OR ([t].[OrderId] IS NULL AND [c].[AuthorId] IS NULL)", "sqlserver"));
+        Assert.Null(Find("db.Tickets.Distinct().Select(t => new { A = t.Order.Total }).Select(r => new { A = r.A })", "SELECT DISTINCT", "sqlite"));
+        Assert.Null(
+            Find(
+                "db.Tickets.SelectMany(t1 => t1.Order.Lines.Select(l2 => l2.Id).DefaultIfEmpty(), (t1, i) => new { A = t1, B = i })", "LEFT JOIN", "sqlite",
+                worksOnEF10: true));
+        Assert.Null(Find("db.Tickets.GroupBy(t => t.Channel).Select(g => new { A = g.Count(t => db.Agents.Any()) })", "SELECT COUNT(*)", "sqlite"));
+
+        string? Find(string csharp, string sql, string database, string? error = null, string model = "Plain", bool worksOnEF10 = false)
+        {
+            var line = Line(error == null ? Outcome.Wrong : Outcome.SqlError) with { CSharp = csharp, Sql = sql, Error = error };
+            var ef10 = worksOnEF10 ? line with { Outcome = Outcome.Ok, Error = null } : line;
+            return Comparison.Compare(
+                [new(database, model, [line])], [new(database, model, [line])], [new(database, model, [ef10])], issues).Single().KnownIssue?.Issue;
+        }
+    }
+
+    private static Compared Compare(RunLine before, RunLine after, RunLine ef10, params KnownIssue[] knownIssues)
+        => Comparison.Compare([Run([before])], [Run([after])], [Run([ef10])], knownIssues).Single();
+
+    private static RunResult Run(RunLine[] lines, string database = "sqlite")
+        => new(database, "Plain", lines);
+
+    private static RunLine Line(Outcome outcome)
+        => new("1", [], "db.Tickets", outcome, Result: "a", Expected: "a", Sql: "SELECT 1");
+
+    private static RunLine Unchecked(string? result)
+        => result == null ? Line(Outcome.Throws) : new("1", [], "db.Tickets", Outcome.Unchecked, Result: result, Sql: "SELECT 1");
+}

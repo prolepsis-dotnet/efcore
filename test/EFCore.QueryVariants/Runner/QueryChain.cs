@@ -1,0 +1,492 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+
+using System.Linq.Expressions;
+
+namespace Microsoft.EntityFrameworkCore.QueryVariants;
+
+/// <summary>
+///     One LINQ operator. The arguments are the ones after the source. Joins don't have their last argument, because the result is always a row
+///     with the outer and the inner element. A <c>GroupJoin</c> is one step together with the <c>SelectMany</c> and <c>DefaultIfEmpty</c> that
+///     make it a left join.
+/// </summary>
+public record Step(string Method, IReadOnlyList<Expression> Arguments)
+{
+    /// <summary>The lambda on the elements, when there is only one.</summary>
+    public LambdaExpression? Lambda
+        => Arguments is [LambdaExpression lambda] ? lambda : null;
+
+    public bool IsOrdering
+        => Method is "OrderBy" or "OrderByDescending" or "ThenBy" or "ThenByDescending";
+
+    /// <summary>The arguments are the inner source, and the keys of the outer and the inner element.</summary>
+    public bool IsKeyJoin
+        => Method is "Join" or "LeftJoin" or "GroupJoin";
+
+    /// <summary>The type of what is joined to each element.</summary>
+    public Type? InnerType
+        => IsKeyJoin ? Expressions.Element(Arguments[0])
+            : Method == "SelectMany" ? Expressions.Element(Lambda!.Body)
+            : null;
+
+    /// <summary>Whether an element without a match gives a row too. A missing value is 0, but a missing entity is null.</summary>
+    public bool IsLeftJoin
+        => Method is "LeftJoin" or "GroupJoin" || Method == "SelectMany" && Lambda!.Body is MethodCallExpression { Method.Name: "DefaultIfEmpty" };
+
+    public Type GetResultType(Type element)
+        => Method switch
+        {
+            "Select" => Lambda!.ReturnType,
+            "GroupBy" => typeof(IGrouping<,>).MakeGenericType(Lambda!.ReturnType, element),
+            _ when InnerType is { } inner => GetRowDefinition(inner).MakeGenericType(element, inner),
+            _ => element
+        };
+
+    private Type GetRowDefinition(Type inner)
+        => IsLeftJoin && HelpDesk.IsEntity(inner) ? typeof(OptionalRow<,>) : typeof(Row<,>);
+}
+
+/// <summary>
+///     A query as a list of operators on the tickets. It is never changed: the methods that change something return a new chain, or null when
+///     the result wouldn't be a valid query.
+/// </summary>
+public class QueryChain
+{
+    private static readonly string[] SupportedMethods =
+    [
+        "Where", "Select", "GroupBy", "OrderBy", "OrderByDescending", "ThenBy", "ThenByDescending", "Skip", "Take", "Distinct", "SelectMany",
+        "Join", "LeftJoin", "GroupJoin"
+    ];
+
+    private QueryChain(ParameterExpression root, IReadOnlyList<Step> steps)
+    {
+        Root = root;
+        Steps = steps;
+
+        // The type of the elements before each step, and after the last one.
+        var types = new List<Type> { typeof(Ticket) };
+        foreach (var step in steps)
+        {
+            types.Add(step.GetResultType(types[^1]));
+        }
+
+        ElementTypes = types;
+    }
+
+    public ParameterExpression Root { get; }
+    public IReadOnlyList<Step> Steps { get; }
+    public IReadOnlyList<Type> ElementTypes { get; }
+
+    public static QueryChain Parse(Expression body)
+    {
+        body = Seeds.NameRowMembers(body);
+        var steps = new List<Step>();
+        while (body is not ParameterExpression)
+        {
+            if (body is not MethodCallExpression { Method: var method } call
+                || method.DeclaringType != typeof(Queryable)
+                || !SupportedMethods.Contains(method.Name))
+            {
+                throw Refuse(body);
+            }
+
+            var arguments = call.Arguments.Skip(1).Select(a => a is UnaryExpression { NodeType: ExpressionType.Quote } q ? q.Operand : a).ToList();
+            var isFlattened = false;
+            var isJoin = method.Name is "SelectMany" or "Join" or "LeftJoin";
+            if (isJoin && IsRow(arguments[^1], out isFlattened) && !isFlattened)
+            {
+                steps.Insert(0, new Step(method.Name, arguments[..^1]));
+            }
+            else if (isJoin
+                     && isFlattened
+                     && call.Arguments[0] is MethodCallExpression { Method.Name: "GroupJoin" } groupJoin
+                     && arguments[0] is LambdaExpression { Body: MethodCallExpression { Method.Name: "DefaultIfEmpty", Arguments: [MemberExpression { Member.Name: "B" }] } })
+            {
+                call = groupJoin;
+                steps.Insert(0, new Step("GroupJoin", groupJoin.Arguments.Skip(1).Take(3).Select(Unquote).ToList()));
+            }
+            else if (!isJoin && method.Name != "GroupJoin" && arguments.Count <= 1)
+            {
+                steps.Insert(0, new Step(method.Name, arguments));
+            }
+            else
+            {
+                throw Refuse(body);
+            }
+
+            body = call.Arguments[0];
+        }
+
+        return Create((ParameterExpression)body, steps)
+            ?? throw new ArgumentException(
+                "Can't vary the query. Either it pages without an ordering that is unique, or it reads a value of an optional entity without a cast "
+                + "to a type with null.");
+
+        static Expression Unquote(Expression argument)
+            => argument is UnaryExpression { NodeType: ExpressionType.Quote } quote ? quote.Operand : argument;
+
+        static NotSupportedException Refuse(Expression query)
+            => new(
+                $"Can't vary '{(query as MethodCallExpression)?.Method.Name ?? query.ToString()}'. A starting query can use these operators: "
+                + $"{string.Join(", ", SupportedMethods)}. They have one argument at most, except for joins. The result of a join must be "
+                + "new Row<…>(outer, inner), and GroupJoin must be followed by SelectMany(x => x.B.DefaultIfEmpty(), (x, i) => new Row<…>(x.A, i)).");
+
+        // (a, b) => new Row(a, b), or (x, b) => new Row(x.A, b)
+        static bool IsRow(Expression argument, out bool isFlattened)
+        {
+            isFlattened = false;
+            if (argument is not LambdaExpression { Parameters: [var outer, var inner], Body: NewExpression { Arguments: [var first, var second] } row }
+                || !typeof(IRow).IsAssignableFrom(row.Type)
+                || second != inner)
+            {
+                return false;
+            }
+
+            isFlattened = first is MemberExpression { Member.Name: "A" } member && member.Expression == outer;
+            return isFlattened || first == outer;
+        }
+    }
+
+    public Expression ToExpression()
+    {
+        Expression query = Root;
+        for (var i = 0; i < Steps.Count; i++)
+        {
+            var (step, type) = (Steps[i], ElementTypes[i]);
+            if (step.InnerType is { } inner)
+            {
+                query = AddJoin(query, step, type, inner);
+                continue;
+            }
+
+            Type[] types = step.Method is "Select" or "GroupBy" || step.IsOrdering ? [type, step.Lambda!.ReturnType] : [type];
+            query = Expression.Call(typeof(Queryable), step.Method, types, [query, .. step.Arguments]);
+        }
+
+        return query;
+    }
+
+    private static Expression AddJoin(Expression query, Step step, Type type, Type inner)
+    {
+        var outerName = ((LambdaExpression)step.Arguments[^(step.IsKeyJoin ? 2 : 1)]).Parameters[0].Name!;
+        var innerName = step.IsKeyJoin ? ((LambdaExpression)step.Arguments[2]).Parameters[0].Name! : inner.Name[..1].ToLowerInvariant();
+        innerName = innerName == outerName ? innerName + "0" : innerName;
+        var resultType = step.GetResultType(type);
+        if (!step.IsKeyJoin)
+        {
+            // Without its type, the lambda would return a list, which doesn't fit.
+            var collection = Expression.Lambda(
+                typeof(Func<,>).MakeGenericType(type, typeof(IEnumerable<>).MakeGenericType(inner)), step.Lambda!.Body, step.Lambda.Parameters);
+            return Expression.Call(typeof(Queryable), "SelectMany", [type, inner, resultType], query, collection, Result(type, outerName));
+        }
+
+        var key = ((LambdaExpression)step.Arguments[1]).ReturnType;
+        if (step.Method != "GroupJoin")
+        {
+            return Expression.Call(typeof(Queryable), step.Method, [type, inner, key, resultType], [query, .. step.Arguments, Result(type, outerName)]);
+        }
+
+        var (outer, matches) = (Expression.Parameter(type, outerName),
+            Expression.Parameter(typeof(IEnumerable<>).MakeGenericType(inner), "matches"));
+        var grouped = Expression.Lambda(Seeds.NewRow([outer, matches]), outer, matches);
+        var group = Expression.Parameter(grouped.ReturnType, "x");
+        return Expression.Call(
+            typeof(Queryable), "SelectMany", [group.Type, inner, resultType],
+            Expression.Call(typeof(Queryable), "GroupJoin", [type, inner, key, group.Type], [query, .. step.Arguments, grouped]),
+            Expression.Lambda(Expression.Call(typeof(Enumerable), "DefaultIfEmpty", [inner], Expression.Property(group, "B")), group),
+            Result(group.Type, "x"));
+
+        LambdaExpression Result(Type first, string name)
+        {
+            var (a, b) = (Expression.Parameter(first, name), Expression.Parameter(inner, innerName));
+            return Expression.Lambda(Seeds.NewRow(resultType, [first == type ? a : Expression.Property(a, "A"), b]), a, b);
+        }
+    }
+
+    public QueryChain? With(int index, Step step)
+        => Create(Root, [.. Steps.Take(index), step, .. Steps.Skip(index + 1)]);
+
+    /// <summary>Replaces one node, wherever it is.</summary>
+    public QueryChain? Replace(Expression node, Expression replacement)
+        => Create(
+            Root, Steps.Select(s => s with { Arguments = s.Arguments.Select(a => new NodeReplacer(node, replacement).Visit(a)!).ToList() }).ToList());
+
+    public QueryChain? Insert(int index, params IReadOnlyList<Step> steps)
+        => Create(Root, [.. Steps.Take(index), .. steps, .. Steps.Skip(index)]);
+
+    public QueryChain? Add(params IReadOnlyList<Step> steps)
+        => Insert(Steps.Count, steps);
+
+    /// <summary>Only the first steps.</summary>
+    public QueryChain? First(int count)
+        => Create(Root, [.. Steps.Take(count)]);
+
+    public QueryChain? Without(int index)
+        => Create(Root, [.. Steps.Take(index), .. Steps.Skip(index + 1)]);
+
+    private static QueryChain? Create(ParameterExpression root, List<Step> steps)
+    {
+        try
+        {
+            // Changing a step can change the type of what later steps work on, so their lambdas are rewritten for the new type.
+            var type = typeof(Ticket);
+            for (var i = 0; i < steps.Count; i++)
+            {
+                var outer = steps[i].IsKeyJoin ? 1 : 0;
+                if (steps[i].Arguments.ElementAtOrDefault(outer) is LambdaExpression lambda && lambda.Parameters[0].Type != type)
+                {
+                    var arguments = steps[i].Arguments.ToList();
+                    arguments[outer] = Retyper.Retype(lambda, type);
+                    steps[i] = steps[i] with { Arguments = arguments };
+                }
+
+                type = steps[i].GetResultType(type);
+            }
+
+            var chain = new QueryChain(root, steps);
+            chain.ToExpression();
+            return chain.FindKeys(steps.Count) != null && !OptionalReadFinder.FindsAny(steps) ? chain : null;
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+        {
+            // Expression factory methods throw these when types don't fit together.
+            return null;
+        }
+    }
+
+    /// <summary>
+    ///     The values that together identify an element before step <paramref name="index" />. Paging needs an ordering on all values of one of
+    ///     these keys: without that, a database is free to return other rows than LINQ to Objects.
+    /// </summary>
+    public IEnumerable<IReadOnlyList<Expression>> GetKeys(int index, ParameterExpression element)
+        => FindKeys(index)!.Select(
+            key => (IReadOnlyList<Expression>)key.Select(
+                path =>
+                {
+                    var value = path.Split('.').Aggregate((Expression)element, Expression.Property);
+                    return value is MemberExpression { Expression: { } instance } && Expressions.IsOptional(instance) ? Expressions.MakeNullable(value) : value;
+                }).ToList());
+
+    // Keys are paths, such as A.Id. The result is null when there is paging without an ordering on a key.
+    private List<string[]>? FindKeys(int count)
+    {
+        List<string[]> keys = [[nameof(Ticket.Id)]];
+        var isOrdered = false;
+        var orderedBy = new HashSet<string?>();
+        foreach (var step in Steps.Take(count))
+        {
+            var element = step.Lambda?.Parameters[0];
+            switch (step.Method)
+            {
+                case "OrderBy" or "OrderByDescending":
+                    orderedBy = [GetPath(step.Lambda!.Body, element!)];
+                    isOrdered = keys.Any(k => k.All(orderedBy.Contains));
+                    break;
+                case "ThenBy" or "ThenByDescending":
+                    orderedBy.Add(GetPath(step.Lambda!.Body, element!));
+                    isOrdered |= keys.Any(k => k.All(orderedBy.Contains));
+                    break;
+                case "Skip" or "Take" when !isOrdered:
+                    return null;
+                case "Distinct":
+                    isOrdered = false;
+                    break;
+                case "GroupBy":
+                    isOrdered = false;
+                    keys = [step.Lambda!.Body is NewExpression { Members: { } names } ? names.Select(n => $"Key.{n.Name}").ToArray() : ["Key"]];
+                    break;
+                case "Select":
+                    keys = step.Lambda!.Body is NewExpression { Members: { } members } row
+                        ? keys.Select(k => k.Select(p => Project(p, row.Arguments, members, element!)).ToArray()).Where(k => !k.Contains(null))
+                            .Select(k => k.OfType<string>().ToArray()).ToList()
+                        : [];
+                    break;
+                case var _ when step.InnerType is { } inner:
+                    isOrdered = false;
+                    keys = HelpDesk.IsEntity(inner) ? keys.Select(k => (string[])[.. k.Select(p => "A." + p), "B.Id"]).ToList() : [];
+                    break;
+            }
+        }
+
+        return keys;
+
+        static string? Project(
+            string path, IReadOnlyList<Expression> values, IReadOnlyList<System.Reflection.MemberInfo> members, ParameterExpression element)
+        {
+            for (var i = 0; i < values.Count; i++)
+            {
+                if (GetPath(values[i], element) is { } value)
+                {
+                    if (value == path)
+                    {
+                        return members[i].Name;
+                    }
+
+                    if (value == "" || path.StartsWith(value + "."))
+                    {
+                        return members[i].Name + "." + path[(value == "" ? 0 : value.Length + 1)..];
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        static string? GetPath(Expression value, ParameterExpression element)
+            => value == element ? ""
+                : value is UnaryExpression { NodeType: ExpressionType.Convert } convert && Nullable.GetUnderlyingType(convert.Type) == convert.Operand.Type
+                    ? GetPath(convert.Operand, element)
+                : value is MemberExpression { Expression: { } instance } member && GetPath(instance, element) is { } path
+                    ? path == "" ? member.Member.Name : path + "." + member.Member.Name
+                : null;
+    }
+
+    /// <summary>Rewrites a lambda for elements of another type.</summary>
+    private sealed class Retyper(ParameterExpression oldParameter, ParameterExpression newParameter) : ExpressionVisitor
+    {
+        public static LambdaExpression Retype(LambdaExpression lambda, Type type)
+        {
+            var parameter = Expression.Parameter(type, lambda.Parameters[0].Name);
+            return Expression.Lambda(new Retyper(lambda.Parameters[0], parameter).Visit(lambda.Body), parameter);
+        }
+
+        protected override Expression VisitParameter(ParameterExpression node)
+            => node == oldParameter ? newParameter : node;
+
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            var instance = Visit(node.Expression);
+            if (instance == null || instance.Type == node.Expression!.Type)
+            {
+                return node.Update(instance);
+            }
+
+            if (node.Member.Name == "A" && instance.Type == node.Type && !Expressions.IsScalar(node.Type))
+            {
+                // The join that made the row is gone, and this is its outer element.
+                return instance;
+            }
+
+            if (instance is MemberExpression { Member.Name: nameof(IGrouping<,>.Key) } && !typeof(IRow).IsAssignableFrom(instance.Type))
+            {
+                // A composite key became a simple one.
+                return instance;
+            }
+
+            while (instance.Type.GetProperty(node.Member.Name) == null && typeof(IRow).IsAssignableFrom(instance.Type))
+            {
+                // There is a new join, and what was the element is now the outer element of a row.
+                instance = Expression.Property(instance, "A");
+            }
+
+            var member = Expression.Property(instance, node.Member.Name);
+            return node.Member.Name == nameof(IGrouping<,>.Key)
+                && typeof(IRow).IsAssignableFrom(member.Type)
+                && !typeof(IRow).IsAssignableFrom(node.Type)
+                    ? Expression.Property(member, "A")
+                    : member;
+        }
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            if (node is not { Object: null, Method.IsGenericMethod: true, Arguments: [var oldSource, ..] }
+                || (node.Method.DeclaringType != typeof(Enumerable) && node.Method.DeclaringType != typeof(Queryable))
+                || Visit(oldSource) is var source && Expressions.Element(source) == Expressions.Element(oldSource))
+            {
+                return base.VisitMethodCall(node);
+            }
+
+            // An operator on a group, whose elements have another type now.
+            var type = Expressions.Element(source);
+            var lambda = node.Arguments.Count == 2 && node.Arguments[1] is LambdaExpression old ? Retype((LambdaExpression)Visit(old), type) : null;
+            return Expression.Call(
+                node.Method.DeclaringType, node.Method.Name,
+                node.Method.GetGenericArguments().Length == 2 ? [type, lambda!.ReturnType] : [type],
+                lambda == null ? [source, .. node.Arguments.Skip(1).Select(Visit)!] : [source, lambda]);
+        }
+
+        protected override Expression VisitNew(NewExpression node)
+            => typeof(IRow).IsAssignableFrom(node.Type) ? Seeds.NewRow(Visit(node.Arguments)) : base.VisitNew(node);
+
+        protected override Expression VisitBinary(BinaryExpression node)
+            => Expression.MakeBinary(node.NodeType, Visit(node.Left), Visit(node.Right), node.IsLiftedToNull, node.Method);
+
+        protected override Expression VisitUnary(UnaryExpression node)
+            => Expression.MakeUnary(node.NodeType, Visit(node.Operand), node.Type, node.Method);
+    }
+
+    /// <summary>
+    ///     Finds values that can't be null in C#, are read through something that can be missing, and aren't cast to a type with null. EF Core
+    ///     throws for those by design. Tests for equality are fine, because null is not equal to a value.
+    /// </summary>
+    private sealed class OptionalReadFinder : ExpressionVisitor
+    {
+        private bool _found;
+
+        public static bool FindsAny(IEnumerable<Step> steps)
+        {
+            var finder = new OptionalReadFinder();
+            foreach (var argument in steps.SelectMany(s => s.Arguments))
+            {
+                finder.Visit(argument);
+            }
+
+            return finder._found;
+        }
+
+        private static bool IsOptionalRead(Expression node)
+            => node is MemberExpression { Expression: { } instance }
+                && node.Type.IsValueType
+                && Nullable.GetUnderlyingType(node.Type) == null
+                && Expressions.IsOptional(instance);
+
+        // Goes on with what the value is read from.
+        private Expression Skip(Expression node)
+        {
+            var value = node;
+            while (value is UnaryExpression { NodeType: ExpressionType.Convert } convert)
+            {
+                value = convert.Operand;
+            }
+
+            Visit(IsOptionalRead(value) ? ((MemberExpression)value).Expression : value);
+            return node;
+        }
+
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            _found |= IsOptionalRead(node);
+            return base.VisitMember(node);
+        }
+
+        protected override Expression VisitUnary(UnaryExpression node)
+            => node.NodeType == ExpressionType.Convert && Nullable.GetUnderlyingType(node.Type) != null ? Skip(node) : base.VisitUnary(node);
+
+        protected override Expression VisitBinary(BinaryExpression node)
+        {
+            if (node.NodeType is not (ExpressionType.Equal or ExpressionType.NotEqual))
+            {
+                return base.VisitBinary(node);
+            }
+
+            Skip(node.Left);
+            Skip(node.Right);
+            return node;
+        }
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            if (node.Method.Name is not ("Contains" or "Equals"))
+            {
+                return base.VisitMethodCall(node);
+            }
+
+            foreach (var value in node.Arguments.Prepend(node.Object).OfType<Expression>())
+            {
+                Skip(value);
+            }
+
+            return node;
+        }
+    }
+}

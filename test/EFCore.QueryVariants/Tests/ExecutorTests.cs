@@ -1,0 +1,222 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+
+using System.Linq.Expressions;
+using Microsoft.Data.Sqlite;
+
+namespace Microsoft.EntityFrameworkCore.QueryVariants;
+
+public sealed class ExecutorTests : IDisposable
+{
+    private readonly SqliteConnection _connection = new("Data Source=:memory:");
+
+    public ExecutorTests()
+        => _connection.Open();
+
+    public void Dispose()
+        => _connection.Dispose();
+
+    [Fact]
+    public void Query_that_needs_apply_is_not_translated_on_sqlite()
+    {
+        var line = Run(
+            ModelKind.Plain,
+            tickets => tickets.SelectMany(t => t.Comments.OrderBy(c => c.Id).Take(1).Select(c => c.Length + t.Id), (t, i) => new Row<int, int>(t.Id, i)));
+
+        Assert.Contains("SQL APPLY", line.Error);
+        Assert.Equal(Outcome.NotTranslated, line.Outcome);
+    }
+
+    [Fact]
+    public void Seeds_are_ok_on_11_0_1_except_the_known_bugs()
+    {
+        var executor = CreateExecutor(ModelKind.Plain);
+
+        Assert.All(
+            Seeds.All,
+            seed => Assert.Equal(
+                seed.Key switch
+                {
+                    "Issue40074" => Outcome.NotTranslated,
+                    // Its issue is only partly fixed. There is still an error when the collection is empty.
+                    "DefaultIfEmptyValues" => Outcome.Throws,
+                    _ => Outcome.Ok
+                },
+                executor.Run(new Variant(seed.Key, [], seed.Value.Body, seed.Value.Parameters[0])).Outcome));
+    }
+
+    [Fact]
+    public void Wrong_rows_are_wrong()
+    {
+        // Our issue 73.
+        var line = Run(ModelKind.Plain, tickets => tickets.Where(t => t.Channel == Channel.Web && t.Channel.Equals(Channel.Web)));
+
+        Assert.Equal(Outcome.Wrong, line.Outcome);
+        Assert.Equal("", line.Result);
+        Assert.StartsWith("Ticket#1 Ticket#11", line.Expected);
+        Assert.Contains("WHERE 0", line.Sql);
+        Assert.Null(line.Error);
+    }
+
+    [Fact]
+    public void Filters_are_expected()
+        => Assert.Equal(
+            Outcome.Ok, Run(ModelKind.Filtered, tickets => tickets.Where(t => t.Order == null && t.Comments.Any())).Outcome);
+
+    [Fact]
+    public void Database_error_is_an_sql_error()
+    {
+        var line = Run(ModelKind.Plain, tickets => tickets.Select(t => new Row<int>(t.Id)), dropTables: true);
+
+        Assert.Equal(Outcome.SqlError, line.Outcome);
+        Assert.Contains("no such table", line.Error);
+    }
+
+    [Fact]
+    public void Query_that_fails_in_memory_runs_unchecked()
+    {
+        // Title can be null.
+        var line = Run(ModelKind.Plain, tickets => tickets.Where(t => t.Title!.Length > 0));
+
+        Assert.Equal(Outcome.Unchecked, line.Outcome);
+        Assert.Contains("Ticket#", line.Result);
+    }
+
+    [Fact]
+    public void Query_that_fails_in_memory_and_in_ef_core_shows_the_failure()
+    {
+        var line = Run(ModelKind.Plain, tickets => tickets.Where(t => t.Title!.Length > 0), dropTables: true);
+
+        Assert.Equal(Outcome.SqlError, line.Outcome);
+        Assert.Contains("no such table", line.Error);
+    }
+
+    [Fact]
+    public void Required_filtered_navigation_is_unchecked()
+    {
+        var line = Run(ModelKind.RequiredFiltered, tickets => tickets.Where(t => t.Agent.Level < 3));
+
+        Assert.Equal(Outcome.Unchecked, line.Outcome);
+        Assert.Contains("Ticket#", line.Result);
+    }
+
+    [Fact]
+    public void Required_filtered_model_is_checked_when_the_navigation_is_not_used()
+        => Assert.Equal(Outcome.Ok, Run(ModelKind.RequiredFiltered, tickets => tickets.Where(t => t.Priority > 1)).Outcome);
+
+    [Fact]
+    public void Groups_can_be_the_result()
+    {
+        var line = Run(ModelKind.Plain, tickets => tickets.Where(t => t.Id < 4).GroupBy(t => t.IsOpen));
+
+        Assert.Equal((Outcome.Ok, null), (line.Outcome, line.Error));
+        Assert.Matches(@"^(\w+: \[(Ticket#\d ?)+\] ?)+$", line.Result);
+    }
+
+    [Fact]
+    public void Ordering_by_a_navigation_is_checked()
+        => Assert.Equal(Outcome.Ok, Run(ModelKind.Plain, tickets => tickets.OrderBy(t => t.Order!.Total).ThenByDescending(t => t.Id)).Outcome);
+
+    [Theory, InlineData("LeftJoinOrders"), InlineData("GroupJoinComments"), InlineData("SelectManyDefaultIfEmpty")]
+    public void Optional_side_without_a_match(string seed)
+    {
+        // The seed's join, followed by values of the side that can be missing.
+        var chain = QueryChain.Parse(Seeds.All[seed].Body);
+        var row = Expression.Parameter(chain.ElementTypes[1], "r");
+        var side = Expression.Property(row, "B");
+        var id = Expression.Property(side, "Id");
+        var selector = Seeds.NewRow(
+        [
+            Expression.Property(Expression.Property(row, "A"), "Id"), Expression.Convert(id, typeof(int?)),
+            Expression.Equal(side, Expression.Constant(null, side.Type)), Expression.NotEqual(id, Expression.Constant(3))
+        ]);
+        chain = chain.Without(1)!.Add(new Step("Select", [Expression.Lambda(selector, row)]))!;
+
+        var line = CreateExecutor(ModelKind.Plain).Run(new Variant("id", [], chain.ToExpression(), chain.Root));
+
+        Assert.Equal((Outcome.Ok, null), (line.Outcome, line.Error));
+        Assert.Contains("{4, null, True, True}", line.Result);
+    }
+
+    [Fact]
+    public void Default_of_a_value_is_zero_and_of_a_nullable_value_null()
+    {
+        using var database = new TestDatabase();
+        var values = database.Run(
+            tickets => tickets.SelectMany(t => t.Comments.Select(c => c.Length).DefaultIfEmpty(), (t, i) => new Row<Ticket, int>(t, i)));
+        var nullable = database.Run(
+            tickets => tickets.SelectMany(t => t.Comments.Select(c => c.AuthorId).DefaultIfEmpty(), (t, i) => new Row<Ticket, int?>(t, i)));
+
+        Assert.Equal((Outcome.Ok, null), (values.Outcome, values.Error));
+        Assert.Contains("{Ticket#4, 0}", values.Result);
+        Assert.Equal((Outcome.Ok, null), (nullable.Outcome, nullable.Error));
+        Assert.Contains("{Ticket#4, null}", nullable.Result);
+    }
+
+    [Fact]
+    public void Rows_with_entities_are_ordered_by_their_navigations()
+    {
+        var line = Run(
+            ModelKind.Plain,
+            tickets => tickets.SelectMany(t => t.Comments, (t, c) => new Row<Ticket, Comment>(t, c)).OrderBy(r => r.B.Author!.Level)
+                .ThenBy(r => r.A.Agent.Name));
+
+        Assert.Equal((Outcome.Ok, null), (line.Outcome, line.Error));
+    }
+
+    [Fact]
+    public void Older_versions_get_the_long_form_of_a_left_join()
+    {
+        var seed = Seeds.All["LeftJoinOrders"];
+        var graph = Data.Graph(ModelKind.Plain);
+
+        var replaced = Executor.ReplaceLeftJoins(seed.Body);
+
+        Assert.Matches(@"^db\.Tickets\.GroupJoin\(.*\)\.SelectMany\(.*DefaultIfEmpty\(\)", CSharpPrinter.Print(replaced));
+        Assert.Equal(InMemory.Run(seed.Body, seed.Parameters[0], graph), InMemory.Run(replaced, seed.Parameters[0], graph));
+    }
+
+    [Fact]
+    public void Joined_agents_are_checked_when_the_model_hides_some()
+        => Assert.Equal(
+            Outcome.Ok,
+            Run(
+                ModelKind.RequiredFiltered,
+                tickets => tickets.Join(Tables.All<Agent>(), t => t.Priority, a => a.Level, (t, a) => new Row<Ticket, Agent>(t, a))
+                    .Where(r => r.B.Name != "ann")).Outcome);
+
+    [Fact]
+    public void Wrong_order_is_wrong()
+        => Assert.Equal(Outcome.Wrong, Executor.Compare(["b", "a"], ["2", "1"], ["a", "b"], ["1", "2"]));
+
+    [Fact]
+    public void Ties_may_come_in_any_order()
+        => Assert.Equal(Outcome.Ok, Executor.Compare(["b", "a", "c"], ["1", "1", "2"], ["a", "b", "c"], ["1", "1", "2"]));
+
+    [Fact]
+    public void Without_an_ordering_any_order_is_ok()
+        => Assert.Equal(Outcome.Ok, Executor.Compare(["b", "a"], null, ["a", "b"], null));
+
+    [Fact]
+    public void Duplicates_count()
+        => Assert.Equal(Outcome.Wrong, Executor.Compare(["a", "a", "b"], null, ["a", "b", "b"], null));
+
+    private RunLine Run(ModelKind kind, Expression<Func<IQueryable<Ticket>, IQueryable>> query, bool dropTables = false)
+    {
+        var executor = CreateExecutor(kind);
+        if (dropTables)
+        {
+            using var db = new HelpDesk(kind, b => b.UseSqlite(_connection));
+            db.Database.ExecuteSqlRaw("""PRAGMA foreign_keys = 0; DROP TABLE "Tickets";""");
+        }
+
+        return executor.Run(new Variant("id", ["where"], Seeds.NameRowMembers(query.Body), query.Parameters[0]));
+    }
+
+    private Executor CreateExecutor(ModelKind kind)
+    {
+        using var db = new HelpDesk(kind, b => b.UseSqlite(_connection));
+        Data.Seed(db);
+        return new Executor(kind, b => b.UseSqlite(_connection));
+    }
+}

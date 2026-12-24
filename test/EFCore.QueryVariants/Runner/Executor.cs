@@ -1,0 +1,248 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+
+using System.Collections;
+using System.Globalization;
+using System.Linq.Expressions;
+using System.Reflection;
+using Microsoft.Data.SqlClient;
+using Microsoft.Data.Sqlite;
+
+namespace Microsoft.EntityFrameworkCore.QueryVariants;
+
+/// <summary>Runs queries on this build of EF Core and compares the results with the same query on objects in memory.</summary>
+public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure, int commandTimeout = Executor.DefaultCommandTimeout)
+{
+    public const int DefaultCommandTimeout = 10;
+
+    private readonly Graph _graph = Data.Graph(kind);
+
+    public RunLine Run(Variant variant)
+    {
+        var line = new RunLine(variant.Id, variant.Mutations.ToArray(), CSharpPrinter.Print(variant.Body), Outcome.Ok);
+        var orderings = FindOrderings(variant.Body);
+        var isChecked = kind != ModelKind.RequiredFiltered || !UsesHiddenAgents(variant.Body);
+
+        List<string> expectedRows = [];
+        List<string>? expectedKeys = null;
+        if (isChecked)
+        {
+            try
+            {
+                var expected = Execute(_graph.Tickets.AsQueryable().Provider, new Expected(variant.Root, _graph).Visit(variant.Body));
+                expectedRows = expected.Select(Format).ToList();
+                expectedKeys = GetKeys(expected, orderings, variant.Root);
+            }
+            catch (Exception)
+            {
+                // For example a member of a null string, which is null in SQL. The tool compares the result with EF Core 10's instead.
+                isChecked = false;
+            }
+        }
+
+        using var db = new HelpDesk(kind, configure);
+        db.Database.SetCommandTimeout(commandTimeout);
+        var set = (IQueryable)db.Tickets;
+        var query = new QueryPreparer(variant.Root, db).Visit(HasLeftJoin ? variant.Body : ReplaceLeftJoins(variant.Body));
+        string? sql = null, sqlError = null;
+        try
+        {
+            sql = set.Provider.CreateQuery(query).ToQueryString();
+        }
+        catch (Exception exception)
+        {
+            // If the query is at fault, running it fails too, and that is what counts.
+            sqlError = "ToQueryString failed: " + Describe(Innermost(exception));
+        }
+
+        try
+        {
+            var actual = Execute(set.Provider, query);
+            var rows = actual.Select(Format).ToList();
+            line = line with { Sql = sql ?? sqlError };
+            if (!isChecked)
+            {
+                return line with { Outcome = Outcome.Unchecked, Result = Join(rows, isOrdered: false) };
+            }
+
+            return line with
+            {
+                Outcome = Compare(rows, GetKeys(actual, orderings, variant.Root), expectedRows, expectedKeys),
+                Result = Join(rows, orderings.Count > 0),
+                Expected = Join(expectedRows, orderings.Count > 0)
+            };
+        }
+        catch (Exception exception)
+        {
+            var inner = Innermost(exception);
+            return line with { Outcome = Classify(inner), Error = Describe(inner), Sql = sql };
+        }
+    }
+
+    private static bool HasLeftJoin
+        => typeof(DbContext).Assembly.GetName().Version!.Major >= 10;
+
+    // Older versions don't know the operator, but they know the long form of the same join.
+    internal static Expression ReplaceLeftJoins(Expression body)
+    {
+        var chain = QueryChain.Parse(body);
+        for (var i = 0; i < chain.Steps.Count; i++)
+        {
+            if (chain.Steps[i].Method == "LeftJoin")
+            {
+                chain = chain.With(i, chain.Steps[i] with { Method = "GroupJoin" })!;
+            }
+        }
+
+        return chain.ToExpression();
+    }
+
+    /// <summary>
+    ///     Rows must be the same, duplicates included. Their order matters only as far as the ordering keys say: rows with equal keys can
+    ///     come in any order.
+    /// </summary>
+    internal static Outcome Compare(
+        IReadOnlyList<string> rows,
+        IReadOnlyList<string>? keys,
+        IReadOnlyList<string> expectedRows,
+        IReadOnlyList<string>? expectedKeys)
+        => rows.Order(StringComparer.Ordinal).SequenceEqual(expectedRows.Order(StringComparer.Ordinal))
+            && (keys == null || expectedKeys == null || keys.SequenceEqual(expectedKeys))
+                ? Outcome.Ok
+                : Outcome.Wrong;
+
+    private static Outcome Classify(Exception exception)
+        => exception switch
+        {
+            SqlException or SqliteException => Outcome.SqlError,
+            InvalidOperationException e when e.Message.Contains("could not be translated")
+                || e.Message.Contains("Translation of")
+                || e.Message.Contains("requires the SQL APPLY operation")
+                => Outcome.NotTranslated,
+            _ => Outcome.Throws
+        };
+
+    // The orderings that decide the order of the result, outermost first. Empty when the last operator is something else.
+    private static List<LambdaExpression> FindOrderings(Expression query)
+    {
+        var orderings = new List<LambdaExpression>();
+        while (query is MethodCallExpression { Method.Name: "Skip" or "Take" } paging)
+        {
+            query = paging.Arguments[0];
+        }
+
+        while (query is MethodCallExpression { Method.Name: "ThenBy" or "ThenByDescending" } thenBy)
+        {
+            orderings.Add(Expected.Unquote(thenBy.Arguments[1]));
+            query = thenBy.Arguments[0];
+        }
+
+        if (query is MethodCallExpression { Method.Name: "OrderBy" or "OrderByDescending" } orderBy)
+        {
+            orderings.Add(Expected.Unquote(orderBy.Arguments[1]));
+            return orderings;
+        }
+
+        return [];
+    }
+
+    private List<string>? GetKeys(List<object?> items, List<LambdaExpression> orderings, ParameterExpression root)
+    {
+        if (orderings.Count == 0)
+        {
+            return null;
+        }
+
+        var visitor = new Expected(root, _graph);
+        var selectors = orderings.Select(o => Expression.Lambda(visitor.Visit(o.Body), o.Parameters).Compile()).ToList();
+        return items.Select(_graph.Find).Select(item => string.Join("|", selectors.Select(s => Format(s.DynamicInvoke(item))))).ToList();
+    }
+
+    private static List<object?> Execute(IQueryProvider provider, Expression query)
+    {
+        // Not with Cast, because that becomes part of the query.
+        var items = new List<object?>();
+        foreach (var item in (IEnumerable)provider.CreateQuery(query))
+        {
+            items.Add(item);
+        }
+
+        return items;
+    }
+
+    private static string Join(List<string> rows, bool isOrdered)
+        => string.Join(" ", isOrdered ? rows : rows.Order(StringComparer.Ordinal));
+
+    internal static string Format(object? value)
+        => value switch
+        {
+            null => "null",
+            string s => $"\"{s}\"",
+            double d => Math.Round(d, 6).ToString("R", CultureInfo.InvariantCulture),
+            IRow row => "{" + string.Join(", ", row.Values.Select(Format)) + "}",
+            IEnumerable group when Expressions.IsGrouping(GetGrouping(group)) => FormatGroup(group),
+            _ when HelpDesk.IsEntity(value.GetType()) => $"{value.GetType().Name}#{value.GetType().GetProperty("Id")!.GetValue(value)}",
+            IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+            _ => value.ToString()!
+        };
+
+    // The elements have no order, but the test for a wrong order must see the group as a whole.
+    private static string FormatGroup(IEnumerable group)
+        => Format(GetGrouping(group).GetProperty("Key")!.GetValue(group))
+            + $": [{string.Join(' ', group.Cast<object?>().Select(Format).Order(StringComparer.Ordinal))}]";
+
+    private static Type GetGrouping(IEnumerable group)
+        => group.GetType().GetInterfaces().FirstOrDefault(Expressions.IsGrouping) ?? typeof(object);
+
+    private static string Describe(Exception exception)
+        => $"{exception.GetType().Name}: {exception.Message}";
+
+    private static Exception Innermost(Exception exception)
+        => exception.InnerException is { } inner ? Innermost(inner) : exception;
+
+    private static bool UsesHiddenAgents(Expression query)
+    {
+        var finder = new AgentFinder();
+        finder.Visit(query);
+        return finder.Found;
+    }
+
+    private sealed class AgentFinder : ExpressionVisitor
+    {
+        public bool Found { get; private set; }
+
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            // Not in a row: that is an agent from a join, which has no such problem.
+            Found |= node.Member is PropertyInfo { PropertyType: var type, DeclaringType: var owner }
+                && type == typeof(Agent)
+                && HelpDesk.IsEntity(owner!);
+            return base.VisitMember(node);
+        }
+    }
+
+    /// <summary>Replaces what stands for a part of EF Core by the real one.</summary>
+    private sealed class QueryPreparer(ParameterExpression root, HelpDesk db) : ExpressionVisitor
+    {
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            if (node.Method.DeclaringType == typeof(Tables))
+            {
+                var set = typeof(HelpDesk).GetMethod(nameof(DbContext.Set), [])!.MakeGenericMethod(node.Method.GetGenericArguments());
+                return ((IQueryable)set.Invoke(db, null)!).Expression;
+            }
+
+            if (node.Method.DeclaringType != typeof(Values))
+            {
+                return base.VisitMethodCall(node);
+            }
+
+            var value = Visit(node.Arguments[0]);
+            var method = typeof(EF).GetMethod(node.Method.Name == nameof(Values.AsConstant) ? "Constant" : "Parameter");
+            return method == null ? value : Expression.Call(method.MakeGenericMethod(value.Type), value);
+        }
+
+        protected override Expression VisitParameter(ParameterExpression node)
+            => node == root ? ((IQueryable)db.Tickets).Expression : node;
+    }
+}
