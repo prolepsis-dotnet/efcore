@@ -191,9 +191,9 @@ GROUP BY "o"."ProductID"
         => AssertApplyNotSupported(
             () => base.GroupBy_aggregate_through_navigation_capturing_subquery_projection_parameter(async));
 
-    public override Task GroupBy_aggregate_through_navigation_with_captured_parameter_as_aggregate_selector(bool async)
-        => Assert.ThrowsAsync<SqliteException>(
-            () => base.GroupBy_aggregate_through_navigation_with_captured_parameter_as_aggregate_selector(async));
+    // The subquery over the group isn't translated to group_concat, so the values are read in a collection.
+    public override Task GroupBy_string_Join_with_only_outer_columns_in_subquery(bool async)
+        => AssertApplyNotSupported(() => base.GroupBy_string_Join_with_only_outer_columns_in_subquery(async));
 
     public override Task AsEnumerable_in_subquery_for_GroupBy(bool async)
         => AssertApplyNotSupported(() => base.AsEnumerable_in_subquery_for_GroupBy(async));

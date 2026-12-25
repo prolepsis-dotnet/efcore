@@ -3,6 +3,7 @@
 
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.EntityFrameworkCore.Metadata.Internal;
+using Microsoft.EntityFrameworkCore.Query.Internal;
 using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
 
 namespace Microsoft.EntityFrameworkCore.Query;
@@ -722,6 +723,7 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
         var arguments = methodCallExpression.Arguments;
 
         EnumerableExpression? enumerableExpression = null;
+        Expression? enumerableSource = null;
         SqlExpression? sqlObject = null;
         List<SqlExpression> scalarArguments;
 
@@ -955,6 +957,8 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
                     return TranslateAsSubquery(methodCallExpression);
                 }
 
+                enumerableSource = methodCallExpression.Object;
+
                 for (var i = 0; i < arguments.Count; i++)
                 {
                     var argument = arguments[i];
@@ -966,6 +970,7 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
                         }
 
                         enumerableExpression = eea;
+                        enumerableSource = argument;
                         continue;
                     }
 
@@ -983,7 +988,7 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
         }
 
         Expression? translation = enumerableExpression != null
-            ? TranslateAggregateMethod(enumerableExpression, method, scalarArguments)
+            ? TranslateAggregateMethod(enumerableExpression, enumerableSource!, method, scalarArguments)
             : Dependencies.MethodCallTranslatorProvider.Translate(
                 _model, sqlObject, method, scalarArguments, _queryCompilationContext.Logger);
 
@@ -1476,7 +1481,7 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
                 if (enumerableExpression != null)
                 {
                     translation = TranslateAggregateMethod(
-                        enumerableExpression, methodCallExpression.Method, []);
+                        enumerableExpression, arguments[0], methodCallExpression.Method, []);
 
                     return translation != null;
                 }
@@ -1599,18 +1604,25 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
             return true;
         }
 
-        while (source is MethodCallExpression methodCallExpression)
-        {
-            source = methodCallExpression.Arguments[0];
-        }
-
-        return source is RelationalGroupByShaperExpression { ElementIdentity: { } elementIdentity }
+        return FindGroup(source)?.ElementIdentity is { } elementIdentity
             && Visit(shaper.ValueBufferExpression) is StructuralTypeProjectionExpression projection
             && elementIdentity.IsUnique(primaryKey.Properties.Select(projection.BindProperty));
     }
 
+    // Finds the group that operators such as Where and Select are applied to.
+    private static RelationalGroupByShaperExpression? FindGroup(Expression source)
+    {
+        while (source is MethodCallExpression { Arguments: [var innerSource, ..] })
+        {
+            source = innerSource;
+        }
+
+        return source as RelationalGroupByShaperExpression;
+    }
+
     private SqlExpression? TranslateAggregateMethod(
         EnumerableExpression enumerableExpression,
+        Expression source,
         MethodInfo method,
         List<SqlExpression> scalarArguments)
     {
@@ -1628,8 +1640,16 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
             return null;
         }
 
-        return Dependencies.AggregateMethodCallTranslatorProvider.Translate(
+        var translation = Dependencies.AggregateMethodCallTranslatorProvider.Translate(
             _model, method, enumerableExpression, scalarArguments, _queryCompilationContext.Logger);
+
+        // An aggregate function over only outer columns would be computed over the outer query and not over the group, so the caller must use
+        // a subquery over the group instead. This checks the translation, since a predicate, and sometimes an ordering, is a part of it.
+        return translation is not null
+            && FindGroup(source)?.GroupedQuery is { } groupedQuery
+            && OuterColumnFindingExpressionVisitor.UsesOnlyOuterColumns(groupedQuery.Tables, translation)
+                ? null
+                : translation;
     }
 
     private static Expression RemapLambda(EnumerableExpression enumerableExpression, LambdaExpression lambdaExpression)
@@ -1647,15 +1667,7 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
             return enumerableExpression.ApplySelector(selector);
         }
 
-        // The caller uses a subquery over the group instead. That doesn't work for a selector that ignores the element and uses only
-        // columns from outside the subquery, since SQL then computes the aggregate function over the outer query.
-        if (selector == lambdaExpression.Body
-            && TranslateInternal(selector) is SqlExpression translatedSelector
-            && ColumnFindingExpressionVisitor.ContainsColumn(translatedSelector))
-        {
-            throw new InvalidOperationException(CoreStrings.TranslationFailed(lambdaExpression.Print()));
-        }
-
+        // The caller uses a subquery over the group instead.
         return null;
 
         // Removes what can't make different values equal: conversions that lose nothing, and an anonymous type with a single member.
@@ -1698,37 +1710,6 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
                     || from == typeof(uint))
                 || (to == typeof(decimal) && from == typeof(long))
                 || (to == typeof(double) && from == typeof(float));
-    }
-
-    private sealed class ColumnFindingExpressionVisitor : ExpressionVisitor
-    {
-        private bool _found;
-
-        public static bool ContainsColumn(Expression expression)
-        {
-            var visitor = new ColumnFindingExpressionVisitor();
-            visitor.Visit(expression);
-
-            return visitor._found;
-        }
-
-        [return: NotNullIfNotNull(nameof(expression))]
-        public override Expression? Visit(Expression? expression)
-        {
-            switch (expression)
-            {
-                case ColumnExpression:
-                    _found = true;
-                    return expression;
-
-                // A subquery has its own columns
-                case SelectExpression:
-                    return expression;
-
-                default:
-                    return _found ? expression : base.Visit(expression);
-            }
-        }
     }
 
     private EnumerableExpression? ProcessOrderByThenBy(

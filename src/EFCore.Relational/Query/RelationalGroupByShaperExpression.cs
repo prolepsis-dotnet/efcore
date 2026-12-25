@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using Microsoft.EntityFrameworkCore.Query.Internal;
+using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
 
 namespace Microsoft.EntityFrameworkCore.Query;
 
@@ -39,6 +40,11 @@ public class RelationalGroupByShaperExpression : GroupByShaperExpression
     ///     Tells whether an element can be repeated within a group.
     /// </summary>
     internal GroupElementIdentity? ElementIdentity { get; init; }
+
+    /// <summary>
+    ///     The query that contains the group. Tables can still be joined to it, for example to read a property of the key.
+    /// </summary>
+    internal SelectExpression? GroupedQuery { get; init; }
 
     /// <inheritdoc />
     protected override Expression VisitChildren(ExpressionVisitor visitor)

@@ -323,6 +323,7 @@ public class QuerySqlGenerator(QuerySqlGeneratorDependencies dependencies) : Exp
             }
             && selectExpression.Projection.Count == valuesExpression.ColumnNames.Count
             && selectExpression.Projection.Select((pe, index) => pe.Expression is ColumnExpression column
+                    && column.TableAlias == valuesExpression.Alias
                     && column.Name == valuesExpression.ColumnNames[index])
                 .All(e => e))
         {

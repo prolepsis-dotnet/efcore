@@ -3861,4 +3861,70 @@ LEFT JOIN [Destinations] AS [d] ON [p].[Id] = [d].[ParcelId]
 GROUP BY [d].[Region]
 """);
     }
+
+    public override async Task Aggregate_over_TPC_type_with_only_outer_column()
+    {
+        await base.Aggregate_over_TPC_type_with_only_outer_column();
+
+        AssertSql(
+            """
+SELECT [t].[Id], (
+    SELECT ISNULL(SUM([u0].[Id]), 0)
+    FROM (
+        SELECT [t].[Id]
+        FROM (
+            SELECT 1 AS empty
+            FROM [Cat] AS [c]
+            UNION ALL
+            SELECT 1 AS empty
+            FROM [Dog] AS [d]
+        ) AS [u]
+    ) AS [u0]) AS [Same], (
+    SELECT ISNULL(SUM([u2].[Value]), 0)
+    FROM (
+        SELECT [t].[Value]
+        FROM (
+            SELECT 1 AS empty
+            FROM [Cat] AS [c0]
+            UNION ALL
+            SELECT 1 AS empty
+            FROM [Dog] AS [d0]
+        ) AS [u1]
+    ) AS [u2]) AS [Other]
+FROM [Teams] AS [t]
+ORDER BY [t].[Id]
+""");
+    }
+
+    public override async Task Aggregate_over_inline_collection_with_only_outer_column()
+    {
+        await base.Aggregate_over_inline_collection_with_only_outer_column();
+
+        AssertSql(
+            """
+SELECT (
+    SELECT ISNULL(SUM([v0].[Value]), 0)
+    FROM (
+        SELECT [t].[Value]
+        FROM (VALUES (CAST(1 AS int)), (2), (3)) AS [v]([Value])
+    ) AS [v0])
+FROM [Teams] AS [t]
+ORDER BY [t].[Id]
+""");
+    }
+
+    public override async Task GroupBy_entity_aggregates_over_owned_type_of_key_in_own_table()
+    {
+        await base.GroupBy_entity_aggregates_over_owned_type_of_key_in_own_table();
+
+        AssertSql(
+            """
+SELECT ISNULL(STRING_AGG([h].[City], N','), N'')
+FROM [Members] AS [m]
+INNER JOIN [Teams] AS [t] ON [m].[TeamId] = [t].[Id]
+LEFT JOIN [Homes] AS [h] ON [t].[Id] = [h].[TeamId]
+GROUP BY [t].[Id], [t].[Value]
+ORDER BY [t].[Id]
+""");
+    }
 }

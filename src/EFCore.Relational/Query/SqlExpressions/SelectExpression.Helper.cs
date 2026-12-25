@@ -636,7 +636,7 @@ public sealed partial class SelectExpression
             // Then TPC will have superset of projection
             var identitySelect = selectExpression is
             {
-                Tables: [TpcTablesExpression],
+                Tables: [TpcTablesExpression singleTpcTable],
                 Predicate: null,
                 Orderings: [],
                 Limit: null,
@@ -645,8 +645,9 @@ public sealed partial class SelectExpression
                 GroupBy: [],
                 Having: null
             }
-                // Any non-column projection means some composition which cannot be removed
-                && selectExpression.Projection.All(e => e.Expression is ColumnExpression);
+                // Any non-column projection means some composition which cannot be removed. Neither can a column of an outer query.
+                && selectExpression.Projection.All(
+                    e => e.Expression is ColumnExpression column && column.TableAlias == singleTpcTable.Alias);
 
             TableExpressionBase[]? visitedTables = null;
             for (var i = 0; i < selectExpression.Tables.Count; i++)

@@ -3538,6 +3538,153 @@ FROM [Customers] AS [c]
 """);
     }
 
+    public override async Task Aggregates_over_navigation_with_only_outer_columns(bool async)
+    {
+        await base.Aggregates_over_navigation_with_only_outer_columns(async);
+
+        AssertSql(
+            """
+SELECT [c].[CustomerID], (
+    SELECT ISNULL(SUM([o0].[c]), 0)
+    FROM (
+        SELECT CAST(LEN([c].[City]) AS int) AS [c]
+        FROM [Orders] AS [o]
+        WHERE [c].[CustomerID] = [o].[CustomerID]
+    ) AS [o0]) AS [Sum], (
+    SELECT MIN([o2].[City])
+    FROM (
+        SELECT [c].[City]
+        FROM [Orders] AS [o1]
+        WHERE [c].[CustomerID] = [o1].[CustomerID]
+    ) AS [o2]) AS [Min], (
+    SELECT MAX([o4].[City])
+    FROM (
+        SELECT [c].[City]
+        FROM [Orders] AS [o3]
+        WHERE [c].[CustomerID] = [o3].[CustomerID] AND [o3].[OrderID] > 10500
+    ) AS [o4]) AS [Max], (
+    SELECT AVG([o6].[c])
+    FROM (
+        SELECT CAST(CAST(LEN([c].[City]) AS int) AS float) AS [c]
+        FROM [Orders] AS [o5]
+        WHERE [c].[CustomerID] = [o5].[CustomerID]
+    ) AS [o6]) AS [Average], (
+    SELECT ISNULL(SUM([o7].[OrderID]), 0)
+    FROM [Orders] AS [o7]
+    WHERE [c].[CustomerID] = [o7].[CustomerID]) AS [Inner]
+FROM [Customers] AS [c]
+WHERE [c].[CustomerID] LIKE N'F%'
+""");
+    }
+
+    public override async Task Sum_over_navigation_with_only_outer_columns_in_Where_and_OrderBy(bool async)
+    {
+        await base.Sum_over_navigation_with_only_outer_columns_in_Where_and_OrderBy(async);
+
+        AssertSql(
+            """
+SELECT [c].[CustomerID]
+FROM [Customers] AS [c]
+WHERE (
+    SELECT ISNULL(SUM([o0].[c]), 0)
+    FROM (
+        SELECT CAST(LEN([c].[CustomerID]) AS int) AS [c]
+        FROM [Orders] AS [o]
+        WHERE [c].[CustomerID] = [o].[CustomerID]
+    ) AS [o0]) > 70
+ORDER BY (
+    SELECT ISNULL(SUM([o2].[c]), 0)
+    FROM (
+        SELECT CAST(LEN([c].[CustomerID]) AS int) AS [c]
+        FROM [Orders] AS [o1]
+        WHERE [c].[CustomerID] = [o1].[CustomerID]
+    ) AS [o2]), [c].[CustomerID]
+""");
+    }
+
+    public override async Task Sum_over_Select_Take_with_only_outer_columns(bool async)
+    {
+        await base.Sum_over_Select_Take_with_only_outer_columns(async);
+
+        AssertSql(
+            """
+SELECT [c].[CustomerID], (
+    SELECT ISNULL(SUM([o0].[c]), 0)
+    FROM (
+        SELECT CAST(LEN([c].[CustomerID]) AS int) AS [c]
+        FROM [Orders] AS [o]
+        WHERE [c].[CustomerID] = [o].[CustomerID]
+    ) AS [o0]) AS [Select], (
+    SELECT ISNULL(SUM([o3].[c]), 0)
+    FROM (
+        SELECT CAST(LEN([c].[CustomerID]) AS int) AS [c]
+        FROM (
+            SELECT TOP(3) 1 AS empty
+            FROM [Orders] AS [o1]
+            WHERE [c].[CustomerID] = [o1].[CustomerID]
+            ORDER BY [o1].[OrderID]
+        ) AS [o2]
+    ) AS [o3]) AS [Take]
+FROM [Customers] AS [c]
+WHERE [c].[CustomerID] LIKE N'F%'
+""");
+    }
+
+    public override async Task Sum_over_nested_navigation_with_only_outer_columns(bool async)
+    {
+        await base.Sum_over_nested_navigation_with_only_outer_columns(async);
+
+        AssertSql(
+            """
+SELECT [c].[CustomerID], (
+    SELECT ISNULL(SUM([s].[value]), 0)
+    FROM [Orders] AS [o]
+    OUTER APPLY (
+        SELECT ISNULL(SUM([o1].[c]), 0) AS [value]
+        FROM (
+            SELECT [o].[OrderID] % 3 AS [c]
+            FROM [Order Details] AS [o0]
+            WHERE [o].[OrderID] = [o0].[OrderID]
+        ) AS [o1]
+    ) AS [s]
+    WHERE [c].[CustomerID] = [o].[CustomerID]) AS [FromMiddle], (
+    SELECT ISNULL(SUM([s0].[value]), 0)
+    FROM [Orders] AS [o2]
+    OUTER APPLY (
+        SELECT ISNULL(SUM([o4].[c]), 0) AS [value]
+        FROM (
+            SELECT CAST(LEN([c].[CustomerID]) AS int) AS [c]
+            FROM [Order Details] AS [o3]
+            WHERE [o2].[OrderID] = [o3].[OrderID]
+        ) AS [o4]
+    ) AS [s0]
+    WHERE [c].[CustomerID] = [o2].[CustomerID]) AS [FromOutermost]
+FROM [Customers] AS [c]
+WHERE [c].[CustomerID] LIKE N'F%'
+""");
+    }
+
+    public override async Task Sum_over_navigation_with_subquery_that_uses_only_outer_columns(bool async)
+    {
+        await base.Sum_over_navigation_with_subquery_that_uses_only_outer_columns(async);
+
+        AssertSql(
+            """
+SELECT [c].[CustomerID], (
+    SELECT ISNULL(SUM([o1].[c]), 0)
+    FROM (
+        SELECT (
+            SELECT COUNT(*)
+            FROM [Orders] AS [o0]
+            WHERE [c].[CustomerID] = [o0].[CustomerID] AND [o0].[OrderID] > 10500) AS [c]
+        FROM [Orders] AS [o]
+        WHERE [c].[CustomerID] = [o].[CustomerID]
+    ) AS [o1]) AS [Sum]
+FROM [Customers] AS [c]
+WHERE [c].[CustomerID] LIKE N'F%'
+""");
+    }
+
     private void AssertSql(params string[] expected)
         => Fixture.TestSqlLoggerFactory.AssertBaseline(expected);
 
