@@ -777,28 +777,59 @@ public abstract class NonSharedModelUpdatesTestBase(NonSharedFixture fixture)
     }
 
     [Theory, MemberData(nameof(IsAsyncData))] // Issue #38300
-    public virtual async Task Replacing_TPH_entity_with_different_type_updates_discriminator_to_default_value(bool async)
+    public virtual Task Replacing_TPH_entity_with_different_type_updates_discriminator_to_default_value(bool async)
+        => Replace_TPH_entity(
+            mb => mb.Entity<Command38300>().HasDiscriminator<CommandKind38300>("Kind")
+                .HasValue<CommandA38300>(CommandKind38300.B)
+                .HasValue<CommandB38300>(CommandKind38300.A),
+            (context, oldCommand) => context.Update(new CommandB38300 { Id = oldCommand.Id, Label = "New", OnlyB = "B" }),
+            command =>
+            {
+                Assert.Equal("New", command.Label);
+                Assert.Equal("B", Assert.IsType<CommandB38300>(command).OnlyB);
+            },
+            async);
+
+    [Theory, MemberData(nameof(IsAsyncData))] // Issue #38300
+    public virtual Task Replacing_TPH_entity_except_for_a_shared_property_updates_discriminator_to_default_value(bool async)
+        => Replace_TPH_entity(
+            mb => mb.Entity<Command38300>().HasDiscriminator<CommandKind38300>("Kind")
+                .HasValue<CommandA38300>(CommandKind38300.B)
+                .HasValue<CommandB38300>(CommandKind38300.A),
+            (context, oldCommand) => context.Update(new CommandB38300 { Id = oldCommand.Id, Label = "New", OnlyB = "B" })
+                .Property(c => c.Label).IsModified = false,
+            command =>
+            {
+                Assert.Equal("Old", command.Label);
+                Assert.Equal("B", Assert.IsType<CommandB38300>(command).OnlyB);
+            },
+            async);
+
+    [Theory, MemberData(nameof(IsAsyncData))] // Issue #38300
+    public virtual async Task Replacing_TPH_entity_in_collection_with_different_type_updates_discriminator_to_default_value(bool async)
     {
         var contextFactory = await InitializeNonSharedTest<DbContext>(
             onModelCreating: mb =>
             {
-                mb.Entity<Command38300>().HasDiscriminator<CommandKind38300>("Kind")
-                    .HasValue<CommandA38300>(CommandKind38300.A)
-                    .HasValue<CommandB38300>(CommandKind38300.B);
+                mb.Entity<Plan38300>().HasMany(p => p.Commands).WithOne().HasForeignKey(c => c.OwnerId);
+                mb.Entity<Command38300>().HasDiscriminator<int>("Kind")
+                    .HasValue<CommandA38300>(1)
+                    .HasValue<CommandB38300>(0);
             });
 
         await ExecuteWithStrategyInTransactionAsync(
             contextFactory,
             async context =>
             {
-                context.Add(new CommandB38300 { Label = "Old", OnlyB = "B" });
+                context.Add(new Plan38300 { Commands = { new CommandA38300 { Label = "Old", OnlyA = "A" } } });
                 await context.SaveChangesAsync();
             },
             async context =>
             {
-                var oldCommand = await context.Set<Command38300>().SingleAsync();
-                context.Remove(oldCommand);
-                context.Update(new CommandA38300 { Id = oldCommand.Id, Label = "New", OnlyA = "A" });
+                var plan = await context.Set<Plan38300>().Include(p => p.Commands).SingleAsync();
+                var oldCommand = plan.Commands.Single();
+                plan.Commands.Remove(oldCommand);
+                plan.Commands.Add(new CommandB38300 { Id = oldCommand.Id, Label = "New", OnlyB = "B" });
 
                 if (async)
                 {
@@ -811,11 +842,31 @@ public abstract class NonSharedModelUpdatesTestBase(NonSharedFixture fixture)
             },
             async context =>
             {
-                var command = Assert.IsType<CommandA38300>(await context.Set<Command38300>().SingleAsync());
+                var plan = await context.Set<Plan38300>().Include(p => p.Commands).SingleAsync();
+                var command = Assert.IsType<CommandB38300>(Assert.Single(plan.Commands));
                 Assert.Equal("New", command.Label);
-                Assert.Equal("A", command.OnlyA);
+                Assert.Equal("B", command.OnlyB);
             });
     }
+
+    [Theory, MemberData(nameof(IsAsyncData))] // Issue #38300
+    public virtual Task Replacing_TPH_entity_with_different_type_updates_discriminator_normalized_by_converter(bool async)
+        => Replace_TPH_entity(
+            mb =>
+            {
+                mb.Entity<Command38300>().HasDiscriminator(c => c.CommandType)
+                    .HasValue<CommandA38300>("A")
+                    .HasValue<CommandB38300>("B");
+                mb.Entity<Command38300>().Property(c => c.CommandType).HasConversion(v => v!.ToUpperInvariant(), v => v);
+            },
+            (context, oldCommand)
+                => context.Update(new CommandB38300 { Id = oldCommand.Id, CommandType = "b", Label = "New", OnlyB = "B" }),
+            command =>
+            {
+                Assert.Equal("New", command.Label);
+                Assert.Equal("B", Assert.IsType<CommandB38300>(command).OnlyB);
+            },
+            async);
 
     [Theory, MemberData(nameof(IsAsyncData))] // Issue #38300
     public virtual Task Replacing_TPH_entity_with_partly_modified_different_type_keeps_discriminator(bool async)
@@ -844,9 +895,39 @@ public abstract class NonSharedModelUpdatesTestBase(NonSharedFixture fixture)
             c => c.CommandType = "C",
             async);
 
-    private async Task Replace_TPH_entity_with_partly_modified_different_type(
+    [Theory, MemberData(nameof(IsAsyncData))] // Issue #38300
+    public virtual Task Replacing_TPH_entity_with_partly_modified_different_type_does_not_write_default_discriminator(bool async)
+        => Replace_TPH_entity_with_partly_modified_different_type(
+            mb => mb.Entity<Command38300>().HasDiscriminator<int>("Kind")
+                .HasValue<CommandA38300>(1)
+                .HasValue<CommandB38300>(0),
+            _ => { },
+            async);
+
+    private Task Replace_TPH_entity_with_partly_modified_different_type(
         Action<ModelBuilder> configureDiscriminator,
         Action<Command38300> configureReplacement,
+        bool async)
+        => Replace_TPH_entity(
+            configureDiscriminator,
+            (context, oldCommand) =>
+            {
+                // Only the label is modified, so the discriminator is never set for the new type.
+                var newCommand = new CommandB38300 { Id = oldCommand.Id, Label = "New" };
+                configureReplacement(newCommand);
+                context.Entry(newCommand).Property(c => c.Label).IsModified = true;
+            },
+            command =>
+            {
+                Assert.Equal("New", command.Label);
+                Assert.Equal("A", Assert.IsType<CommandA38300>(command).OnlyA);
+            },
+            async);
+
+    private async Task Replace_TPH_entity(
+        Action<ModelBuilder> configureDiscriminator,
+        Action<DbContext, Command38300> replace,
+        Action<Command38300> assert,
         bool async)
     {
         var contextFactory = await InitializeNonSharedTest<DbContext>(
@@ -869,11 +950,7 @@ public abstract class NonSharedModelUpdatesTestBase(NonSharedFixture fixture)
             {
                 var oldCommand = await context.Set<Command38300>().SingleAsync();
                 context.Remove(oldCommand);
-
-                // Only the label is modified, so the discriminator is never set for the new type.
-                var newCommand = new CommandB38300 { Id = oldCommand.Id, Label = "New" };
-                configureReplacement(newCommand);
-                context.Entry(newCommand).Property(c => c.Label).IsModified = true;
+                replace(context, oldCommand);
 
                 if (async)
                 {
@@ -884,12 +961,7 @@ public abstract class NonSharedModelUpdatesTestBase(NonSharedFixture fixture)
                     context.SaveChanges();
                 }
             },
-            async context =>
-            {
-                var command = Assert.IsType<CommandA38300>(await context.Set<Command38300>().SingleAsync());
-                Assert.Equal("New", command.Label);
-                Assert.Equal("A", command.OnlyA);
-            });
+            async context => assert(await context.Set<Command38300>().SingleAsync()));
     }
 
     private class Plan38300

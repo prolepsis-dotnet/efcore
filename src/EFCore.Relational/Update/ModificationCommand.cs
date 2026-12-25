@@ -1332,18 +1332,43 @@ public class ModificationCommand : IModificationCommand, INonTrackedModification
             return true;
 
             // A discriminator can't be marked as modified, but when a Modified entry replaces a Deleted entry of a different type,
-            // the row still has the discriminator value of the deleted entry. Only the value for the new type is written: when just some
-            // properties of the new entity were marked as modified, its discriminator property was never set.
+            // the row still has the discriminator value of the deleted entry.
             bool IsReplacedDiscriminator(IColumnMappingBase mapping, IUpdateEntry entry, IProperty property)
                 => entry.SharedIdentityEntry is { EntityState: EntityState.Deleted } replacedEntry
                     && replacedEntry.EntityType != entry.EntityType
                     && property == entry.EntityType.FindDiscriminatorProperty()
-                    && property.GetValueComparer().Equals(
-                        Update.ColumnModification.GetCurrentValue(entry, property),
-                        entry.EntityType.GetDiscriminatorValue())
                     && !mapping.Column.ProviderValueComparer.Equals(
                         Update.ColumnModification.GetCurrentProviderValue(entry, property),
-                        _originalValue);
+                        _originalValue)
+                    && HasDiscriminatorValueOfNewType(mapping, entry, replacedEntry, property);
+
+            // When only some properties of the new entity were marked as modified, its discriminator property was never set.
+            // The row then keeps its type.
+            bool HasDiscriminatorValueOfNewType(
+                IColumnMappingBase mapping,
+                IUpdateEntry entry,
+                IUpdateEntry replacedEntry,
+                IProperty property)
+            {
+                var discriminatorValue = entry.EntityType.GetDiscriminatorValue();
+                var converter = property.GetTypeMapping().Converter;
+                if (!mapping.Column.ProviderValueComparer.Equals(
+                        Update.ColumnModification.GetCurrentProviderValue(entry, property),
+                        converter == null ? discriminatorValue : converter.ConvertToProvider(discriminatorValue)))
+                {
+                    return false;
+                }
+
+                // If the value for the new type is also the default value, then it doesn't show whether the property was set.
+                // The properties that only the new type has do: they are all modified, unless just some properties were marked.
+                return !property.GetValueComparer().Equals(
+                        Update.ColumnModification.GetCurrentValue(entry, property),
+                        property.Sentinel)
+                    || entry.EntityType.GetProperties().All(p
+                        => p.GetAfterSaveBehavior() != PropertySaveBehavior.Save
+                        || replacedEntry.EntityType.FindProperty(p.Name) == p
+                        || Update.ColumnModification.IsModified(entry, p));
+            }
 
             bool ShouldPropagateForAddedEntry(IColumnMappingBase mapping, IUpdateEntry entry, IProperty property)
             {
