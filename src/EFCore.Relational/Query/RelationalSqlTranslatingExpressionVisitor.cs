@@ -1429,8 +1429,10 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
                 ? methodCallExpression.Method.GetGenericMethodDefinition()
                 : methodCallExpression.Method;
             var arguments = methodCallExpression.Arguments;
-            var abortTranslation = false;
-            if (TryTranslateAsEnumerableExpression(arguments[0], out var enumerableExpression))
+
+            // Duplicates make no difference to Min and Max.
+            var ignoreDistinct = genericMethod.Name is nameof(Queryable.Min) or nameof(Queryable.Max);
+            if (TryTranslateAsEnumerableExpression(arguments[0], out var enumerableExpression, ignoreDistinct))
             {
                 switch (genericMethod.Name)
                 {
@@ -1438,9 +1440,6 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
                         when genericMethod == QueryableMethods.MaxWithoutSelector:
                     case nameof(Queryable.Min)
                         when genericMethod == QueryableMethods.MinWithoutSelector:
-                        enumerableExpression = enumerableExpression.SetDistinct(false);
-                        break;
-
                     case nameof(Queryable.Average)
                         when QueryableMethods.IsAverageWithoutSelector(genericMethod):
                     case nameof(Queryable.Sum)
@@ -1455,10 +1454,6 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
                         when genericMethod == QueryableMethods.MaxWithSelector:
                     case nameof(Queryable.Min)
                         when genericMethod == QueryableMethods.MinWithSelector:
-                        enumerableExpression = enumerableExpression.SetDistinct(false);
-                        enumerableExpression = ProcessSelector(enumerableExpression, arguments[1].UnwrapLambdaFromQuote());
-                        break;
-
                     case nameof(Queryable.Average)
                         when QueryableMethods.IsAverageWithSelector(genericMethod):
                     case nameof(Queryable.Sum)
@@ -1470,24 +1465,15 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
                         when genericMethod == QueryableMethods.CountWithPredicate:
                     case nameof(Queryable.LongCount)
                         when genericMethod == QueryableMethods.LongCountWithPredicate:
-                        var eep = ProcessPredicate(enumerableExpression, arguments[1].UnwrapLambdaFromQuote());
-                        if (eep != null)
-                        {
-                            enumerableExpression = eep;
-                        }
-                        else
-                        {
-                            abortTranslation = true;
-                        }
-
+                        enumerableExpression = ProcessPredicate(enumerableExpression, arguments[1].UnwrapLambdaFromQuote());
                         break;
 
                     default:
-                        abortTranslation = true;
+                        enumerableExpression = null;
                         break;
                 }
 
-                if (!abortTranslation)
+                if (enumerableExpression != null)
                 {
                     translation = TranslateAggregateMethod(
                         enumerableExpression, methodCallExpression.Method, []);
@@ -1515,7 +1501,8 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
 
     private bool TryTranslateAsEnumerableExpression(
         Expression? expression,
-        [NotNullWhen(true)] out EnumerableExpression? enumerableExpression)
+        [NotNullWhen(true)] out EnumerableExpression? enumerableExpression,
+        bool ignoreDistinct = false)
     {
         if (expression is RelationalGroupByShaperExpression relationalGroupByShaperExpression)
         {
@@ -1525,7 +1512,7 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
 
         if (expression is EnumerableExpression ee)
         {
-            enumerableExpression = ee;
+            enumerableExpression = ignoreDistinct ? ee.SetDistinct(false) : ee;
             return true;
         }
 
@@ -1537,7 +1524,9 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
                 : methodCallExpression.Method;
             var arguments = methodCallExpression.Arguments;
 
-            if (TryTranslateAsEnumerableExpression(arguments[0], out var enumerableSource))
+            // An earlier Distinct makes no difference when duplicates are removed again later.
+            var ignoreSourceDistinct = ignoreDistinct || genericMethod == QueryableMethods.Distinct;
+            if (TryTranslateAsEnumerableExpression(arguments[0], out var enumerableSource, ignoreSourceDistinct))
             {
                 switch (genericMethod.Name)
                 {
@@ -1548,20 +1537,12 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
 
                     case nameof(Queryable.Distinct)
                         when genericMethod == QueryableMethods.Distinct:
-                        if (enumerableSource.Selector is StructuralTypeShaperExpression { StructuralType: IEntityType entityType }
-                            && entityType.FindPrimaryKey() != null)
-                        {
-                            enumerableExpression = enumerableSource;
-                            return true;
-                        }
-
-                        if (!enumerableSource.IsDistinct)
-                        {
-                            enumerableExpression = enumerableSource.SetDistinct(true);
-                            return true;
-                        }
-
-                        break;
+                        enumerableExpression = ignoreDistinct
+                            || (enumerableSource.Selector is StructuralTypeShaperExpression { StructuralType: IEntityType entityType }
+                                && entityType.FindPrimaryKey() != null)
+                                ? enumerableSource
+                                : enumerableSource.SetDistinct(true);
+                        return true;
 
                     case nameof(Queryable.OrderBy)
                         when genericMethod == QueryableMethods.OrderBy:
@@ -1590,7 +1571,7 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
                     case nameof(Queryable.Select)
                         when genericMethod == QueryableMethods.Select:
                         enumerableExpression = ProcessSelector(enumerableSource, arguments[1].UnwrapLambdaFromQuote());
-                        return true;
+                        return enumerableExpression != null;
 
                     case nameof(Queryable.Where)
                         when genericMethod == QueryableMethods.Where:
@@ -1616,6 +1597,12 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
         {
             enumerableExpression = enumerableExpression.ApplySelector(selector);
         }
+        else if (enumerableExpression.IsDistinct)
+        {
+            // DISTINCT inside an aggregate function applies to a single value, so it can't remove duplicates of elements that have several.
+            // It isn't used for an anonymous type with a single member either: COUNT(DISTINCT x) wouldn't count the element with a null.
+            return null;
+        }
 
         return Dependencies.AggregateMethodCallTranslatorProvider.Translate(
             _model, method, enumerableExpression, scalarArguments, _queryCompilationContext.Logger);
@@ -1624,8 +1611,101 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
     private static Expression RemapLambda(EnumerableExpression enumerableExpression, LambdaExpression lambdaExpression)
         => ReplacingExpressionVisitor.Replace(lambdaExpression.Parameters[0], enumerableExpression.Selector, lambdaExpression.Body);
 
-    private static EnumerableExpression ProcessSelector(EnumerableExpression enumerableExpression, LambdaExpression lambdaExpression)
-        => enumerableExpression.ApplySelector(RemapLambda(enumerableExpression, lambdaExpression));
+    private EnumerableExpression? ProcessSelector(EnumerableExpression enumerableExpression, LambdaExpression lambdaExpression)
+    {
+        var selector = RemapLambda(enumerableExpression, lambdaExpression);
+
+        // DISTINCT is applied to the final selector. That's wrong when different elements can have the same selected value: the values of
+        // new[] { "a", "b" }.Distinct().Select(x => x.Length) must both be kept.
+        if (!enumerableExpression.IsDistinct
+            || ExpressionEqualityComparer.Instance.Equals(UnwrapValue(enumerableExpression.Selector), UnwrapValue(selector)))
+        {
+            return enumerableExpression.ApplySelector(selector);
+        }
+
+        // The caller uses a subquery over the group instead. That doesn't work for a selector that ignores the element and uses only
+        // columns from outside the subquery, since SQL then computes the aggregate function over the outer query.
+        if (selector == lambdaExpression.Body
+            && TranslateInternal(selector) is SqlExpression translatedSelector
+            && ColumnFindingExpressionVisitor.ContainsColumn(translatedSelector))
+        {
+            throw new InvalidOperationException(CoreStrings.TranslationFailed(lambdaExpression.Print()));
+        }
+
+        return null;
+
+        // Removes what can't make different values equal: conversions that lose nothing, and an anonymous type with a single member.
+        static Expression UnwrapValue(Expression expression)
+        {
+            while (true)
+            {
+                expression = TryRemoveImplicitConvert(expression);
+
+                switch (expression)
+                {
+                    case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert
+                        when IsWideningConversion(convert.Operand.Type.UnwrapNullableType(), convert.Type.UnwrapNullableType()):
+                        expression = convert.Operand;
+                        continue;
+
+                    case MemberExpression { Member.Name: nameof(Nullable<>.Value), Expression: { } nullable }
+                        when nullable.Type.IsNullableValueType():
+                        expression = nullable;
+                        continue;
+
+                    case NewExpression { Arguments: [var argument], Members.Count: 1 }:
+                        expression = argument;
+                        continue;
+
+                    default:
+                        return expression;
+                }
+            }
+        }
+
+        // The conversions that TryRemoveImplicitConvert doesn't remove. long to double isn't here, since it can lose digits.
+        static bool IsWideningConversion(Type from, Type to)
+            => (to == typeof(long) || to == typeof(decimal) || to == typeof(double))
+                && (from == typeof(byte)
+                    || from == typeof(sbyte)
+                    || from == typeof(short)
+                    || from == typeof(ushort)
+                    || from == typeof(int)
+                    || from == typeof(uint))
+                || (to == typeof(decimal) && from == typeof(long))
+                || (to == typeof(double) && from == typeof(float));
+    }
+
+    private sealed class ColumnFindingExpressionVisitor : ExpressionVisitor
+    {
+        private bool _found;
+
+        public static bool ContainsColumn(Expression expression)
+        {
+            var visitor = new ColumnFindingExpressionVisitor();
+            visitor.Visit(expression);
+
+            return visitor._found;
+        }
+
+        [return: NotNullIfNotNull(nameof(expression))]
+        public override Expression? Visit(Expression? expression)
+        {
+            switch (expression)
+            {
+                case ColumnExpression:
+                    _found = true;
+                    return expression;
+
+                // A subquery has its own columns
+                case SelectExpression:
+                    return expression;
+
+                default:
+                    return _found ? expression : base.Visit(expression);
+            }
+        }
+    }
 
     private EnumerableExpression? ProcessOrderByThenBy(
         EnumerableExpression enumerableExpression,

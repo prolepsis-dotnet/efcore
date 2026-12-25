@@ -200,6 +200,35 @@ GROUP BY [o].[ProductID]
     }
 
     [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual async Task StandardDeviation_over_Distinct_nullable_value(bool async)
+    {
+        await using var ctx = CreateContext();
+
+        var query = ctx.Set<Order>()
+            .GroupBy(o => o.CustomerID)
+            .Select(g => new
+            {
+                g.Key,
+                StandardDeviation = EF.Functions.StandardDeviationSample(
+                    g.Where(o => o.EmployeeID != null).Select(o => (int?)o.EmployeeID).Distinct().Select(e => e!.Value))
+            });
+
+        var results = async
+            ? await query.ToListAsync()
+            : query.ToList();
+
+        // The different employees are 1, 3, 4 and 6
+        Assert.Equal(2.081665999466133, results.Single(r => r.Key == "ALFKI").StandardDeviation!.Value, 5);
+
+        AssertSql(
+            """
+SELECT [o].[CustomerID] AS [Key], STDEV(DISTINCT ([o].[EmployeeID])) AS [StandardDeviation]
+FROM [Orders] AS [o]
+GROUP BY [o].[CustomerID]
+""");
+    }
+
+    [Theory, MemberData(nameof(IsAsyncData))]
     public virtual async Task StandardDeviation(bool async)
     {
         await using var ctx = CreateContext();

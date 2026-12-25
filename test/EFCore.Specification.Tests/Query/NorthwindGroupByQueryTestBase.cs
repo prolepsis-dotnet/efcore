@@ -467,6 +467,27 @@ public abstract class NorthwindGroupByQueryTestBase<TFixture>(TFixture fixture) 
     }
 
     [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_aggregate_over_uncorrelated_subquery_with_predicate_that_is_always_false(bool async)
+    {
+        var cities = Array.Empty<string>();
+
+        return AssertQuery(
+            async,
+            ss => ss.Set<Order>()
+                .GroupBy(o => o.EmployeeID)
+                .Select(g => new
+                {
+                    g.Key,
+                    Max = g.Max(string? (Order o) => ss.Set<Employee>()
+                            .OrderBy(e => e.EmployeeID)
+                            .Select(e => cities.Contains(e.City) ? e.City : null)
+                            .FirstOrDefault())
+                        ?? "None"
+                }),
+            elementSorter: e => e.Key);
+    }
+
+    [Theory, MemberData(nameof(IsAsyncData))]
     public virtual Task Aggregate_without_GroupBy_with_predicate_that_is_always_false(bool async)
     {
         var ids = Array.Empty<int>();
@@ -3406,6 +3427,211 @@ public abstract class NorthwindGroupByQueryTestBase<TFixture>(TFixture fixture) 
                     .FirstOrDefault())
                 .Select(g => new { g.Key, Count = g.Count() }),
             elementSorter: e => e.Key);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_Select_subquery_Distinct_aggregates(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Order>().GroupBy(o => o.CustomerID)
+                .Select(g => new
+                {
+                    g.Key,
+                    Count = g.Select(o => o.OrderDetails.Count()).Distinct().Count(),
+                    LongCount = g.Select(o => o.OrderDetails.Count()).Distinct().LongCount(),
+                    Sum = g.Select(o => o.OrderDetails.Count()).Distinct().Sum(),
+                    Average = g.Select(o => o.OrderDetails.Count()).Distinct().Average()
+                }),
+            elementSorter: e => e.Key);
+
+    // Many orders have no such order detail, so most groups have several nulls, which are left out of the sum.
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_Select_nullable_subquery_Distinct_Sum(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Order>().GroupBy(o => o.EmployeeID)
+                .Select(g => new
+                {
+                    g.Key,
+                    Sum = g.Select(int? (Order o) => o.OrderDetails.Where(od => od.Quantity > 50).Max(int? (OrderDetail od) => od.ProductID))
+                        .Distinct().Sum()
+                }),
+            elementSorter: e => e.Key);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_Select_subquery_Distinct_Count_with_predicate(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Order>().GroupBy(o => o.CustomerID)
+                .Select(g => new
+                {
+                    g.Key,
+                    Count = g.Select(o => o.OrderDetails.Count()).Distinct().Count(c => c > 1),
+                    LongCount = g.Select(o => o.OrderDetails.Count()).Distinct().LongCount(c => c < 4)
+                }),
+            elementSorter: e => e.Key);
+
+    // DISTINCT applies to the elements, and not to the value that the aggregate selects from them.
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_Select_several_values_Distinct_aggregates(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Order>().GroupBy(o => o.CustomerID)
+                .Select(g => new
+                {
+                    g.Key,
+                    Count = g.Select(o => new { o.EmployeeID, Remainder = o.OrderID % 3 }).Distinct().Count(),
+                    LongCount = g.Select(o => new { o.EmployeeID, Remainder = o.OrderID % 3 }).Distinct().LongCount(),
+                    Sum = g.Select(o => new { o.EmployeeID, Remainder = o.OrderID % 3 }).Distinct().Sum(x => x.Remainder),
+                    Average = g.Select(o => new { o.EmployeeID, Remainder = o.OrderID % 3 }).Distinct().Average(x => x.Remainder)
+                }),
+            elementSorter: e => e.Key,
+            elementAsserter: (e, a) =>
+            {
+                Assert.Equal(e.Key, a.Key);
+                Assert.Equal(e.Count, a.Count);
+                Assert.Equal(e.LongCount, a.LongCount);
+                Assert.Equal(e.Sum, a.Sum);
+                Assert.Equal(e.Average, a.Average, 5);
+            });
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_Select_several_values_Distinct_aggregates_with_predicate(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Order>().GroupBy(o => o.CustomerID)
+                .Select(g => new
+                {
+                    g.Key,
+                    Count = g.Select(o => new { o.EmployeeID, Remainder = o.OrderID % 3 }).Distinct().Count(x => x.Remainder > 0),
+                    LongCount = g.Select(o => new { o.EmployeeID, Remainder = o.OrderID % 3 }).Distinct()
+                        .LongCount(x => x.Remainder > 0),
+                    Sum = g.Select(o => new { o.EmployeeID, Remainder = o.OrderID % 3 }).Distinct()
+                        .Where(x => x.Remainder > 0).Sum(x => x.Remainder)
+                }),
+            elementSorter: e => e.Key);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_Where_subquery_Select_several_values_Distinct_Count(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Order>().GroupBy(o => o.CustomerID)
+                .Select(g => new
+                {
+                    g.Key,
+                    Count = g.Where(o => o.OrderDetails.Any()).Select(o => new { o.EmployeeID, o.OrderID }).Distinct().Count()
+                }),
+            elementSorter: e => e.Key);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_Where_several_values_Distinct_Count(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Order>().GroupBy(o => o.CustomerID)
+                .Where(g => g.Select(o => new { o.EmployeeID, Remainder = o.OrderID % 3 }).Distinct().Count() > 10)
+                .Select(g => g.Key));
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_Select_single_value_Distinct_aggregates_with_selector(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Order>().GroupBy(o => o.CustomerID)
+                .Select(g => new
+                {
+                    g.Key,
+                    Sum = g.Select(o => o.OrderID % 10).Distinct().Sum(x => x % 3),
+                    Average = g.Select(o => o.OrderID % 10).Distinct().Select(x => x % 3).Average()
+                }),
+            elementSorter: e => e.Key,
+            elementAsserter: (e, a) =>
+            {
+                Assert.Equal(e.Key, a.Key);
+                Assert.Equal(e.Sum, a.Sum);
+                Assert.Equal(e.Average, a.Average, 5);
+            });
+
+    // DISTINCT makes no difference here, or the selected value identifies the element.
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_Select_Distinct_aggregates_with_selector_that_needs_no_subquery(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Order>().GroupBy(o => o.CustomerID)
+                .Select(g => new
+                {
+                    g.Key,
+                    Max = g.Select(o => new { o.EmployeeID, Remainder = o.OrderID % 3 }).Distinct().Max(x => x.Remainder),
+                    Min = g.Select(o => o.OrderID).Distinct().Select(x => x % 3).Min(),
+                    Sum = g.Select(o => o.OrderID % 3).Distinct().Sum(x => x),
+                    LongSum = g.Select(o => o.OrderID % 3).Distinct().Sum(long (int x) => x),
+                    DecimalSum = g.Select(o => o.OrderID % 3).Distinct().Sum(decimal (int x) => x),
+                    NullableValue = g.Where(o => o.EmployeeID != null).Select(o => (int?)o.EmployeeID).Distinct()
+                        .Sum(int (int? x) => x!.Value),
+                    SingleMember = g.Select(o => new { Remainder = o.OrderID % 3 }).Distinct().Sum(x => x.Remainder),
+                    DistinctTwice = g.Select(o => new { o.EmployeeID, Remainder = o.OrderID % 3 }).Distinct()
+                        .Select(x => x.Remainder).Distinct().Sum()
+                }),
+            elementSorter: e => e.Key);
+
+    // The sum would be over the outer group, since its argument has only outer columns.
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_Select_Distinct_Sum_over_only_the_key(bool async)
+        => AssertQueryScalar(
+            async,
+            ss => ss.Set<Order>().GroupBy(o => o.OrderID % 3)
+                .Select(g => g.Select(o => o.EmployeeID).Distinct().Sum(int (uint? e) => g.Key)));
+
+    // The subquery returns no rows, which must not remove the group.
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_Select_uncorrelated_empty_subquery_Distinct_Sum(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Order>().GroupBy(o => o.CustomerID)
+                .Select(g => new
+                {
+                    g.Key,
+                    Total = g.Count(),
+                    Sum = g.Select(o => ss.Set<Employee>().Where(e => e.City == "Nowhere").OrderBy(e => e.EmployeeID)
+                        .Select(e => (int?)e.EmployeeID).FirstOrDefault()).Distinct().Sum()
+                }),
+            elementSorter: e => e.Key);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_Max_over_uncorrelated_empty_subquery(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Order>().GroupBy(o => o.CustomerID)
+                .Select(g => new
+                {
+                    g.Key,
+                    Total = g.Count(),
+                    Max = g.Max(uint? (Order o) => ss.Set<Employee>().Where(e => e.City == "Nowhere").OrderBy(e => e.EmployeeID)
+                        .Select(e => (uint?)e.EmployeeID).FirstOrDefault())
+                }),
+            elementSorter: e => e.Key);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_LongCount_with_subquery_predicate(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Order>().GroupBy(o => o.CustomerID)
+                .Select(g => new { g.Key, LongCount = g.LongCount(o => o.OrderDetails.Count() > 2) }),
+            elementSorter: e => e.Key);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_Select_expression_with_outer_reference_Distinct_aggregates(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Customer>().Where(c => c.CustomerID.StartsWith("A"))
+                .Select(c => new
+                {
+                    c.CustomerID,
+                    Count = ss.Set<Order>().GroupBy(o => o.EmployeeID)
+                        .Select(g => g.Select(o => o.OrderID % 3 + c.CustomerID.Length).Distinct().Count()).Max(),
+                    LongCount = ss.Set<Order>().GroupBy(o => o.EmployeeID)
+                        .Select(g => g.Select(o => o.OrderID % 3 + c.CustomerID.Length).Distinct().LongCount()).Max(),
+                    Sum = ss.Set<Order>().GroupBy(o => o.EmployeeID)
+                        .Select(g => g.Select(o => o.OrderID % 3 + c.CustomerID.Length).Distinct().Sum()).Max()
+                }),
+            elementSorter: e => e.CustomerID);
 
     [Theory, MemberData(nameof(IsAsyncData))]
     public virtual Task GroupBy_scalar_aggregate_in_set_operation(bool async)
