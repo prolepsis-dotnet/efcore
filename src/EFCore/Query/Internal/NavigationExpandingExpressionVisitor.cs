@@ -25,6 +25,9 @@ public partial class NavigationExpandingExpressionVisitor : ExpressionVisitor
     private static readonly bool UseOldBehavior40074
         = AppContext.TryGetSwitch("Microsoft.EntityFrameworkCore.Issue40074", out var enabled) && enabled;
 
+    private static readonly bool UseOldBehavior39690
+        = AppContext.TryGetSwitch("Microsoft.EntityFrameworkCore.Issue39690", out var enabled) && enabled;
+
     private static readonly Dictionary<MethodInfo, MethodInfo> PredicateLessMethodInfo = new()
     {
         { QueryableMethods.FirstWithPredicate, QueryableMethods.FirstWithoutPredicate },
@@ -1716,13 +1719,24 @@ public partial class NavigationExpandingExpressionVisitor : ExpressionVisitor
         return new NavigationExpansionExpression(newSource, navigationTree, navigationTree, parameterName);
     }
 
-    private static Expression SnapshotSelectorStructure(Expression expression)
-        => expression is NavigationExpansionExpression { CardinalityReducingGenericMethodInfo: not null } navigationExpansion
-            // A cardinality-reduced subquery yields its pending selector's shape as the element
-            // (e.g. the group element entity for g.OrderBy(...).First()), so entity references
-            // survive and navigations can still be expanded on the result.
-            ? SnapshotExpression(navigationExpansion.PendingSelector)
-            : SnapshotExpression(expression);
+    private Expression SnapshotSelectorStructure(Expression expression)
+    {
+        if (expression is not NavigationExpansionExpression { CardinalityReducingGenericMethodInfo: { } method } navigationExpansion)
+        {
+            return SnapshotExpression(expression);
+        }
+
+        // A cardinality-reduced subquery yields its pending selector's shape as the element
+        // (e.g. the group element entity for g.OrderBy(...).First()), so entity references
+        // survive and navigations can still be expanded on the result.
+        var structure = SnapshotExpression(navigationExpansion.PendingSelector);
+
+        // The OrDefault operators yield null when the subquery has no row, so a required navigation on the result has
+        // to be a left join: an inner join would remove the whole group.
+        return !UseOldBehavior39690 && method.Name.EndsWith("OrDefault", StringComparison.Ordinal)
+            ? _entityReferenceOptionalMarkingExpressionVisitor.Visit(structure)
+            : structure;
+    }
 
     /// <summary>
     ///     Rewrites GroupBy(k).Select(g => ...aggregates...) so reference navigations used in aggregate
@@ -1816,6 +1830,9 @@ public partial class NavigationExpandingExpressionVisitor : ExpressionVisitor
         var groupingParameter = Expression.Parameter(groupByCall.Type.GetSequenceType(), GetParameterName("g"));
         var originalElementType = selector.Parameters[0].Type.GetGenericArguments()[1];
 
+        var groupingKey = Expression.MakeMemberAccess(
+            groupingParameter, groupingParameter.Type.GetProperty(nameof(IGrouping<object, object>.Key))!);
+
         var aggregateReplacements = new Dictionary<Expression, Expression>(ReferenceEqualityComparer.Instance);
         for (var i = 0; i < scanner.Aggregates.Count; i++)
         {
@@ -1827,14 +1844,46 @@ public partial class NavigationExpandingExpressionVisitor : ExpressionVisitor
                 aggregate, groupingParameter, originalElementType, elementType, newSelector);
         }
 
-        var resultBody = new LiftedResultSelectorRebinder(selector.Parameters[0], groupingParameter, aggregateReplacements)
-            .Visit(selector.Body);
+        Expression resultBody;
+        Expression newStructure;
+        if (UseOldBehavior39690)
+        {
+            resultBody = new LiftedResultSelectorRebinder(selector.Parameters[0], groupingKey, aggregateReplacements)
+                .Visit(selector.Body);
+            newStructure = Expression.Default(resultBody.Type);
+        }
+        else
+        {
+            // Stand placeholders in for g.Key and the lifted aggregates so navigation expansion can process
+            // the rest of the projection without seeing the grouping or visiting the rebuilt aggregates again.
+            var keyPlaceholder = Expression.Parameter(groupingKey.Type, GetParameterName("k"));
+            var placeholders = new List<Expression> { keyPlaceholder };
+            var replacements = new List<Expression> { groupingKey };
+            var aggregatePlaceholders = new Dictionary<Expression, Expression>(ReferenceEqualityComparer.Instance);
+            foreach (var (aggregate, replacement) in aggregateReplacements)
+            {
+                var placeholder = Expression.Parameter(aggregate.Type, GetParameterName("a"));
+                aggregatePlaceholders[aggregate] = placeholder;
+                placeholders.Add(placeholder);
+                replacements.Add(replacement);
+            }
+
+            resultBody = new LiftedResultSelectorRebinder(selector.Parameters[0], keyPlaceholder, aggregatePlaceholders)
+                .Visit(selector.Body);
+            resultBody = Visit(resultBody);
+            resultBody = new PendingSelectorExpandingExpressionVisitor(this, _extensibilityHelper, applyIncludes: true).Visit(resultBody);
+
+            newStructure = SnapshotSelectorStructure(resultBody);
+            resultBody = Reduce(resultBody);
+            resultBody = new ReplacingExpressionVisitor(placeholders, replacements).Visit(resultBody);
+        }
+
         var result = Expression.Call(
             QueryableMethods.Select.MakeGenericMethod(groupingParameter.Type, resultBody.Type),
             groupByCall,
             Expression.Quote(Expression.Lambda(resultBody, groupingParameter)));
 
-        var navigationTree = new NavigationTreeExpression(Expression.Default(result.Type.GetSequenceType()));
+        var navigationTree = new NavigationTreeExpression(newStructure);
 
         return new NavigationExpansionExpression(result, navigationTree, navigationTree, GetParameterName("e"));
     }
@@ -1932,18 +1981,36 @@ public partial class NavigationExpandingExpressionVisitor : ExpressionVisitor
         private static readonly string[] PredicateAggregateMethodNames =
             [nameof(Enumerable.Count), nameof(Enumerable.LongCount)];
 
+        private HashSet<ParameterExpression>? _enclosingLambdaParameters;
+        private int _elementLambdaDepth;
+
         public List<GroupingAggregateCall> Aggregates { get; } = [];
         public bool HasUnsupportedUsage { get; private set; }
 
         [return: NotNullIfNotNull(nameof(expression))]
         public override Expression? Visit(Expression? expression)
         {
-            if (expression == groupingParameter)
+            // Expanding the rest of the projection rebinds enclosing lambda parameters, so aggregates
+            // that depend on them (e.g. customers.Select(c => g.Count(o => o.Customer.Name == c.Name))) can't be lifted.
+            if (expression == groupingParameter
+                || (_elementLambdaDepth > 0
+                    && expression is ParameterExpression parameter
+                    && _enclosingLambdaParameters?.Contains(parameter) == true))
             {
                 HasUnsupportedUsage = true;
             }
 
             return base.Visit(expression);
+        }
+
+        protected override Expression VisitLambda<T>(Expression<T> node)
+        {
+            if (!UseOldBehavior39690 && _elementLambdaDepth == 0)
+            {
+                (_enclosingLambdaParameters ??= []).UnionWith(node.Parameters);
+            }
+
+            return base.VisitLambda(node);
         }
 
         protected override Expression VisitMember(MemberExpression memberExpression)
@@ -1959,7 +2026,16 @@ public partial class NavigationExpandingExpressionVisitor : ExpressionVisitor
                 Aggregates.Add(aggregate);
                 if (aggregate.Selector != null)
                 {
-                    base.Visit(aggregate.Selector.Body);
+                    if (UseOldBehavior39690)
+                    {
+                        base.Visit(aggregate.Selector.Body);
+                    }
+                    else
+                    {
+                        _elementLambdaDepth++;
+                        Visit(aggregate.Selector.Body);
+                        _elementLambdaDepth--;
+                    }
                 }
 
                 return methodCallExpression;
@@ -2029,7 +2105,7 @@ public partial class NavigationExpandingExpressionVisitor : ExpressionVisitor
 
     private sealed class LiftedResultSelectorRebinder(
         ParameterExpression originalParameter,
-        ParameterExpression newParameter,
+        Expression keyReplacement,
         Dictionary<Expression, Expression> aggregateReplacements)
         : ExpressionVisitor
     {
@@ -2042,8 +2118,7 @@ public partial class NavigationExpandingExpressionVisitor : ExpressionVisitor
         protected override Expression VisitMember(MemberExpression memberExpression)
             => memberExpression.Expression == originalParameter
                 && memberExpression.Member.Name == nameof(IGrouping<object, object>.Key)
-                    ? Expression.MakeMemberAccess(
-                        newParameter, newParameter.Type.GetProperty(nameof(IGrouping<object, object>.Key))!)
+                    ? keyReplacement
                     : base.VisitMember(memberExpression);
     }
 

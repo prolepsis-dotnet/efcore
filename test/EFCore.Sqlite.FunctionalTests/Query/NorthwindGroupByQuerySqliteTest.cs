@@ -165,6 +165,20 @@ GROUP BY "o"."ProductID"
 """);
     }
 
+    // The COUNT subquery repeats the FirstOrDefault() subquery, which reads the outer MAX() two levels down. SQLite
+    // doesn't allow an outer aggregate that deep.
+    public override Task GroupBy_aggregate_through_navigation_in_subquery_then_navigation_on_result(bool async)
+        => Assert.ThrowsAsync<SqliteException>(
+            () => base.GroupBy_aggregate_through_navigation_in_subquery_then_navigation_on_result(async));
+
+    public override Task GroupBy_aggregate_through_navigation_capturing_subquery_projection_parameter(bool async)
+        => AssertApplyNotSupported(
+            () => base.GroupBy_aggregate_through_navigation_capturing_subquery_projection_parameter(async));
+
+    public override Task GroupBy_aggregate_through_navigation_with_captured_parameter_as_aggregate_selector(bool async)
+        => Assert.ThrowsAsync<SqliteException>(
+            () => base.GroupBy_aggregate_through_navigation_with_captured_parameter_as_aggregate_selector(async));
+
     public override Task AsEnumerable_in_subquery_for_GroupBy(bool async)
         => AssertApplyNotSupported(() => base.AsEnumerable_in_subquery_for_GroupBy(async));
 
