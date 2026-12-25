@@ -195,7 +195,134 @@ ORDER BY [e].[Id]
 """);
     }
 
-    private async Task<Context39277> CreateContext39277(bool complex, bool azureSql)
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task Json_collection_Take_then_Sum_of_nested_scalar_AzureSql(bool complex)
+    {
+        await using var context = await CreateContext39277(complex, azureSql: true);
+
+        var result = await context.Set<Context39277.Entity>()
+            .OrderBy(e => e.Id)
+            .Select(e => e.Document.Entries.OrderBy(entry => entry.Metadata.Number).Take(1).Sum(entry => entry.Metadata.Number))
+            .ToListAsync();
+
+        Assert.Equal([7, 8, 7, 6], result);
+
+        AssertSql(
+            """
+SELECT (
+    SELECT ISNULL(SUM(JSON_VALUE(CAST([e1].[c] AS json), '$.Number' RETURNING int)), 0)
+    FROM (
+        SELECT TOP(1) [e0].[Metadata] AS [c]
+        FROM OPENJSON([e].[Document], '$.Entries') WITH ([Metadata] nvarchar(max) '$.Metadata' AS JSON) AS [e0]
+        ORDER BY JSON_VALUE(CAST([e0].[Metadata] AS json), '$.Number' RETURNING int)
+    ) AS [e1])
+FROM [Entity] AS [e]
+ORDER BY [e].[Id]
+""");
+    }
+
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task Json_collection_SelectMany_with_Take_nested_scalar_AzureSql(bool complex)
+    {
+        await using var context = await CreateContext39277(complex, azureSql: true);
+
+        var result = await context.Set<Context39277.Entity>()
+            .SelectMany(e => e.Document.Entries.OrderBy(entry => entry.Metadata.Number).Take(1))
+            .Select(entry => entry.Metadata.Number)
+            .ToListAsync();
+
+        Assert.Equal([6, 7, 7, 8], result.Order());
+
+        AssertSql(
+            """
+SELECT JSON_VALUE(CAST([e1].[c] AS json), '$.Number' RETURNING int)
+FROM [Entity] AS [e]
+CROSS APPLY (
+    SELECT TOP(1) [e0].[Metadata] AS [c]
+    FROM OPENJSON([e].[Document], '$.Entries') WITH ([Metadata] nvarchar(max) '$.Metadata' AS JSON) AS [e0]
+    ORDER BY JSON_VALUE(CAST([e0].[Metadata] AS json), '$.Number' RETURNING int)
+) AS [e1]
+""");
+    }
+
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task Json_collection_DefaultIfEmpty_nested_scalar_AzureSql(bool complex)
+    {
+        await using var context = await CreateContext39277(complex, azureSql: true);
+
+        var result = await context.Set<Context39277.Entity>()
+            .OrderBy(e => e.Id)
+            .SelectMany(e => e.Document.Entries.Where(entry => entry.Metadata.Number == 8).DefaultIfEmpty(),
+                (e, entry) => (int?)entry!.Metadata.Number)
+            .ToListAsync();
+
+        Assert.Equal([8, 8, null, null], result);
+
+        AssertSql(
+            """
+SELECT JSON_VALUE(CAST([e1].[c] AS json), '$.Number' RETURNING int)
+FROM [Entity] AS [e]
+OUTER APPLY (
+    SELECT [e0].[Metadata] AS [c]
+    FROM OPENJSON([e].[Document], '$.Entries') WITH ([Metadata] nvarchar(max) '$.Metadata' AS JSON) AS [e0]
+    WHERE JSON_VALUE(CAST([e0].[Metadata] AS json), '$.Number' RETURNING int) = 8
+) AS [e1]
+ORDER BY [e].[Id]
+""");
+    }
+
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task Json_collection_ExecuteDelete_with_nested_scalar_predicate_AzureSql(bool complex)
+    {
+        await using var context = await CreateContext39277(complex, azureSql: true);
+        var entities = context.Set<Context39277.Entity>();
+
+        Assert.Equal(1, await entities.Where(e => e.Document.Entries.Any(entry => entry.Metadata.Number == 6)).ExecuteDeleteAsync());
+        Assert.Equal([1, 2, 3], await entities.Select(e => e.Id).OrderBy(i => i).ToListAsync());
+
+        AssertSql(
+            """
+SET NOCOUNT OFF;
+DELETE FROM [e]
+FROM [Entity] AS [e]
+WHERE EXISTS (
+    SELECT 1
+    FROM OPENJSON([e].[Document], '$.Entries') WITH ([Metadata] nvarchar(max) '$.Metadata' AS JSON) AS [e0]
+    WHERE JSON_VALUE(CAST([e0].[Metadata] AS json), '$.Number' RETURNING int) = 6)
+""",
+            //
+            """
+SELECT [e].[Id]
+FROM [Entity] AS [e]
+ORDER BY [e].[Id]
+""");
+    }
+
+    [ConditionalTheory(typeof(SqlServerTestEnvironment), nameof(SqlServerTestEnvironment.IsNotAzureSql)),
+     InlineData(false), InlineData(true)]
+    public async Task Json_collection_Any_with_nested_scalar_predicate_SqlServer_160(bool complex)
+    {
+        await using var context = await CreateContext39277(complex, azureSql: false, compatibilityLevel: 160);
+
+        var result = await context.Set<Context39277.Entity>()
+            .Where(e => e.Document.Entries.Any(entry => entry.Metadata.Number == 6))
+            .Select(e => e.Id)
+            .ToListAsync();
+
+        Assert.Equal([4], result);
+
+        AssertSql(
+            """
+SELECT [e].[Id]
+FROM [Entity] AS [e]
+WHERE EXISTS (
+    SELECT 1
+    FROM OPENJSON([e].[Document], '$.Entries') WITH ([Metadata] nvarchar(max) '$.Metadata' AS JSON) AS [e0]
+    WHERE JSON_VALUE(CAST([e0].[Metadata] AS json), '$.Number' RETURNING int) = 6)
+""");
+    }
+
+    private async Task<Context39277> CreateContext39277(bool complex, bool azureSql, int compatibilityLevel = 170)
     {
         var contextFactory = await InitializeNonSharedTest<Context39277>(
             onConfiguring: b => b.UseSqlServerCompatibilityLevel(170),
@@ -279,11 +406,11 @@ ORDER BY [e].[Id]
         // The query runs with the configuration of the other product, on the same database.
         if (azureSql)
         {
-            optionsBuilder.UseAzureSql(connectionString, b => b.UseCompatibilityLevel(170));
+            optionsBuilder.UseAzureSql(connectionString, b => b.UseCompatibilityLevel(compatibilityLevel));
         }
         else
         {
-            optionsBuilder.UseSqlServer(connectionString, b => b.UseCompatibilityLevel(170));
+            optionsBuilder.UseSqlServer(connectionString, b => b.UseCompatibilityLevel(compatibilityLevel));
         }
 
         return new Context39277(optionsBuilder.Options);
