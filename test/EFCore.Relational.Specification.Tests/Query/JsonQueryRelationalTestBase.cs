@@ -1448,5 +1448,61 @@ public abstract class JsonQueryRelationalTestBase<TFixture>(TFixture fixture) : 
 
     #endregion
 
+    #region GroupByEqualItems
+
+    // Items with the same values are different entities, so Distinct in a group must keep all of them.
+    [Fact]
+    public virtual async Task GroupBy_over_json_collection_Distinct_Count_with_equal_items()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextGroupByEqualItems>(
+            onConfiguring: b => b.ConfigureWarnings(ConfigureWarnings),
+            onModelCreating: m => m.Entity<ContextGroupByEqualItems.Entity>().OwnsMany(e => e.Items, b => b.ToJson()),
+            seed: context =>
+            {
+                context.Add(
+                    new ContextGroupByEqualItems.Entity
+                    {
+                        Items =
+                        [
+                            new ContextGroupByEqualItems.Item { Name = "a", Quantity = 1 },
+                            new ContextGroupByEqualItems.Item { Name = "a", Quantity = 1 },
+                            new ContextGroupByEqualItems.Item { Name = "a", Quantity = 2 },
+                            new ContextGroupByEqualItems.Item { Name = "b", Quantity = 1 }
+                        ]
+                    });
+                return context.SaveChangesAsync();
+            });
+
+        await using var context = contextFactory.CreateDbContext();
+
+        var result = await context.Set<ContextGroupByEqualItems.Entity>()
+            .Select(e => new
+            {
+                Count = e.Items.GroupBy(i => i.Name).Select(g => g.Distinct().Count()).Sum(),
+                CountWithComputedKey = e.Items.GroupBy(i => i.Name.Length).Select(g => g.Distinct().Count()).Sum()
+            })
+            .SingleAsync();
+
+        Assert.Equal(4, result.Count);
+        Assert.Equal(4, result.CountWithComputedKey);
+    }
+
+    protected class ContextGroupByEqualItems(DbContextOptions options) : DbContext(options)
+    {
+        public class Entity
+        {
+            public int Id { get; set; }
+            public List<Item> Items { get; set; } = [];
+        }
+
+        public class Item
+        {
+            public required string Name { get; set; }
+            public int Quantity { get; set; }
+        }
+    }
+
+    #endregion
+
     #endregion
 }

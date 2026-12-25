@@ -4529,6 +4529,32 @@ WHERE [c].[Vin] = '1FA6P8TH8J5123456' AND [c].[DealerId] = 'DEALER-001' AND [o].
         }
     }
 
+    public override async Task GroupBy_over_json_collection_Distinct_Count_with_equal_items()
+    {
+        await base.GroupBy_over_json_collection_Distinct_Count_with_equal_items();
+
+        AssertSql(
+            """
+SELECT TOP(2) (
+    SELECT ISNULL(SUM([i0].[c]), 0)
+    FROM (
+        SELECT COUNT(*) AS [c]
+        FROM OPENJSON([e].[Items], '$') WITH ([Name] nvarchar(max) '$.Name') AS [i]
+        GROUP BY [i].[Name]
+    ) AS [i0]) AS [Count], (
+    SELECT ISNULL(SUM([i3].[c]), 0)
+    FROM (
+        SELECT COUNT(*) AS [c]
+        FROM (
+            SELECT CAST(LEN([i1].[Name]) AS int) AS [Key0]
+            FROM OPENJSON([e].[Items], '$') WITH ([Name] nvarchar(max) '$.Name') AS [i1]
+        ) AS [i2]
+        GROUP BY [i2].[Key0]
+    ) AS [i3]) AS [CountWithComputedKey]
+FROM [Entity] AS [e]
+""");
+    }
+
     public override async Task Value_converter_equality_null_scalar()
     {
         await base.Value_converter_equality_null_scalar();

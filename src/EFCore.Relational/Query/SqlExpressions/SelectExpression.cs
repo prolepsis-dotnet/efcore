@@ -1876,6 +1876,9 @@ public sealed partial class SelectExpression : TableExpressionBase
         clonedSelectExpression._groupBy.Clear();
         clonedSelectExpression.ApplyPredicate(correlationPredicate);
 
+        var elementIdentity = new GroupElementIdentity(
+            _tables.ToList(), Predicate, groupByTerms, _identifier.Select(e => e.Column).ToList());
+
         if (!_identifier.All(e => _groupBy.Contains(e.Column)))
         {
             _preGroupByIdentifier = _identifier.ToList();
@@ -1894,7 +1897,7 @@ public sealed partial class SelectExpression : TableExpressionBase
         return new RelationalGroupByShaperExpression(
             keySelector,
             shaperExpression,
-            new ShapedQueryExpression(clonedSelectExpression, rebuiltShaperExpression));
+            new ShapedQueryExpression(clonedSelectExpression, rebuiltShaperExpression)) { ElementIdentity = elementIdentity };
     }
 
     private static void PopulateGroupByTerms(

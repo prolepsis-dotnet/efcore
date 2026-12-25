@@ -1537,11 +1537,9 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
 
                     case nameof(Queryable.Distinct)
                         when genericMethod == QueryableMethods.Distinct:
-                        enumerableExpression = ignoreDistinct
-                            || (enumerableSource.Selector is StructuralTypeShaperExpression { StructuralType: IEntityType entityType }
-                                && entityType.FindPrimaryKey() != null)
-                                ? enumerableSource
-                                : enumerableSource.SetDistinct(true);
+                        enumerableExpression = ignoreDistinct || IsUniqueInGroup(enumerableSource.Selector, arguments[0])
+                            ? enumerableSource
+                            : enumerableSource.SetDistinct(true);
                         return true;
 
                     case nameof(Queryable.OrderBy)
@@ -1583,6 +1581,32 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
 
         enumerableExpression = null;
         return false;
+    }
+
+    // Whether each entity occurs at most once in the group, so that Distinct makes no difference. A join can repeat an entity.
+    private bool IsUniqueInGroup(Expression selector, Expression source)
+    {
+        if (selector is not StructuralTypeShaperExpression { StructuralType: IEntityType entityType } shaper
+            || entityType.FindPrimaryKey() is not { } primaryKey)
+        {
+            return false;
+        }
+
+        // The items of a JSON collection are identified by their position, which isn't projected. DISTINCT would compare their values, and
+        // remove different items that are equal.
+        if (entityType.IsMappedToJson())
+        {
+            return true;
+        }
+
+        while (source is MethodCallExpression methodCallExpression)
+        {
+            source = methodCallExpression.Arguments[0];
+        }
+
+        return source is RelationalGroupByShaperExpression { ElementIdentity: { } elementIdentity }
+            && Visit(shaper.ValueBufferExpression) is StructuralTypeProjectionExpression projection
+            && elementIdentity.IsUnique(primaryKey.Properties.Select(projection.BindProperty));
     }
 
     private SqlExpression? TranslateAggregateMethod(

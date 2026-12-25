@@ -3819,4 +3819,46 @@ WHERE CAST([d].[Json] AS nvarchar(max)) = [d].[Text]
     [Fact]
     public virtual void Check_all_tests_overridden()
         => TestHelpers.AssertAllMethodsOverridden(GetType());
+
+    public override async Task GroupBy_Distinct_over_unrepeated_entity_with_string_Join()
+    {
+        await base.GroupBy_Distinct_over_unrepeated_entity_with_string_Join();
+
+        AssertSql(
+            """
+@tagId='1'
+
+SELECT ISNULL(STRING_AGG([s].[City], N','), N'')
+FROM [Tags] AS [t]
+INNER JOIN (
+    SELECT [c0].[City], [c].[TagsId]
+    FROM [CustomerTag] AS [c]
+    INNER JOIN [Customers] AS [c0] ON [c].[CustomersId] = [c0].[Id]
+) AS [s] ON [t].[Id] = [s].[TagsId]
+WHERE [t].[Id] = @tagId
+GROUP BY [s].[City]
+ORDER BY [s].[City]
+""",
+            //
+            """
+SELECT (
+    SELECT ISNULL(SUM([s].[c]), 0)
+    FROM (
+        SELECT CAST(LEN(ISNULL(STRING_AGG([t].[Name], N','), N'')) AS int) AS [c]
+        FROM [CustomerTag] AS [c0]
+        INNER JOIN [Tags] AS [t] ON [c0].[TagsId] = [t].[Id]
+        WHERE [c].[Id] = [c0].[CustomersId]
+        GROUP BY [t].[Name]
+    ) AS [s])
+FROM [Customers] AS [c]
+ORDER BY [c].[Id]
+""",
+            //
+            """
+SELECT ISNULL(STRING_AGG([p].[Kind], N','), N'')
+FROM [Parcels] AS [p]
+LEFT JOIN [Destinations] AS [d] ON [p].[Id] = [d].[ParcelId]
+GROUP BY [d].[Region]
+""");
+    }
 }

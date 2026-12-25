@@ -1,6 +1,8 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using Microsoft.EntityFrameworkCore.Query.Internal;
+
 namespace Microsoft.EntityFrameworkCore.Query;
 
 /// <summary>
@@ -32,6 +34,11 @@ public class RelationalGroupByShaperExpression : GroupByShaperExpression
     ///     The expression representing the element selector for this grouping result.
     /// </summary>
     public virtual Expression ElementSelector { get; }
+
+    /// <summary>
+    ///     Tells whether an element can be repeated within a group.
+    /// </summary>
+    internal GroupElementIdentity? ElementIdentity { get; init; }
 
     /// <inheritdoc />
     protected override Expression VisitChildren(ExpressionVisitor visitor)

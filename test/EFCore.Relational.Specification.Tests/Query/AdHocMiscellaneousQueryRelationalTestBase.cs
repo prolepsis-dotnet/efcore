@@ -2094,6 +2094,95 @@ namespace Microsoft.EntityFrameworkCore.Query
         }
 
         #endregion
+
+        #region GroupByDistinctEntity
+
+        // No entity is repeated within a group, so Distinct can be left out. If it weren't, these queries would need APPLY.
+        [Fact]
+        public virtual async Task GroupBy_Distinct_over_unrepeated_entity_with_string_Join()
+        {
+            var contextFactory = await InitializeNonSharedTest<ContextGroupByDistinct>(seed: c => c.SeedAsync());
+            using var context = contextFactory.CreateDbContext();
+
+            var tagId = 1;
+            var customersOfTag = await context.Tags.Where(t => t.Id == tagId)
+                .SelectMany(t => t.Customers)
+                .GroupBy(c => c.City)
+                .OrderBy(g => g.Key)
+                .Select(g => string.Join(",", g.Distinct().Select(c => c.City)))
+                .ToListAsync();
+
+            Assert.Equal(["Oslo,Oslo", "Rome"], customersOfTag);
+
+            var tagsOfCustomer = await context.Customers
+                .OrderBy(c => c.Id)
+                .Select(c => c.Tags.GroupBy(t => t.Name).Select(g => string.Join(",", g.Distinct().Select(t => t.Name)).Length).Sum())
+                .ToListAsync();
+
+            Assert.Equal([3, 1, 1], tagsOfCustomer);
+
+            var parcels = await context.Parcels
+                .GroupBy(p => p.ShipTo.Region)
+                .Select(g => string.Join(",", g.Distinct().Select(p => p.Kind)))
+                .ToListAsync();
+
+            Assert.Equal(["k,k"], parcels);
+        }
+
+        protected class ContextGroupByDistinct(DbContextOptions options) : DbContext(options)
+        {
+            public DbSet<Customer> Customers { get; set; } = null!;
+            public DbSet<Tag> Tags { get; set; } = null!;
+            public DbSet<Parcel> Parcels { get; set; } = null!;
+
+            protected override void OnModelCreating(ModelBuilder modelBuilder)
+            {
+                modelBuilder.Entity<Customer>().Property(c => c.Id).ValueGeneratedNever();
+                modelBuilder.Entity<Tag>().Property(t => t.Id).ValueGeneratedNever();
+                modelBuilder.Entity<Parcel>().OwnsOne(p => p.ShipTo, b => b.ToTable("Destinations"));
+            }
+
+            public Task SeedAsync()
+            {
+                var tag1 = new Tag { Id = 1, Name = "x" };
+                var tag2 = new Tag { Id = 2, Name = "x" };
+                AddRange(
+                    new Customer { Id = 1, City = "Oslo", Tags = [tag1, tag2] },
+                    new Customer { Id = 2, City = "Oslo", Tags = [tag1] },
+                    new Customer { Id = 3, City = "Rome", Tags = [tag1] },
+                    new Parcel { Kind = "k", ShipTo = new Destination { Region = "North" } },
+                    new Parcel { Kind = "k", ShipTo = new Destination { Region = "North" } });
+                return SaveChangesAsync();
+            }
+
+            public class Customer
+            {
+                public int Id { get; set; }
+                public string City { get; set; } = null!;
+                public List<Tag> Tags { get; set; } = [];
+            }
+
+            public class Tag
+            {
+                public int Id { get; set; }
+                public string Name { get; set; } = null!;
+                public List<Customer> Customers { get; set; } = [];
+            }
+
+            public class Parcel
+            {
+                public int Id { get; set; }
+                public string Kind { get; set; } = null!;
+                public Destination ShipTo { get; set; } = null!;
+            }
+
+            public class Destination
+            {
+                public string Region { get; set; } = null!;
+            }
+        }
+
+        #endregion
     }
 }
 
