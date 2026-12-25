@@ -3571,6 +3571,137 @@ public abstract class NorthwindGroupByQueryTestBase<TFixture>(TFixture fixture) 
                 }),
             elementSorter: e => e.Key);
 
+    // The join repeats the customers, so Distinct can't be left out.
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_over_Join_Select_entity_Distinct_aggregates(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Order>()
+                .Join(ss.Set<Customer>(), o => o.CustomerID, c => c.CustomerID, (o, c) => new { Order = o, Customer = c })
+                .GroupBy(x => x.Order.EmployeeID)
+                .Select(g => new
+                {
+                    g.Key,
+                    Count = g.Select(x => x.Customer).Distinct().Count(),
+                    LongCount = g.Select(x => x.Customer).Distinct().LongCount(),
+                    CountWithPredicate = g.Select(x => x.Customer).Distinct().Count(c => c.City == "London"),
+                    Sum = g.Select(x => x.Customer).Distinct().Sum(c => c.CompanyName.Length),
+                    Max = g.Select(x => x.Customer).Distinct().Max(c => c.CompanyName.Length)
+                }),
+            elementSorter: e => e.Key);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_over_SelectMany_Select_entity_Distinct_Count(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Customer>()
+                .SelectMany(c => c.Orders, (c, o) => new { Customer = c, Order = o })
+                .GroupBy(x => x.Customer.Country)
+                .Select(g => new { g.Key, Count = g.Select(x => x.Customer).Distinct().Count() }),
+            elementSorter: e => e.Key);
+
+    // The customers without orders are one null element after Distinct.
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_over_LeftJoin_Select_optional_entity_Distinct_Count(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Customer>()
+                .LeftJoin(ss.Set<Order>(), c => c.CustomerID, o => o.CustomerID, (c, o) => new { Customer = c, Order = o })
+                .GroupBy(x => x.Customer.CustomerID.Length)
+                .Select(g => new { g.Key, Count = g.Select(x => x.Order).Distinct().Count() }),
+            elementSorter: e => e.Key);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_over_Concat_Distinct_Count(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Customer>().Where(c => c.City == "London")
+                .Concat(ss.Set<Customer>().Where(c => c.Country == "UK"))
+                .GroupBy(c => c.City)
+                .Select(g => new { g.Key, Count = g.Distinct().Count() }),
+            elementSorter: e => e.Key);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_Select_reference_navigation_Distinct_Count(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Order>()
+                .GroupBy(o => o.EmployeeID)
+                .Select(g => new { g.Key, Count = g.Select(o => o.Customer).Distinct().Count() }),
+            elementSorter: e => e.Key);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_over_Join_Where_entity_Distinct_Count(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Order>()
+                .Join(ss.Set<Customer>(), o => o.CustomerID, c => c.CustomerID, (o, c) => new { Order = o, Customer = c })
+                .GroupBy(x => x.Order.EmployeeID)
+                .Where(g => g.Select(x => x.Customer).Distinct().Count() > 50)
+                .Select(g => g.Key));
+
+    // Each order occurs only once in a group, although customers are joined.
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_over_Join_Select_unrepeated_entity_Distinct_aggregates(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Order>()
+                .Join(ss.Set<Customer>(), o => o.CustomerID, c => c.CustomerID, (o, c) => new { Order = o, Customer = c })
+                .GroupBy(x => x.Customer.City)
+                .Select(g => new
+                {
+                    g.Key,
+                    Count = g.Select(x => x.Order).Distinct().Count(),
+                    Sum = g.Where(x => x.Order.EmployeeID > 3).Select(x => x.Order).Distinct().Sum(o => o.OrderID % 7)
+                }),
+            elementSorter: e => e.Key);
+
+    // The key of an order detail fixes the order, and so the customer too.
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_over_nested_SelectMany_Select_unrepeated_entity_Distinct_aggregates(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Customer>()
+                .SelectMany(c => c.Orders, (c, o) => new { Customer = c, Order = o })
+                .SelectMany(x => x.Order.OrderDetails, (x, od) => new { x.Customer, x.Order, OrderDetail = od })
+                .GroupBy(x => x.Customer.City)
+                .Select(g => new
+                {
+                    g.Key,
+                    Count = g.Select(x => x.OrderDetail).Distinct().Count(),
+                    Sum = g.Select(x => x.OrderDetail).Distinct().Sum(od => od.Quantity)
+                }),
+            elementSorter: e => e.Key);
+
+    // The key isn't a column, so the join is in a subquery.
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_with_computed_key_over_joined_from_clauses_Select_entity_Distinct_Count(bool async)
+        => AssertQuery(
+            async,
+            ss => (from c in ss.Set<Customer>()
+                   from o in ss.Set<Order>()
+                   where o.CustomerID == c.CustomerID
+                   select new { Customer = c, Order = o })
+                .GroupBy(x => x.Customer.CompanyName.Length)
+                .Select(g => new
+                {
+                    g.Key,
+                    Unrepeated = g.Select(x => x.Order).Distinct().Count(),
+                    Repeated = g.Select(x => x.Customer).Distinct().Count()
+                }),
+            elementSorter: e => e.Key);
+
+    // The join repeats the orders, but not within the group of one employee.
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_by_key_of_joined_entity_Select_entity_Distinct_Count(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Order>()
+                .SelectMany(o => ss.Set<Employee>().Where(e => e.EmployeeID <= o.EmployeeID), (o, e) => new { Order = o, Employee = e })
+                .GroupBy(x => x.Employee.EmployeeID)
+                .Select(g => new { g.Key, Count = g.Select(x => x.Order).Distinct().Count() }),
+            elementSorter: e => e.Key);
+
     // The sum would be over the outer group, since its argument has only outer columns.
     [Theory, MemberData(nameof(IsAsyncData))]
     public virtual Task GroupBy_Select_Distinct_Sum_over_only_the_key(bool async)

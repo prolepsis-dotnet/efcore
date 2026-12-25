@@ -978,4 +978,70 @@ WHERE "t"."Kind" = 1
     }
 
     #endregion
+
+    #region GroupByDistinctEntityNullableKey
+
+    // The column of the alternate key is nullable, because the entity shares its table with another one and is optional. So the same key value
+    // (null) can be in several rows. SQL Server doesn't allow that.
+    [Fact]
+    public virtual async Task GroupBy_nullable_alternate_key_column_Distinct_over_repeated_entity()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextNullableAlternateKey>(
+            seed: async context =>
+            {
+                // SaveChanges can't insert several rows that have null in the column of the key
+                await context.Database.ExecuteSqlAsync($"""INSERT INTO "Accounts" ("Id") VALUES (1), (2)""");
+                await context.Database.ExecuteSqlAsync($"""INSERT INTO "Tag" ("Id") VALUES (1), (2)""");
+            });
+        using var context = contextFactory.CreateDbContext();
+
+        var result = await context.Set<ContextNullableAlternateKey.Account>()
+            .SelectMany(a => context.Set<ContextNullableAlternateKey.Tag>(), (a, t) => new { Account = a, Tag = t })
+            .GroupBy(x => x.Account.Code)
+            .Select(g => g.Select(x => x.Tag).Distinct().Count())
+            .SingleAsync();
+
+        Assert.Equal(2, result);
+    }
+
+    private class ContextNullableAlternateKey(DbContextOptions options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<Tag>();
+            modelBuilder.Entity<Account>(b =>
+            {
+                b.ToTable("Accounts");
+                b.Property(a => a.Code).HasColumnName("Code");
+                b.HasOne(a => a.Profile).WithOne().HasForeignKey<Profile>(p => p.Id);
+            });
+            modelBuilder.Entity<Profile>(b =>
+            {
+                b.ToTable("Accounts");
+                b.Property(p => p.Code).HasColumnName("Code");
+                b.HasAlternateKey(p => p.Code);
+            });
+        }
+
+        public class Account
+        {
+            public int Id { get; set; }
+            public string? Code { get; set; }
+            public Profile? Profile { get; set; }
+        }
+
+        public class Profile
+        {
+            public int Id { get; set; }
+            public string Code { get; set; } = null!;
+            public int Rank { get; set; }
+        }
+
+        public class Tag
+        {
+            public int Id { get; set; }
+        }
+    }
+
+    #endregion
 }

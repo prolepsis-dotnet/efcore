@@ -4471,6 +4471,237 @@ WHERE [c].[CustomerID] LIKE N'A%'
 """);
     }
 
+    public override async Task GroupBy_over_Join_Select_entity_Distinct_aggregates(bool async)
+    {
+        await base.GroupBy_over_Join_Select_entity_Distinct_aggregates(async);
+
+        AssertSql(
+            """
+SELECT [o].[EmployeeID] AS [Key], (
+    SELECT COUNT(*)
+    FROM (
+        SELECT DISTINCT [c0].[CustomerID], [c0].[Address], [c0].[City], [c0].[CompanyName], [c0].[ContactName], [c0].[ContactTitle], [c0].[Country], [c0].[Fax], [c0].[Phone], [c0].[PostalCode], [c0].[Region]
+        FROM [Orders] AS [o0]
+        INNER JOIN [Customers] AS [c0] ON [o0].[CustomerID] = [c0].[CustomerID]
+        WHERE [o].[EmployeeID] = [o0].[EmployeeID] OR ([o].[EmployeeID] IS NULL AND [o0].[EmployeeID] IS NULL)
+    ) AS [s]) AS [Count], (
+    SELECT COUNT_BIG(*)
+    FROM (
+        SELECT DISTINCT [c1].[CustomerID], [c1].[Address], [c1].[City], [c1].[CompanyName], [c1].[ContactName], [c1].[ContactTitle], [c1].[Country], [c1].[Fax], [c1].[Phone], [c1].[PostalCode], [c1].[Region]
+        FROM [Orders] AS [o1]
+        INNER JOIN [Customers] AS [c1] ON [o1].[CustomerID] = [c1].[CustomerID]
+        WHERE [o].[EmployeeID] = [o1].[EmployeeID] OR ([o].[EmployeeID] IS NULL AND [o1].[EmployeeID] IS NULL)
+    ) AS [s0]) AS [LongCount], (
+    SELECT COUNT(*)
+    FROM (
+        SELECT DISTINCT [c2].[CustomerID], [c2].[Address], [c2].[City], [c2].[CompanyName], [c2].[ContactName], [c2].[ContactTitle], [c2].[Country], [c2].[Fax], [c2].[Phone], [c2].[PostalCode], [c2].[Region]
+        FROM [Orders] AS [o2]
+        INNER JOIN [Customers] AS [c2] ON [o2].[CustomerID] = [c2].[CustomerID]
+        WHERE ([o].[EmployeeID] = [o2].[EmployeeID] OR ([o].[EmployeeID] IS NULL AND [o2].[EmployeeID] IS NULL)) AND [c2].[City] = N'London'
+    ) AS [s1]) AS [CountWithPredicate], (
+    SELECT ISNULL(SUM(CAST(LEN([s2].[CompanyName]) AS int)), 0)
+    FROM (
+        SELECT DISTINCT [c3].[CustomerID], [c3].[Address], [c3].[City], [c3].[CompanyName], [c3].[ContactName], [c3].[ContactTitle], [c3].[Country], [c3].[Fax], [c3].[Phone], [c3].[PostalCode], [c3].[Region]
+        FROM [Orders] AS [o3]
+        INNER JOIN [Customers] AS [c3] ON [o3].[CustomerID] = [c3].[CustomerID]
+        WHERE [o].[EmployeeID] = [o3].[EmployeeID] OR ([o].[EmployeeID] IS NULL AND [o3].[EmployeeID] IS NULL)
+    ) AS [s2]) AS [Sum], MAX(CAST(LEN([c].[CompanyName]) AS int)) AS [Max]
+FROM [Orders] AS [o]
+INNER JOIN [Customers] AS [c] ON [o].[CustomerID] = [c].[CustomerID]
+GROUP BY [o].[EmployeeID]
+""");
+    }
+
+    public override async Task GroupBy_over_SelectMany_Select_entity_Distinct_Count(bool async)
+    {
+        await base.GroupBy_over_SelectMany_Select_entity_Distinct_Count(async);
+
+        AssertSql(
+            """
+SELECT [c].[Country] AS [Key], (
+    SELECT COUNT(*)
+    FROM (
+        SELECT DISTINCT [c0].[CustomerID], [c0].[Address], [c0].[City], [c0].[CompanyName], [c0].[ContactName], [c0].[ContactTitle], [c0].[Country], [c0].[Fax], [c0].[Phone], [c0].[PostalCode], [c0].[Region]
+        FROM [Customers] AS [c0]
+        INNER JOIN [Orders] AS [o0] ON [c0].[CustomerID] = [o0].[CustomerID]
+        WHERE [c].[Country] = [c0].[Country] OR ([c].[Country] IS NULL AND [c0].[Country] IS NULL)
+    ) AS [s]) AS [Count]
+FROM [Customers] AS [c]
+INNER JOIN [Orders] AS [o] ON [c].[CustomerID] = [o].[CustomerID]
+GROUP BY [c].[Country]
+""");
+    }
+
+    public override async Task GroupBy_over_LeftJoin_Select_optional_entity_Distinct_Count(bool async)
+    {
+        await base.GroupBy_over_LeftJoin_Select_optional_entity_Distinct_Count(async);
+
+        AssertSql(
+            """
+SELECT [s].[Key], (
+    SELECT COUNT(*)
+    FROM (
+        SELECT DISTINCT [s0].[OrderID], [s0].[CustomerID0], [s0].[EmployeeID], [s0].[OrderDate]
+        FROM (
+            SELECT [o0].[OrderID], [o0].[CustomerID] AS [CustomerID0], [o0].[EmployeeID], [o0].[OrderDate], CAST(LEN([c0].[CustomerID]) AS int) AS [Key]
+            FROM [Customers] AS [c0]
+            LEFT JOIN [Orders] AS [o0] ON [c0].[CustomerID] = [o0].[CustomerID]
+        ) AS [s0]
+        WHERE [s].[Key] = [s0].[Key] OR ([s].[Key] IS NULL AND [s0].[Key] IS NULL)
+    ) AS [s1]) AS [Count]
+FROM (
+    SELECT CAST(LEN([c].[CustomerID]) AS int) AS [Key]
+    FROM [Customers] AS [c]
+    LEFT JOIN [Orders] AS [o] ON [c].[CustomerID] = [o].[CustomerID]
+) AS [s]
+GROUP BY [s].[Key]
+""");
+    }
+
+    public override async Task GroupBy_over_Concat_Distinct_Count(bool async)
+    {
+        await base.GroupBy_over_Concat_Distinct_Count(async);
+
+        AssertSql(
+            """
+SELECT [u].[City] AS [Key], (
+    SELECT COUNT(*)
+    FROM (
+        SELECT DISTINCT [u0].[CustomerID], [u0].[Address], [u0].[City], [u0].[CompanyName], [u0].[ContactName], [u0].[ContactTitle], [u0].[Country], [u0].[Fax], [u0].[Phone], [u0].[PostalCode], [u0].[Region]
+        FROM (
+            SELECT [c1].[CustomerID], [c1].[Address], [c1].[City], [c1].[CompanyName], [c1].[ContactName], [c1].[ContactTitle], [c1].[Country], [c1].[Fax], [c1].[Phone], [c1].[PostalCode], [c1].[Region]
+            FROM [Customers] AS [c1]
+            WHERE [c1].[City] = N'London'
+            UNION ALL
+            SELECT [c2].[CustomerID], [c2].[Address], [c2].[City], [c2].[CompanyName], [c2].[ContactName], [c2].[ContactTitle], [c2].[Country], [c2].[Fax], [c2].[Phone], [c2].[PostalCode], [c2].[Region]
+            FROM [Customers] AS [c2]
+            WHERE [c2].[Country] = N'UK'
+        ) AS [u0]
+        WHERE [u].[City] = [u0].[City] OR ([u].[City] IS NULL AND [u0].[City] IS NULL)
+    ) AS [u1]) AS [Count]
+FROM (
+    SELECT [c].[City]
+    FROM [Customers] AS [c]
+    WHERE [c].[City] = N'London'
+    UNION ALL
+    SELECT [c0].[City]
+    FROM [Customers] AS [c0]
+    WHERE [c0].[Country] = N'UK'
+) AS [u]
+GROUP BY [u].[City]
+""");
+    }
+
+    public override async Task GroupBy_Select_reference_navigation_Distinct_Count(bool async)
+    {
+        await base.GroupBy_Select_reference_navigation_Distinct_Count(async);
+
+        AssertSql(
+            """
+SELECT [o].[EmployeeID] AS [Key], (
+    SELECT COUNT(*)
+    FROM (
+        SELECT DISTINCT [c].[CustomerID], [c].[Address], [c].[City], [c].[CompanyName], [c].[ContactName], [c].[ContactTitle], [c].[Country], [c].[Fax], [c].[Phone], [c].[PostalCode], [c].[Region]
+        FROM [Orders] AS [o0]
+        LEFT JOIN [Customers] AS [c] ON [o0].[CustomerID] = [c].[CustomerID]
+        WHERE [o].[EmployeeID] = [o0].[EmployeeID] OR ([o].[EmployeeID] IS NULL AND [o0].[EmployeeID] IS NULL)
+    ) AS [s]) AS [Count]
+FROM [Orders] AS [o]
+GROUP BY [o].[EmployeeID]
+""");
+    }
+
+    public override async Task GroupBy_over_Join_Where_entity_Distinct_Count(bool async)
+    {
+        await base.GroupBy_over_Join_Where_entity_Distinct_Count(async);
+
+        AssertSql(
+            """
+SELECT [o].[EmployeeID]
+FROM [Orders] AS [o]
+INNER JOIN [Customers] AS [c] ON [o].[CustomerID] = [c].[CustomerID]
+GROUP BY [o].[EmployeeID]
+HAVING (
+    SELECT COUNT(*)
+    FROM (
+        SELECT DISTINCT [c0].[CustomerID], [c0].[Address], [c0].[City], [c0].[CompanyName], [c0].[ContactName], [c0].[ContactTitle], [c0].[Country], [c0].[Fax], [c0].[Phone], [c0].[PostalCode], [c0].[Region]
+        FROM [Orders] AS [o0]
+        INNER JOIN [Customers] AS [c0] ON [o0].[CustomerID] = [c0].[CustomerID]
+        WHERE [o].[EmployeeID] = [o0].[EmployeeID] OR ([o].[EmployeeID] IS NULL AND [o0].[EmployeeID] IS NULL)
+    ) AS [s]) > 50
+""");
+    }
+
+    public override async Task GroupBy_over_Join_Select_unrepeated_entity_Distinct_aggregates(bool async)
+    {
+        await base.GroupBy_over_Join_Select_unrepeated_entity_Distinct_aggregates(async);
+
+        AssertSql(
+            """
+SELECT [c].[City] AS [Key], COUNT(*) AS [Count], ISNULL(SUM(CASE
+    WHEN [o].[EmployeeID] > 3 THEN [o].[OrderID] % 7
+END), 0) AS [Sum]
+FROM [Orders] AS [o]
+INNER JOIN [Customers] AS [c] ON [o].[CustomerID] = [c].[CustomerID]
+GROUP BY [c].[City]
+""");
+    }
+
+    public override async Task GroupBy_over_nested_SelectMany_Select_unrepeated_entity_Distinct_aggregates(bool async)
+    {
+        await base.GroupBy_over_nested_SelectMany_Select_unrepeated_entity_Distinct_aggregates(async);
+
+        AssertSql(
+            """
+SELECT [c].[City] AS [Key], COUNT(*) AS [Count], ISNULL(SUM(CAST([o0].[Quantity] AS int)), 0) AS [Sum]
+FROM [Customers] AS [c]
+INNER JOIN [Orders] AS [o] ON [c].[CustomerID] = [o].[CustomerID]
+INNER JOIN [Order Details] AS [o0] ON [o].[OrderID] = [o0].[OrderID]
+GROUP BY [c].[City]
+""");
+    }
+
+    public override async Task GroupBy_with_computed_key_over_joined_from_clauses_Select_entity_Distinct_Count(bool async)
+    {
+        await base.GroupBy_with_computed_key_over_joined_from_clauses_Select_entity_Distinct_Count(async);
+
+        AssertSql(
+            """
+SELECT [s].[Key], COUNT(*) AS [Unrepeated], (
+    SELECT COUNT(*)
+    FROM (
+        SELECT DISTINCT [s0].[CustomerID], [s0].[Address], [s0].[City], [s0].[CompanyName], [s0].[ContactName], [s0].[ContactTitle], [s0].[Country], [s0].[Fax], [s0].[Phone], [s0].[PostalCode], [s0].[Region]
+        FROM (
+            SELECT [c0].[CustomerID], [c0].[Address], [c0].[City], [c0].[CompanyName], [c0].[ContactName], [c0].[ContactTitle], [c0].[Country], [c0].[Fax], [c0].[Phone], [c0].[PostalCode], [c0].[Region], CAST(LEN([c0].[CompanyName]) AS int) AS [Key]
+            FROM [Customers] AS [c0]
+            CROSS JOIN [Orders] AS [o0]
+            WHERE [o0].[CustomerID] = [c0].[CustomerID]
+        ) AS [s0]
+        WHERE [s].[Key] = [s0].[Key] OR ([s].[Key] IS NULL AND [s0].[Key] IS NULL)
+    ) AS [s1]) AS [Repeated]
+FROM (
+    SELECT CAST(LEN([c].[CompanyName]) AS int) AS [Key]
+    FROM [Customers] AS [c]
+    CROSS JOIN [Orders] AS [o]
+    WHERE [o].[CustomerID] = [c].[CustomerID]
+) AS [s]
+GROUP BY [s].[Key]
+""");
+    }
+
+    public override async Task GroupBy_by_key_of_joined_entity_Select_entity_Distinct_Count(bool async)
+    {
+        await base.GroupBy_by_key_of_joined_entity_Select_entity_Distinct_Count(async);
+
+        AssertSql(
+            """
+SELECT [e].[EmployeeID] AS [Key], COUNT(*) AS [Count]
+FROM [Orders] AS [o]
+INNER JOIN [Employees] AS [e] ON [o].[EmployeeID] >= [e].[EmployeeID]
+GROUP BY [e].[EmployeeID]
+""");
+    }
+
     public override async Task GroupBy_Select_Distinct_Sum_over_only_the_key(bool async)
     {
         await base.GroupBy_Select_Distinct_Sum_over_only_the_key(async);

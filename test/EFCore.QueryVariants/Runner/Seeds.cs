@@ -42,6 +42,18 @@ public static class Seeds
                 tickets => tickets.Join(Tables.All<Agent>(), t => t.AgentId, a => a.Id, (t, a) => new Row<Ticket, Agent>(t, a))
                     .Select(r => new Row<int, string>(r.A.Id, r.B.Name))),
 
+            // https://github.com/prolepsis-dotnet/efcore/issues/119
+            ["GroupByDistinctJoinedEntity"] = Seed(
+                tickets => tickets.Join(Tables.All<Agent>(), t => t.AgentId, a => a.Id, (t, a) => new Row<Ticket, Agent>(t, a))
+                    .GroupBy(r => r.A.Channel)
+                    .Select(
+                        g => new Row<Channel, int, int>(
+                            g.Key, g.Select(r => r.B).Distinct().Count(), g.Select(r => r.B).Distinct().Sum(a => a.Level)))),
+
+            ["GroupByDistinctUnrepeatedEntity"] = Seed(
+                tickets => tickets.GroupBy(t => t.Channel)
+                    .Select(g => new Row<Channel, int, int>(g.Key, g.Distinct().Count(), g.Distinct().Sum(t => t.Priority)))),
+
             ["LeftJoinOrders"] = Seed(
                 tickets => tickets.LeftJoin(Tables.All<Order>(), t => t.OrderId, o => (int?)o.Id, (t, o) => new OptionalRow<Ticket, Order>(t, o))
                     .Select(r => new Row<int, int?>(r.A.Id, (int?)r.B!.Total))),
