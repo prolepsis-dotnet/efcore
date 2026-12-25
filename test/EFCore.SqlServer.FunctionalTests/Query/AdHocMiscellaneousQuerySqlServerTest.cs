@@ -3599,6 +3599,187 @@ ORDER BY [s0].[PickupStatusId]
 
     #endregion
 
+    #region NullableTimeZone
+
+    [ConditionalFact(typeof(SqlServerTestEnvironment), nameof(SqlServerTestEnvironment.IsSqlClrSupported))]
+    public virtual async Task AtTimeZone_with_nullable_time_zone_compared_to_null()
+    {
+        var contextFactory = await InitializeNonSharedTest<NullableTimeZoneContext>(seed: c => c.SeedAsync());
+
+        using var context = contextFactory.CreateDbContext();
+
+#pragma warning disable CS8073 // The result of the expression is always the same since a value of this type is never equal to 'null'
+        var result = await context.Appointments
+            .Where(a => EF.Functions.AtTimeZone(a.Start, a.TimeZone!) == null)
+            .Select(a => a.Id)
+            .ToListAsync();
+#pragma warning restore CS8073 // The result of the expression is always the same since a value of this type is never equal to 'null'
+
+        Assert.Equal([2], result);
+
+        AssertSql(
+            """
+SELECT [a].[Id]
+FROM [Appointments] AS [a]
+WHERE [a].[TimeZone] IS NULL
+""");
+    }
+
+    protected class NullableTimeZoneContext(DbContextOptions options) : DbContext(options)
+    {
+        public DbSet<Appointment> Appointments
+            => Set<Appointment>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+            => modelBuilder.Entity<Appointment>().Property(a => a.Id).ValueGeneratedNever();
+
+        public Task SeedAsync()
+        {
+            AddRange(
+                new Appointment { Id = 1, Start = new DateTime(2020, 1, 1), TimeZone = "UTC" },
+                new Appointment { Id = 2, Start = new DateTime(2020, 1, 1), TimeZone = null });
+
+            return SaveChangesAsync();
+        }
+
+        public class Appointment
+        {
+            public int Id { get; set; }
+            public DateTime Start { get; set; }
+            public string? TimeZone { get; set; }
+        }
+    }
+
+    #endregion
+
+    #region FixedLengthBinaryInJson
+
+    [Fact]
+    public virtual async Task Fixed_length_binary_property_in_json()
+    {
+        var contextFactory = await InitializeNonSharedTest<FixedLengthBinaryInJsonContext>(seed: c => c.SeedAsync());
+
+        using var context = contextFactory.CreateDbContext();
+
+        Assert.Equal([2], await context.Files.Where(f => f.Info.Hash == new byte[] { 1, 2, 3, 5 }).Select(f => f.Id).ToListAsync());
+        Assert.Equal([[1, 2, 3, 4], [1, 2, 3, 5]], await context.Files.OrderBy(f => f.Id).Select(f => f.Info.Hash).ToListAsync());
+
+        AssertSql(
+            """
+SELECT [f].[Id]
+FROM [Files] AS [f]
+OUTER APPLY OPENJSON([f].[Info]) WITH ([Hash] binary(4) '$.Hash') AS [h]
+WHERE [h].[Hash] = 0x01020305
+""",
+            //
+            """
+SELECT [h].[Hash]
+FROM [Files] AS [f]
+OUTER APPLY OPENJSON([f].[Info]) WITH ([Hash] binary(4) '$.Hash') AS [h]
+ORDER BY [f].[Id]
+""");
+    }
+
+    protected class FixedLengthBinaryInJsonContext(DbContextOptions options) : DbContext(options)
+    {
+        public DbSet<StoredFile> Files
+            => Set<StoredFile>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+            => modelBuilder.Entity<StoredFile>(b =>
+            {
+                b.Property(f => f.Id).ValueGeneratedNever();
+                b.ComplexProperty(
+                    f => f.Info, i =>
+                    {
+                        i.ToJson();
+                        i.Property(x => x.Hash).HasColumnType("binary(4)");
+                    });
+            });
+
+        public Task SeedAsync()
+        {
+            AddRange(
+                new StoredFile { Id = 1, Info = new FileInfo { Hash = [1, 2, 3, 4] } },
+                new StoredFile { Id = 2, Info = new FileInfo { Hash = [1, 2, 3, 5] } });
+
+            return SaveChangesAsync();
+        }
+
+        public class StoredFile
+        {
+            public int Id { get; set; }
+            public FileInfo Info { get; set; } = null!;
+        }
+
+        public class FileInfo
+        {
+            public byte[] Hash { get; set; } = null!;
+        }
+    }
+
+    #endregion
+
+    #region TextAndJsonCollections
+
+    [ConditionalFact(typeof(SqlServerTestEnvironment), nameof(SqlServerTestEnvironment.IsJsonTypeSupported))]
+    public virtual async Task Compare_collection_in_text_column_with_collection_in_json_column()
+    {
+        var contextFactory = await InitializeNonSharedTest<TextAndJsonCollectionsContext>(
+            onConfiguring: b => b.UseSqlServerCompatibilityLevel(170),
+            seed: c => c.SeedAsync());
+
+        using var context = contextFactory.CreateDbContext();
+
+        Assert.Equal([1], await context.Draws.Where(d => d.Text == d.Json).Select(d => d.Id).ToListAsync());
+        Assert.Equal([1], await context.Draws.Where(d => d.Json == d.Text).Select(d => d.Id).ToListAsync());
+
+        AssertSql(
+            """
+SELECT [d].[Id]
+FROM [Draws] AS [d]
+WHERE [d].[Text] = CAST([d].[Json] AS nvarchar(max))
+""",
+            //
+            """
+SELECT [d].[Id]
+FROM [Draws] AS [d]
+WHERE CAST([d].[Json] AS nvarchar(max)) = [d].[Text]
+""");
+    }
+
+    protected class TextAndJsonCollectionsContext(DbContextOptions options) : DbContext(options)
+    {
+        public DbSet<Draw> Draws
+            => Set<Draw>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+            => modelBuilder.Entity<Draw>(b =>
+            {
+                b.Property(d => d.Id).ValueGeneratedNever();
+                b.PrimitiveCollection(d => d.Text).HasColumnType("nvarchar(max)");
+                b.PrimitiveCollection(d => d.Json).HasColumnType("json");
+            });
+
+        public Task SeedAsync()
+        {
+            AddRange(
+                new Draw { Id = 1, Text = [1, 2], Json = [1, 2] },
+                new Draw { Id = 2, Text = [1, 2], Json = [2, 1] });
+
+            return SaveChangesAsync();
+        }
+
+        public class Draw
+        {
+            public int Id { get; set; }
+            public List<int> Text { get; set; } = [];
+            public List<int> Json { get; set; } = [];
+        }
+    }
+
+    #endregion
+
     [Fact]
     public virtual void Check_all_tests_overridden()
         => TestHelpers.AssertAllMethodsOverridden(GetType());
