@@ -207,7 +207,12 @@ public sealed class SqlServerJsonPostprocessor(
                 {
                     foreach (var projection in result.Projection)
                     {
-                        if (projection.Expression is ColumnExpression column
+                        // A whole JSON object can be projected as the bare column, or as a JsonScalarExpression with an empty path over it.
+                        var projected = projection.Expression is JsonScalarExpression { Path.Count: 0 } jsonScalar
+                            ? jsonScalar.Json
+                            : projection.Expression;
+
+                        if (projected is ColumnExpression column
                             && _jsonColumnsToCast.Contains((column.TableAlias, column.Name)))
                         {
                             _jsonColumnsToCast.Add((selectAlias, projection.Alias));
@@ -304,7 +309,7 @@ public sealed class SqlServerJsonPostprocessor(
                 && jsonScalar.TypeMapping?.ElementTypeMapping is null
                 && _jsonColumnsToCast.Contains((columnExpression.TableAlias, columnExpression.Name)):
             {
-                var visited = (JsonScalarExpression)base.Visit(jsonScalar);
+                var visited = (JsonScalarExpression)base.VisitExtension(jsonScalar);
 
                 return visited.Update(sqlExpressionFactory.Convert(
                     columnExpression.ApplyTypeMapping(jsonTypeMapping.WithStoreTypeAndSize("nvarchar(max)", null)),
