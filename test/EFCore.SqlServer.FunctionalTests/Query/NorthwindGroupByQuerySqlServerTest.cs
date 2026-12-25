@@ -2518,6 +2518,24 @@ GROUP BY [o].[EmployeeID]
 """);
     }
 
+    public override async Task GroupBy_aggregate_over_uncorrelated_subquery_with_predicate_that_is_always_false(bool async)
+    {
+        await base.GroupBy_aggregate_over_uncorrelated_subquery_with_predicate_that_is_always_false(async);
+
+        AssertSql(
+            """
+SELECT [o].[EmployeeID] AS [Key], COALESCE(MAX([s].[value]), N'None') AS [Max]
+FROM [Orders] AS [o]
+CROSS JOIN (
+    SELECT (
+        SELECT TOP(1) CAST(NULL AS nvarchar(15))
+        FROM [Employees] AS [e]
+        ORDER BY [e].[EmployeeID]) AS [value]
+) AS [s]
+GROUP BY [o].[EmployeeID]
+""");
+    }
+
     public override async Task Aggregate_without_GroupBy_with_predicate_that_is_always_false(bool async)
     {
         await base.Aggregate_without_GroupBy_with_predicate_that_is_always_false(async);

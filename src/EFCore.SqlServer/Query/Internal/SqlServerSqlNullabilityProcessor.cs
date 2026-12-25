@@ -216,8 +216,24 @@ public class SqlServerSqlNullabilityProcessor(
             SqlConstantExpression { Value: null, TypeMapping: { } typeMapping }
                 => Dependencies.SqlExpressionFactory.Convert(expression, expression.Type, GetSystemTypeMapping(typeMapping)),
             DistinctExpression distinct => distinct.Update(ApplyTypeToNull(distinct.Operand)),
+            ScalarSubqueryExpression subquery => subquery.Update(ApplyTypeToNullProjection(subquery.Subquery)),
             _ => expression
         };
+
+    private SelectExpression ApplyTypeToNullProjection(SelectExpression select)
+        => select.Projection is [var projection]
+            && ApplyTypeToNull(projection.Expression) is var typed
+            && typed != projection.Expression
+                ? select.Update(
+                    select.Tables,
+                    select.Predicate,
+                    select.GroupBy,
+                    select.Having,
+                    [projection.Update(typed)],
+                    select.Orderings,
+                    select.Offset,
+                    select.Limit)
+                : select;
 
     // CAST can't convert to an alias type (CREATE TYPE ... FROM). We don't know the type behind the alias, so use the default for the CLR type.
     private RelationalTypeMapping GetSystemTypeMapping(RelationalTypeMapping typeMapping)
@@ -331,20 +347,7 @@ public class SqlServerSqlNullabilityProcessor(
             {
                 var result = (JoinExpressionBase)base.VisitExtension(node);
 
-                return result.Table is SelectExpression { Projection: [var projection] } select
-                    && ApplyTypeToNull(projection.Expression) is var typed
-                    && typed != projection.Expression
-                        ? result.Update(
-                            select.Update(
-                                select.Tables,
-                                select.Predicate,
-                                select.GroupBy,
-                                select.Having,
-                                [projection.Update(typed)],
-                                select.Orderings,
-                                select.Offset,
-                                select.Limit))
-                        : result;
+                return result.Table is SelectExpression select ? result.Update(ApplyTypeToNullProjection(select)) : result;
             }
 
             default:

@@ -467,6 +467,27 @@ public abstract class NorthwindGroupByQueryTestBase<TFixture>(TFixture fixture) 
     }
 
     [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_aggregate_over_uncorrelated_subquery_with_predicate_that_is_always_false(bool async)
+    {
+        var cities = Array.Empty<string>();
+
+        return AssertQuery(
+            async,
+            ss => ss.Set<Order>()
+                .GroupBy(o => o.EmployeeID)
+                .Select(g => new
+                {
+                    g.Key,
+                    Max = g.Max(string? (Order o) => ss.Set<Employee>()
+                            .OrderBy(e => e.EmployeeID)
+                            .Select(e => cities.Contains(e.City) ? e.City : null)
+                            .FirstOrDefault())
+                        ?? "None"
+                }),
+            elementSorter: e => e.Key);
+    }
+
+    [Theory, MemberData(nameof(IsAsyncData))]
     public virtual Task Aggregate_without_GroupBy_with_predicate_that_is_always_false(bool async)
     {
         var ids = Array.Empty<int>();
