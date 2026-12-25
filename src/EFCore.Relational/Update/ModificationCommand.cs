@@ -1339,7 +1339,36 @@ public class ModificationCommand : IModificationCommand, INonTrackedModification
                     && property == entry.EntityType.FindDiscriminatorProperty()
                     && !mapping.Column.ProviderValueComparer.Equals(
                         Update.ColumnModification.GetCurrentProviderValue(entry, property),
-                        _originalValue);
+                        _originalValue)
+                    && HasDiscriminatorValueOfNewType(mapping, entry, replacedEntry, property);
+
+            // When only some properties of the new entity were marked as modified, its discriminator property was never set.
+            // The row then keeps its type.
+            bool HasDiscriminatorValueOfNewType(
+                IColumnMappingBase mapping,
+                IUpdateEntry entry,
+                IUpdateEntry replacedEntry,
+                IProperty property)
+            {
+                var discriminatorValue = entry.EntityType.GetDiscriminatorValue();
+                var converter = property.GetTypeMapping().Converter;
+                if (!mapping.Column.ProviderValueComparer.Equals(
+                        Update.ColumnModification.GetCurrentProviderValue(entry, property),
+                        converter == null ? discriminatorValue : converter.ConvertToProvider(discriminatorValue)))
+                {
+                    return false;
+                }
+
+                // If the value for the new type is also the default value, then it doesn't show whether the property was set.
+                // The properties that only the new type has do: they are all modified, unless just some properties were marked.
+                return !property.GetValueComparer().Equals(
+                        Update.ColumnModification.GetCurrentValue(entry, property),
+                        property.Sentinel)
+                    || entry.EntityType.GetProperties().All(p
+                        => p.GetAfterSaveBehavior() != PropertySaveBehavior.Save
+                        || replacedEntry.EntityType.FindProperty(p.Name) == p
+                        || Update.ColumnModification.IsModified(entry, p));
+            }
 
             bool ShouldPropagateForAddedEntry(IColumnMappingBase mapping, IUpdateEntry entry, IProperty property)
             {
