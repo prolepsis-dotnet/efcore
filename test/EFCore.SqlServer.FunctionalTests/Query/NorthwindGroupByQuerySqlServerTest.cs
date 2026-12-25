@@ -4294,6 +4294,148 @@ GROUP BY [o].[CustomerID]
 """);
     }
 
+    public override async Task GroupBy_Select_several_values_Distinct_aggregates(bool async)
+    {
+        await base.GroupBy_Select_several_values_Distinct_aggregates(async);
+
+        AssertSql(
+            """
+SELECT [o].[CustomerID] AS [Key], (
+    SELECT COUNT(*)
+    FROM (
+        SELECT DISTINCT [o0].[EmployeeID], [o0].[OrderID] % 3 AS [Remainder]
+        FROM [Orders] AS [o0]
+        WHERE [o].[CustomerID] = [o0].[CustomerID] OR ([o].[CustomerID] IS NULL AND [o0].[CustomerID] IS NULL)
+    ) AS [o1]) AS [Count], (
+    SELECT COUNT_BIG(*)
+    FROM (
+        SELECT DISTINCT [o2].[EmployeeID], [o2].[OrderID] % 3 AS [Remainder]
+        FROM [Orders] AS [o2]
+        WHERE [o].[CustomerID] = [o2].[CustomerID] OR ([o].[CustomerID] IS NULL AND [o2].[CustomerID] IS NULL)
+    ) AS [o3]) AS [LongCount], (
+    SELECT ISNULL(SUM([o5].[Remainder]), 0)
+    FROM (
+        SELECT DISTINCT [o4].[EmployeeID], [o4].[OrderID] % 3 AS [Remainder]
+        FROM [Orders] AS [o4]
+        WHERE [o].[CustomerID] = [o4].[CustomerID] OR ([o].[CustomerID] IS NULL AND [o4].[CustomerID] IS NULL)
+    ) AS [o5]) AS [Sum], (
+    SELECT AVG(CAST([o7].[Remainder] AS float))
+    FROM (
+        SELECT DISTINCT [o6].[EmployeeID], [o6].[OrderID] % 3 AS [Remainder]
+        FROM [Orders] AS [o6]
+        WHERE [o].[CustomerID] = [o6].[CustomerID] OR ([o].[CustomerID] IS NULL AND [o6].[CustomerID] IS NULL)
+    ) AS [o7]) AS [Average]
+FROM [Orders] AS [o]
+GROUP BY [o].[CustomerID]
+""");
+    }
+
+    public override async Task GroupBy_Select_several_values_Distinct_aggregates_with_predicate(bool async)
+    {
+        await base.GroupBy_Select_several_values_Distinct_aggregates_with_predicate(async);
+
+        AssertSql(
+            """
+SELECT [o].[CustomerID] AS [Key], (
+    SELECT COUNT(*)
+    FROM (
+        SELECT DISTINCT [o0].[EmployeeID], [o0].[OrderID] % 3 AS [Remainder]
+        FROM [Orders] AS [o0]
+        WHERE ([o].[CustomerID] = [o0].[CustomerID] OR ([o].[CustomerID] IS NULL AND [o0].[CustomerID] IS NULL)) AND [o0].[OrderID] % 3 > 0
+    ) AS [o1]) AS [Count], (
+    SELECT COUNT_BIG(*)
+    FROM (
+        SELECT DISTINCT [o2].[EmployeeID], [o2].[OrderID] % 3 AS [Remainder]
+        FROM [Orders] AS [o2]
+        WHERE ([o].[CustomerID] = [o2].[CustomerID] OR ([o].[CustomerID] IS NULL AND [o2].[CustomerID] IS NULL)) AND [o2].[OrderID] % 3 > 0
+    ) AS [o3]) AS [LongCount], (
+    SELECT ISNULL(SUM([o5].[Remainder]), 0)
+    FROM (
+        SELECT DISTINCT [o4].[EmployeeID], [o4].[OrderID] % 3 AS [Remainder]
+        FROM [Orders] AS [o4]
+        WHERE ([o].[CustomerID] = [o4].[CustomerID] OR ([o].[CustomerID] IS NULL AND [o4].[CustomerID] IS NULL)) AND [o4].[OrderID] % 3 > 0
+    ) AS [o5]) AS [Sum]
+FROM [Orders] AS [o]
+GROUP BY [o].[CustomerID]
+""");
+    }
+
+    public override async Task GroupBy_Where_subquery_Select_several_values_Distinct_Count(bool async)
+    {
+        await base.GroupBy_Where_subquery_Select_several_values_Distinct_Count(async);
+
+        AssertSql(
+            """
+SELECT [o].[CustomerID] AS [Key], (
+    SELECT COUNT(*)
+    FROM (
+        SELECT DISTINCT [o0].[EmployeeID], [o0].[OrderID]
+        FROM [Orders] AS [o0]
+        WHERE ([o].[CustomerID] = [o0].[CustomerID] OR ([o].[CustomerID] IS NULL AND [o0].[CustomerID] IS NULL)) AND EXISTS (
+            SELECT 1
+            FROM [Order Details] AS [o1]
+            WHERE [o0].[OrderID] = [o1].[OrderID])
+    ) AS [o2]) AS [Count]
+FROM [Orders] AS [o]
+GROUP BY [o].[CustomerID]
+""");
+    }
+
+    public override async Task GroupBy_Where_several_values_Distinct_Count(bool async)
+    {
+        await base.GroupBy_Where_several_values_Distinct_Count(async);
+
+        AssertSql(
+            """
+SELECT [o].[CustomerID]
+FROM [Orders] AS [o]
+GROUP BY [o].[CustomerID]
+HAVING (
+    SELECT COUNT(*)
+    FROM (
+        SELECT DISTINCT [o0].[EmployeeID], [o0].[OrderID] % 3 AS [Remainder]
+        FROM [Orders] AS [o0]
+        WHERE [o].[CustomerID] = [o0].[CustomerID] OR ([o].[CustomerID] IS NULL AND [o0].[CustomerID] IS NULL)
+    ) AS [o1]) > 10
+""");
+    }
+
+    public override async Task GroupBy_Select_single_value_Distinct_aggregates_with_selector(bool async)
+    {
+        await base.GroupBy_Select_single_value_Distinct_aggregates_with_selector(async);
+
+        AssertSql(
+            """
+SELECT [o].[CustomerID] AS [Key], (
+    SELECT ISNULL(SUM([o1].[c] % 3), 0)
+    FROM (
+        SELECT DISTINCT [o0].[OrderID] % 10 AS [c]
+        FROM [Orders] AS [o0]
+        WHERE [o].[CustomerID] = [o0].[CustomerID] OR ([o].[CustomerID] IS NULL AND [o0].[CustomerID] IS NULL)
+    ) AS [o1]) AS [Sum], (
+    SELECT AVG(CAST([o3].[c] % 3 AS float))
+    FROM (
+        SELECT DISTINCT [o2].[OrderID] % 10 AS [c]
+        FROM [Orders] AS [o2]
+        WHERE [o].[CustomerID] = [o2].[CustomerID] OR ([o].[CustomerID] IS NULL AND [o2].[CustomerID] IS NULL)
+    ) AS [o3]) AS [Average]
+FROM [Orders] AS [o]
+GROUP BY [o].[CustomerID]
+""");
+    }
+
+    public override async Task GroupBy_Select_Distinct_aggregates_with_selector_that_needs_no_subquery(bool async)
+    {
+        await base.GroupBy_Select_Distinct_aggregates_with_selector_that_needs_no_subquery(async);
+
+        AssertSql(
+            """
+SELECT [o].[CustomerID] AS [Key], MAX([o].[OrderID] % 3) AS [Max], MIN([o].[OrderID] % 3) AS [Min], ISNULL(SUM(DISTINCT ([o].[OrderID] % 3)), 0) AS [Sum], COALESCE(SUM(DISTINCT (CAST([o].[OrderID] % 3 AS bigint))), CAST(0 AS bigint)) AS [LongSum]
+FROM [Orders] AS [o]
+GROUP BY [o].[CustomerID]
+""");
+    }
+
     public override async Task GroupBy_Select_uncorrelated_empty_subquery_Distinct_Sum(bool async)
     {
         await base.GroupBy_Select_uncorrelated_empty_subquery_Distinct_Sum(async);
