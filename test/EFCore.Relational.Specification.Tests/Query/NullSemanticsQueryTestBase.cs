@@ -2344,6 +2344,43 @@ public abstract class NullSemanticsQueryTestBase<TFixture>(TFixture fixture) : Q
                 && !Equals(true, x.NullableBoolA == null ? null : prm)).Select(x => x.Id));
     }
 
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Conditional_with_null_check_then_comparison_of_same_column(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<NullSemanticsEntity1>()
+                .OrderBy(e => e.Id)
+                .Select(e => e.NullableIntA != null ? "NotNull" : e.NullableIntA == e.NullableIntB ? "BothNull" : "OnlyANull"),
+            assertOrder: true);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Conditional_with_null_check_and_coalesce_ending_in_same_column(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<NullSemanticsEntity1>()
+                .OrderBy(e => e.Id)
+                .Select(e => e.NullableStringA != null ? (e.NullableStringB ?? e.NullableStringA) : null),
+            assertOrder: true);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Null_check_compared_to_comparison_of_same_column(bool async)
+        => AssertQueryScalar(
+            async,
+            ss => ss.Set<NullSemanticsEntity1>()
+                .Where(e => (e.NullableIntA != null) == (e.NullableIntA == e.NullableIntB))
+                .Select(e => e.Id));
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Negated_contains_with_non_nullable_item_missing_from_subquery_with_null(bool async)
+        => AssertQueryScalar(
+            async,
+            ss => ss.Set<NullSemanticsEntity1>()
+                .Where(e => !ss.Set<NullSemanticsEntity2>()
+                    .Where(e2 => e2.NullableStringA != "Foo")
+                    .Select(e2 => e2.NullableStringA)
+                    .Contains(e.StringA))
+                .Select(e => e.Id));
+
     // We can't client-evaluate Like (for the expected results).
     // However, since the test data has no LIKE wildcards, it effectively functions like equality - except that 'null like null' returns
     // false instead of true. So we have this "lite" implementation which doesn't support wildcards.

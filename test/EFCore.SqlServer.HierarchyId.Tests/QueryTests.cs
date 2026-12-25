@@ -379,6 +379,40 @@ WHERE [p].[Id] IN (@ids1, @ids2)
         Assert.Equal("Dan", result);
     }
 
+    [Fact]
+    public void Contains_on_column_with_list_can_translate()
+    {
+        using var context = new HierarchyIdCollectionContext();
+        context.Database.EnsureDeleted();
+        context.Database.EnsureCreated();
+        context.AddRange(
+            new Route { Id = 1, Stops = [HierarchyId.Parse("/1/"), HierarchyId.Parse("/9/")] },
+            new Route { Id = 2, Stops = [HierarchyId.Parse("/2/"), HierarchyId.Parse("/9/")] });
+        context.SaveChanges();
+        context.ClearSql();
+
+        var stop = HierarchyId.Parse("/2/");
+        var results = (from r in context.Routes
+                       where r.Stops.Contains(stop)
+                       select r.Id).ToList();
+
+        Assert.Equal(
+            """
+@stop='?' (DbType = Object)
+
+SELECT [r].[Id]
+FROM [Routes] AS [r]
+WHERE @stop IN (
+    SELECT CAST([s].[value] AS hierarchyid) AS [value]
+    FROM OPENJSON([r].[Stops]) AS [s]
+)
+""",
+            context.Sql,
+            ignoreLineEndingDifferences: true);
+
+        Assert.Equal(new[] { 2 }, results);
+    }
+
     public void Dispose()
         => _db.Dispose();
 

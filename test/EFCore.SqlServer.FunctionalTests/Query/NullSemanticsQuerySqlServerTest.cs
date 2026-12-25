@@ -5334,6 +5334,69 @@ FROM [Entities1] AS [e]
 """);
     }
 
+    public override async Task Conditional_with_null_check_then_comparison_of_same_column(bool async)
+    {
+        await base.Conditional_with_null_check_then_comparison_of_same_column(async);
+
+        AssertSql(
+            """
+SELECT CASE
+    WHEN [e].[NullableIntA] IS NOT NULL THEN N'NotNull'
+    WHEN [e].[NullableIntA] = [e].[NullableIntB] OR ([e].[NullableIntA] IS NULL AND [e].[NullableIntB] IS NULL) THEN N'BothNull'
+    ELSE N'OnlyANull'
+END
+FROM [Entities1] AS [e]
+ORDER BY [e].[Id]
+""");
+    }
+
+    public override async Task Conditional_with_null_check_and_coalesce_ending_in_same_column(bool async)
+    {
+        await base.Conditional_with_null_check_and_coalesce_ending_in_same_column(async);
+
+        AssertSql(
+            """
+SELECT CASE
+    WHEN [e].[NullableStringA] IS NOT NULL THEN ISNULL([e].[NullableStringB], [e].[NullableStringA])
+END
+FROM [Entities1] AS [e]
+ORDER BY [e].[Id]
+""");
+    }
+
+    public override async Task Null_check_compared_to_comparison_of_same_column(bool async)
+    {
+        await base.Null_check_compared_to_comparison_of_same_column(async);
+
+        AssertSql(
+            """
+SELECT [e].[Id]
+FROM [Entities1] AS [e]
+WHERE CASE
+    WHEN [e].[NullableIntA] IS NOT NULL THEN CAST(1 AS bit)
+    ELSE CAST(0 AS bit)
+END = CASE
+    WHEN ([e].[NullableIntA] = [e].[NullableIntB] AND [e].[NullableIntA] IS NOT NULL AND [e].[NullableIntB] IS NOT NULL) OR ([e].[NullableIntA] IS NULL AND [e].[NullableIntB] IS NULL) THEN CAST(1 AS bit)
+    ELSE CAST(0 AS bit)
+END
+""");
+    }
+
+    public override async Task Negated_contains_with_non_nullable_item_missing_from_subquery_with_null(bool async)
+    {
+        await base.Negated_contains_with_non_nullable_item_missing_from_subquery_with_null(async);
+
+        AssertSql(
+            """
+SELECT [e].[Id]
+FROM [Entities1] AS [e]
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM [Entities2] AS [e0]
+    WHERE ([e0].[NullableStringA] <> N'Foo' OR [e0].[NullableStringA] IS NULL) AND [e0].[NullableStringA] = [e].[StringA])
+""");
+    }
+
     private void AssertSql(params string[] expected)
         => Fixture.TestSqlLoggerFactory.AssertBaseline(expected);
 
