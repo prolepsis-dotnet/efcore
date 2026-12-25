@@ -911,7 +911,7 @@ public partial class RelationalQueryableMethodTranslatingExpressionVisitor : Que
         var joinPredicate = CreateJoinPredicate(outer, outerKeySelector, inner, innerKeySelector);
         if (joinPredicate != null)
         {
-            var isToOneJoin = IsToOneJoin(inner, innerKeySelector);
+            var isToOneJoin = IsToOneJoin(inner, innerKeySelector, joinPredicate);
             var isPrunable = isToOneJoin && IsPrunableInnerJoin();
 
             var outerSelectExpression = (SelectExpression)outer.QueryExpression;
@@ -924,12 +924,11 @@ public partial class RelationalQueryableMethodTranslatingExpressionVisitor : Que
 
         return null;
 
-        // An INNER JOIN is safe to prune when every outer row is guaranteed to have exactly one matching inner row.
-        // The caller checks IsToOneJoin (at most one match via PK/AK/unique index); this method checks that at least
-        // one matching row exists by looking for a required FK between the outer and inner entity types.
-        // However, the FK guarantee only holds when the full inner table is available. If the inner query has been
-        // filtered (via predicates, limit, offset, etc.), some rows may be missing and the join may filter the outer
-        // side; in that case, the join must not be pruned.
+        // An INNER JOIN is safe to prune when every outer row is guaranteed to have exactly one matching inner row. The caller checks
+        // IsToOneJoin (at most one match); this method checks that there's at least one, by looking for a required foreign key with a
+        // constraint in the relational model. The constraint only helps if both sides really are the current rows of the tables:
+        // - The inner side must have all rows, so it can't be filtered, or come from raw SQL, a view or a temporal operation.
+        // - The outer side can't have other rows, such as old versions, or a missing (null) entity.
         bool IsPrunableInnerJoin()
         {
             if ((SelectExpression)inner.QueryExpression is
@@ -940,9 +939,16 @@ public partial class RelationalQueryableMethodTranslatingExpressionVisitor : Que
                     Having: null,
                     IsDistinct: false,
                     GroupBy.Count: 0
+                } innerSelect
+                && outer.ShaperExpression is StructuralTypeShaperExpression
+                {
+                    IsNullable: false,
+                    StructuralType: IEntityType outerEntityType
                 }
-                && outer.ShaperExpression is StructuralTypeShaperExpression { StructuralType: IEntityType outerEntityType }
-                && inner.ShaperExpression is StructuralTypeShaperExpression { StructuralType: IEntityType innerEntityType })
+                && inner.ShaperExpression is StructuralTypeShaperExpression { StructuralType: IEntityType innerEntityType }
+                && IsEntityTableSource(innerSelect, innerEntityType)
+                && innerSelect.Tables.All(ContainsOnlyCurrentTableRows)
+                && ((SelectExpression)outer.QueryExpression).Tables.All(ContainsOnlyCurrentTableRows))
             {
                 var outerKeyProperties = ExtractKeyProperties(outerEntityType, outerKeySelector);
                 var innerKeyProperties = ExtractKeyProperties(innerEntityType, innerKeySelector);
@@ -954,34 +960,28 @@ public partial class RelationalQueryableMethodTranslatingExpressionVisitor : Que
 
                 Debug.Assert(outerKeyProperties.Count == innerKeyProperties.Count);
 
-                // Case 1: Outer is dependent, inner is principal — FK.IsRequired guarantees every dependent has a principal.
-                // Case 2: Outer is principal, inner is dependent — FK.IsRequiredDependent guarantees every principal has a dependent.
-                return HasMatchingRequiredForeignKey(
-                        outerEntityType, innerEntityType, outerKeyProperties, innerKeyProperties, checkIsRequired: true)
-                    || HasMatchingRequiredForeignKey(
-                        innerEntityType, outerEntityType, innerKeyProperties, outerKeyProperties, checkIsRequired: false);
+                return HasRequiredForeignKeyConstraint(outerEntityType, innerEntityType, outerKeyProperties, innerKeyProperties);
             }
 
             return false;
 
-            // Checks whether the dependent entity type has a required FK to the principal whose properties match the key selectors.
-            // When checkIsRequired is true, checks FK.IsRequired (every dependent has a principal);
-            // when false, checks FK.IsRequiredDependent (every principal has a dependent).
+            // Checks whether the dependent entity type has a required foreign key to the principal whose properties match the key selectors,
+            // and which has a constraint in the relational model. There's none for a foreign key to a TPC base type, for example.
+            // A required dependent doesn't count: the database can't enforce that a principal has one.
             // The key selector properties may appear in a different order than the FK properties, so we match positionally:
             // for each (fkProperty[i], principalKeyProperty[i]) pair, both must appear at the same index in the respective key selectors.
-            static bool HasMatchingRequiredForeignKey(
+            static bool HasRequiredForeignKeyConstraint(
                 IEntityType dependentEntityType,
                 IEntityType principalEntityType,
                 IReadOnlyList<IReadOnlyProperty> dependentKeyProperties,
-                IReadOnlyList<IReadOnlyProperty> principalKeyProperties,
-                bool checkIsRequired)
+                IReadOnlyList<IReadOnlyProperty> principalKeyProperties)
             {
                 foreach (var fk in dependentEntityType.GetForeignKeys())
                 {
                     if (fk.PrincipalEntityType == principalEntityType
-                        && (checkIsRequired ? fk.IsRequired : fk.IsRequiredDependent)
-                        && fk.IsConstrained
-                        && fk.Properties.Count == dependentKeyProperties.Count)
+                        && fk.IsRequired
+                        && fk.Properties.Count == dependentKeyProperties.Count
+                        && fk.GetMappedConstraints().Any())
                     {
                         for (var i = 0; i < fk.Properties.Count; i++)
                         {
@@ -1002,6 +1002,19 @@ public partial class RelationalQueryableMethodTranslatingExpressionVisitor : Que
 
                 return false;
             }
+
+            static bool ContainsOnlyCurrentTableRows(TableExpressionBase table)
+                => table switch
+                {
+                    // Annotations are temporal operations, which only the provider knows. They can omit rows even if CanRepeatRows() is false.
+                    TableExpression { Table: ITable } => !table.GetAnnotations().Any(),
+                    JoinExpressionBase join => ContainsOnlyCurrentTableRows(join.Table),
+                    SelectExpression select => select.Tables.All(ContainsOnlyCurrentTableRows),
+                    SetOperationBase setOperation => ContainsOnlyCurrentTableRows(setOperation.Source1)
+                        && ContainsOnlyCurrentTableRows(setOperation.Source2),
+                    TpcTablesExpression tpcTables => tpcTables.SelectExpressions.All(ContainsOnlyCurrentTableRows),
+                    _ => false
+                };
         }
     }
 
@@ -1016,7 +1029,7 @@ public partial class RelationalQueryableMethodTranslatingExpressionVisitor : Que
         var joinPredicate = CreateJoinPredicate(outer, outerKeySelector, inner, innerKeySelector);
         if (joinPredicate != null)
         {
-            var isToOneJoin = IsToOneJoin(inner, innerKeySelector);
+            var isToOneJoin = IsToOneJoin(inner, innerKeySelector, joinPredicate);
             var outerSelectExpression = (SelectExpression)outer.QueryExpression;
             var outerShaperExpression = outerSelectExpression.AddLeftJoin(
                 inner, joinPredicate, outer.ShaperExpression, isToOneJoin, prunableJoin: isToOneJoin);
@@ -2551,25 +2564,49 @@ public partial class RelationalQueryableMethodTranslatingExpressionVisitor : Que
     /// <summary>
     ///     Determines whether a join is guaranteed to match at most one inner row per outer row (a "to-one" join).
     ///     This is detected by checking whether the inner key selector's properties form a primary/alternate key
-    ///     or are covered by a unique index on the inner entity type.
+    ///     or are covered by a unique index on the inner entity type, and whether the inner source has each entity at most once.
     /// </summary>
-    private static bool IsToOneJoin(ShapedQueryExpression inner, LambdaExpression innerKeySelector)
+    private bool IsToOneJoin(ShapedQueryExpression inner, LambdaExpression innerKeySelector, SqlExpression joinPredicate)
     {
         if (inner.ShaperExpression is not StructuralTypeShaperExpression { StructuralType: IEntityType entityType })
         {
             return false;
         }
 
+        // A subquery over the entity type's tables (e.g. because of Take) can only have fewer rows.
+        var innerSelect = (SelectExpression)inner.QueryExpression;
+        while (innerSelect.Tables is [SelectExpression subquery])
+        {
+            innerSelect = subquery;
+        }
+
+        var tpcTables = innerSelect.Tables is [TpcTablesExpression tpcTablesExpression] ? tpcTablesExpression : null;
+        var tables = tpcTables?.SelectExpressions.SelectMany(s => s.Tables) ?? innerSelect.Tables;
+
+        if ((tpcTables is null && !IsEntityTableSource(innerSelect, entityType))
+            || !tables.All(t => t.UnwrapJoin() is TableExpression { Table: ITable } table && !CanRepeatRows(table)))
+        {
+            return false;
+        }
+
         var keyProperties = ExtractKeyProperties(entityType, innerKeySelector);
-        if (keyProperties is null)
+        if (keyProperties is null || CanUseOtherCollation(joinPredicate))
         {
             return false;
         }
 
         // Check if the inner key properties form a primary or alternate key.
-        if (entityType.FindKey(keyProperties) is not null)
+        // With TPC, each table has its own constraints and indexes, so only the primary key is unique across the hierarchy.
+        var key = entityType.FindKey(keyProperties);
+        if (key is not null && (tpcTables is null || key.IsPrimaryKey()))
         {
             return true;
+        }
+
+        // A unique index can have many rows with nulls, which is a problem if nulls match.
+        if (tpcTables is not null || CanMatchNulls(joinPredicate))
+        {
+            return false;
         }
 
         // Check if the inner key properties are covered by a unique index (e.g. unique FK in a 1:1 relationship).
@@ -2577,24 +2614,113 @@ public partial class RelationalQueryableMethodTranslatingExpressionVisitor : Que
         {
             if (index.IsUnique
                 && index.Properties.Count == keyProperties.Count
-                && index.Properties.OfType<IProperty>().SequenceEqual(keyProperties))
+                && index.Properties.OfType<IProperty>().SequenceEqual(keyProperties)
+                && index.GetMappedTableIndexes().Any(i => i.IsUnique && CoversAllNonNullRows(i) && ContainsTable(innerSelect, i.Table)))
             {
                 return true;
             }
         }
 
         return false;
+
+        static bool ContainsTable(SelectExpression select, ITable table)
+            => select.Tables.Any(t => ((TableExpression)t.UnwrapJoin()).Table == table);
+
+        // Strings that are different in the inner column can be equal in another collation, for example in one that ignores case.
+        // This finds EF.Functions.Collate(), but not two columns with different collations: the runtime model doesn't have those.
+        static bool CanUseOtherCollation(SqlExpression predicate)
+        {
+            return predicate is SqlBinaryExpression binary
+                && (binary.OperatorType == ExpressionType.AndAlso
+                    ? CanUseOtherCollation(binary.Left) || CanUseOtherCollation(binary.Right)
+                    : IsStringExpression(binary.Left) || IsStringExpression(binary.Right));
+
+            static bool IsStringExpression(SqlExpression expression)
+                => expression is not (ColumnExpression or SqlConstantExpression or SqlParameterExpression)
+                    && (expression.TypeMapping?.Converter?.ProviderClrType ?? expression.Type) == typeof(string);
+        }
+
+        // SqlNullabilityProcessor.ProcessJoinPredicate() makes nulls match when a join has several conditions, but not when it has one.
+        static bool CanMatchNulls(SqlExpression predicate)
+        {
+            return predicate is SqlBinaryExpression { OperatorType: ExpressionType.AndAlso } && HasNullableComparison(predicate);
+
+            static bool HasNullableComparison(SqlExpression predicate)
+                => predicate switch
+                {
+                    SqlBinaryExpression { OperatorType: ExpressionType.AndAlso } and
+                        => HasNullableComparison(and.Left) || HasNullableComparison(and.Right),
+                    SqlBinaryExpression { OperatorType: ExpressionType.Equal } equal
+                        => equal is not ({ Left: ColumnExpression { IsNullable: false } } or { Right: ColumnExpression { IsNullable: false } }),
+                    _ => true
+                };
+        }
+
+        // An index with a filter is only unique for the rows that match the filter. The exception is a filter that only leaves out nulls,
+        // which SQL Server's conventions add for nullable properties: those rows can't match the join.
+        static bool CoversAllNonNullRows(ITableIndex index)
+            => string.IsNullOrWhiteSpace(index.Filter)
+                || index.Filter.Split(" AND ").All(condition => index.Columns.Any(column => IsNotNullCondition(condition, column.Name)));
+
+        static bool IsNotNullCondition(string condition, string columnName)
+        {
+            const string isNotNull = " IS NOT NULL";
+
+            condition = condition.Trim(' ', '(', ')');
+            if (!condition.EndsWith(isNotNull, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            var operand = condition[..^isNotNull.Length].Trim();
+            return operand == columnName
+                || operand == $"[{columnName}]"
+                || operand == $"\"{columnName}\""
+                || operand == $"`{columnName}`";
+        }
     }
 
     /// <summary>
+    ///     Determines whether the given select reads from the entity type's own tables and nothing else, so that it has one row for each
+    ///     entity, before any filters on the select itself. An entity type can have several tables with TPT or entity splitting.
+    /// </summary>
+    private static bool IsEntityTableSource(SelectExpression select, IEntityType entityType)
+    {
+        var entityTables = entityType.GetDerivedTypesInclusive()
+            .SelectMany(t => t.GetTableMappings())
+            .Select(m => m.Table)
+            .ToHashSet();
+
+        // Removing each table when it's found makes sure that it isn't there twice.
+        return select.Tables.Count > 0
+            && select.Tables.All(t => t.UnwrapJoin() is TableExpression { Table: ITable table } && entityTables.Remove(table));
+    }
+
+    /// <summary>
+    ///     Determines whether the given table can have several rows with the same key, because of an operation that the provider added to it as
+    ///     an annotation.
+    /// </summary>
+    /// <remarks>
+    ///     This is an internal API that supports the Entity Framework Core infrastructure and not subject to
+    ///     the same compatibility standards as public APIs. It may be changed or removed without notice in
+    ///     any release. You should only use it directly in your code with extreme caution and knowing that
+    ///     doing so can result in application failures when updating to a new Entity Framework Core release.
+    /// </remarks>
+    [EntityFrameworkInternal]
+    protected virtual bool CanRepeatRows(TableExpression table)
+        => table.GetAnnotations().Any();
+
+    /// <summary>
     ///     Extracts the <see cref="IProperty" /> instances referenced by the inner key selector lambda.
-    ///     Returns <see langword="null" /> if properties cannot be determined.
+    ///     Returns <see langword="null" /> if properties cannot be determined, or if a conversion could make different values equal.
     /// </summary>
     private static IReadOnlyList<IReadOnlyProperty>? ExtractKeyProperties(
         IEntityType entityType,
-        LambdaExpression innerKeySelector)
+        LambdaExpression keySelector)
     {
-        switch (innerKeySelector.Body.UnwrapTypeConversion(out _))
+        var parameter = keySelector.Parameters[0];
+
+        switch (UnwrapLosslessConversion(keySelector.Body))
         {
             // Composite key: new[] { Convert(EF.Property<T>(...)), ... }
             case NewArrayExpression { NodeType: ExpressionType.NewArrayInit } newArray:
@@ -2602,7 +2728,7 @@ public partial class RelationalQueryableMethodTranslatingExpressionVisitor : Que
                 var properties = new IReadOnlyProperty[newArray.Expressions.Count];
                 for (var i = 0; i < newArray.Expressions.Count; i++)
                 {
-                    var property = ExtractSingleKeyProperty(entityType, newArray.Expressions[i].UnwrapTypeConversion(out _));
+                    var property = ExtractSingleKeyProperty(newArray.Expressions[i]);
                     if (property is null)
                     {
                         return null;
@@ -2615,21 +2741,42 @@ public partial class RelationalQueryableMethodTranslatingExpressionVisitor : Que
             }
 
             // Single key
-            case var e when ExtractSingleKeyProperty(entityType, e) is IProperty singleProperty:
+            case var e when ExtractSingleKeyProperty(e) is IProperty singleProperty:
                 return [singleProperty];
 
             default:
                 return null;
         }
 
-        static IReadOnlyProperty? ExtractSingleKeyProperty(IEntityType entityType, Expression expression)
-        {
-            expression = expression.UnwrapTypeConversion(out _);
-
-            return Infrastructure.ExpressionExtensions.IsMemberAccess(expression, entityType.Model, out _, out var memberIdentity)
+        // The property must be on the entity itself, and not on something inside it such as a complex property.
+        IReadOnlyProperty? ExtractSingleKeyProperty(Expression expression)
+            => Infrastructure.ExpressionExtensions.IsMemberAccess(
+                    UnwrapLosslessConversion(expression), entityType.Model, out var baseExpression, out var memberIdentity)
+                && baseExpression.UnwrapTypeConversion(out _) == parameter
                 && memberIdentity.Name is not null
                     ? entityType.FindProperty(memberIdentity.Name)
                     : null;
+
+        static Expression UnwrapLosslessConversion(Expression expression)
+        {
+            while (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert
+                && (convert.Type == typeof(object)
+                    || IsLossless(convert.Operand.Type.UnwrapNullableType(), convert.Type.UnwrapNullableType())))
+            {
+                expression = convert.Operand;
+            }
+
+            return expression;
         }
+
+        // The C# compiler adds a widening conversion when the two keys have different integer types.
+        static bool IsLossless(Type from, Type to)
+            => from == to
+                || (!from.IsEnum
+                    && !to.IsEnum
+                    && (Type.GetTypeCode(from), Type.GetTypeCode(to)) is
+                        (TypeCode.Byte, TypeCode.Int16 or TypeCode.Int32 or TypeCode.Int64)
+                        or (TypeCode.Int16, TypeCode.Int32 or TypeCode.Int64)
+                        or (TypeCode.Int32, TypeCode.Int64));
     }
 }

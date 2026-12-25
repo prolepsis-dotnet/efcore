@@ -348,6 +348,19 @@ public class SqlServerQueryableMethodTranslatingExpressionVisitor : RelationalQu
     ///     any release. You should only use it directly in your code with extreme caution and knowing that
     ///     doing so can result in application failures when updating to a new Entity Framework Core release.
     /// </summary>
+#pragma warning disable EF1001 // Internal EF Core API usage.
+    protected override bool CanRepeatRows(TableExpression table)
+        // At one point in time, there's at most one version of each row. The other temporal operations return all versions in a period.
+        => table.FindAnnotation(SqlServerAnnotationNames.TemporalOperationType)?.Value is not TemporalOperationType.AsOf
+            && base.CanRepeatRows(table);
+#pragma warning restore EF1001 // Internal EF Core API usage.
+
+    /// <summary>
+    ///     This is an internal API that supports the Entity Framework Core infrastructure and not subject to
+    ///     the same compatibility standards as public APIs. It may be changed or removed without notice in
+    ///     any release. You should only use it directly in your code with extreme caution and knowing that
+    ///     doing so can result in application failures when updating to a new Entity Framework Core release.
+    /// </summary>
     protected override Expression VisitExtension(Expression extensionExpression)
     {
         if (extensionExpression is TemporalQueryRootExpression queryRootExpression)
