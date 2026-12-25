@@ -54,6 +54,22 @@ public static class Seeds
                 tickets => tickets.GroupBy(t => t.Channel)
                     .Select(g => new Row<Channel, int, int>(g.Key, g.Distinct().Count(), g.Distinct().Sum(t => t.Priority)))),
 
+            // https://github.com/prolepsis-dotnet/efcore/issues/120
+            ["SumOverOuterColumn"] = Seed(
+                tickets => tickets.Select(t => new Row<int, int>(t.Id, t.Comments.Sum(int (c) => t.Priority)))),
+
+            ["GroupBySumOverOuterColumn"] = Seed(
+                tickets => tickets.Select(
+                    t => new Row<int, int?>(
+                        t.Id, t.Comments.GroupBy(c => c.AuthorId).Select(int? (g) => g.Sum(int (c) => t.Priority)).Max()))),
+
+            ["SumOverOuterGroup"] = Seed(
+                tickets => tickets.GroupBy(t => t.Channel)
+                    .Select(
+                        g => new Row<Channel, int, int>(
+                            g.Key, Tables.All<Order>().Sum(int (o) => g.Max(int (t) => t.Priority)),
+                            Tables.All<Order>().Count(o => o.Total > g.Max(int (t) => t.Priority))))),
+
             ["LeftJoinOrders"] = Seed(
                 tickets => tickets.LeftJoin(Tables.All<Order>(), t => t.OrderId, o => (int?)o.Id, (t, o) => new OptionalRow<Ticket, Order>(t, o))
                     .Select(r => new Row<int, int?>(r.A.Id, (int?)r.B!.Total))),

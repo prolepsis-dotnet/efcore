@@ -8,8 +8,9 @@ namespace Microsoft.EntityFrameworkCore.Query;
 public abstract class NorthwindGroupByQueryRelationalTestBase<TFixture>(TFixture fixture) : NorthwindGroupByQueryTestBase<TFixture>(fixture)
     where TFixture : NorthwindQueryFixtureBase<NoopModelCustomizer>, new()
 {
-    public override Task GroupBy_Select_Distinct_Sum_over_only_the_key(bool async)
-        => AssertTranslationFailed(() => base.GroupBy_Select_Distinct_Sum_over_only_the_key(async));
+    // COUNT(*) would count the rows of the subquery. See https://redirect.github.com/dotnet/efcore/issues/40030
+    public override Task Sum_in_subquery_over_aggregates_of_outer_group_with_and_without_column(bool async)
+        => AssertTranslationFailed(() => base.Sum_in_subquery_over_aggregates_of_outer_group_with_and_without_column(async));
 
     [Theory, MemberData(nameof(IsAsyncData))]
     public virtual Task GroupBy_over_inline_collection_Distinct_Sum_with_selector(bool async)

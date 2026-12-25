@@ -2183,6 +2183,108 @@ namespace Microsoft.EntityFrameworkCore.Query
         }
 
         #endregion
+
+        #region AggregateOverOuterColumn
+
+        // The value is selected in a subquery, which must not be removed: it selects a column of the outer query and not of its table.
+        [Fact]
+        public virtual async Task Aggregate_over_TPC_type_with_only_outer_column()
+        {
+            var contextFactory = await InitializeNonSharedTest<ContextAggregateOverOuterColumn>(seed: c => c.SeedAsync());
+            using var context = contextFactory.CreateDbContext();
+
+            Assert.Equal(
+                [(1, 3, 30), (2, 6, 60)],
+                (await context.Teams.OrderBy(t => t.Id)
+                    .Select(t => new { t.Id, Same = context.Pets.Sum(int (p) => t.Id), Other = context.Pets.Sum(int (p) => t.Value) })
+                    .ToListAsync())
+                .Select(r => (r.Id, r.Same, r.Other)));
+        }
+
+        [Fact]
+        public virtual async Task Aggregate_over_inline_collection_with_only_outer_column()
+        {
+            var contextFactory = await InitializeNonSharedTest<ContextAggregateOverOuterColumn>(seed: c => c.SeedAsync());
+            using var context = contextFactory.CreateDbContext();
+
+            Assert.Equal(
+                [30, 60],
+                await context.Teams.OrderBy(t => t.Id).Select(t => new[] { 1, 2, 3 }.Sum(int (i) => t.Value)).ToListAsync());
+        }
+
+        // The table of the owned type is joined after the grouping. It's a part of the grouped query, so no subquery is needed, which
+        // would need APPLY.
+        [Fact]
+        public virtual async Task GroupBy_entity_aggregates_over_owned_type_of_key_in_own_table()
+        {
+            var contextFactory = await InitializeNonSharedTest<ContextAggregateOverOuterColumn>(seed: c => c.SeedAsync());
+            using var context = contextFactory.CreateDbContext();
+
+            Assert.Equal(
+                ["x,x", "y"],
+                await context.Members.GroupBy(m => m.Team).OrderBy(g => g.Key.Id)
+                    .Select(g => string.Join(",", g.Select(m => g.Key.Home.City))).ToListAsync());
+        }
+
+        protected class ContextAggregateOverOuterColumn(DbContextOptions options) : DbContext(options)
+        {
+            public DbSet<Team> Teams { get; set; } = null!;
+            public DbSet<Pet> Pets { get; set; } = null!;
+            public DbSet<Member> Members { get; set; } = null!;
+
+            protected override void OnModelCreating(ModelBuilder modelBuilder)
+            {
+                modelBuilder.Entity<Team>().Property(t => t.Id).ValueGeneratedNever();
+                modelBuilder.Entity<Team>().OwnsOne(t => t.Home, b => b.ToTable("Homes"));
+                modelBuilder.Entity<Member>().Property(m => m.Id).ValueGeneratedNever();
+                modelBuilder.Entity<Pet>().UseTpcMappingStrategy().Property(p => p.Id).ValueGeneratedNever();
+                modelBuilder.Entity<Cat>();
+                modelBuilder.Entity<Dog>();
+            }
+
+            public Task SeedAsync()
+            {
+                var team1 = new Team { Id = 1, Value = 10, Home = new Home { City = "x" } };
+                var team2 = new Team { Id = 2, Value = 20, Home = new Home { City = "y" } };
+                AddRange(
+                    team1, team2,
+                    new Member { Id = 1, Team = team1 }, new Member { Id = 2, Team = team1 }, new Member { Id = 3, Team = team2 },
+                    new Cat { Id = 5 }, new Cat { Id = 6 }, new Dog { Id = 7 });
+                return SaveChangesAsync();
+            }
+
+            public class Team
+            {
+                public int Id { get; set; }
+
+                // The column of an inline collection has this name too.
+                public int Value { get; set; }
+
+                public Home Home { get; set; } = null!;
+            }
+
+            public class Home
+            {
+                public string City { get; set; } = null!;
+            }
+
+            public class Member
+            {
+                public int Id { get; set; }
+                public Team Team { get; set; } = null!;
+            }
+
+            public abstract class Pet
+            {
+                public int Id { get; set; }
+            }
+
+            public class Cat : Pet;
+
+            public class Dog : Pet;
+        }
+
+        #endregion
     }
 }
 

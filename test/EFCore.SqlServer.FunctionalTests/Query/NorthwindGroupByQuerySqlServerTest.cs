@@ -2761,10 +2761,7 @@ GROUP BY [o].[EmployeeID]
 
     public override async Task GroupBy_aggregate_through_navigation_with_captured_parameter_as_aggregate_selector(bool async)
     {
-        // The 11.0 fallback translation puts an aggregate over the outer reference in WHERE.
-        var exception = await Assert.ThrowsAsync<SqlException>(
-            () => base.GroupBy_aggregate_through_navigation_with_captured_parameter_as_aggregate_selector(async));
-        Assert.Equal(147, exception.Number);
+        await base.GroupBy_aggregate_through_navigation_with_captured_parameter_as_aggregate_selector(async);
 
         AssertSql(
             """
@@ -2776,7 +2773,21 @@ SELECT [c].[City] AS [Key], (
     WHERE [c].[City] = [c0].[City] OR ([c].[City] IS NULL AND [c0].[City] IS NULL)) AS [LastCompany], (
     SELECT COUNT(*)
     FROM [Customers] AS [c2]
-    WHERE MAX([c2].[City]) = [c].[City] OR (MAX([c2].[City]) IS NULL AND [c].[City] IS NULL)) AS [Customers]
+    WHERE (
+        SELECT MAX([s].[City])
+        FROM (
+            SELECT [c2].[City]
+            FROM [Orders] AS [o1]
+            LEFT JOIN [Customers] AS [c3] ON [o1].[CustomerID] = [c3].[CustomerID]
+            WHERE [c].[City] = [c3].[City] OR ([c].[City] IS NULL AND [c3].[City] IS NULL)
+        ) AS [s]) = [c].[City] OR ((
+        SELECT MAX([s].[City])
+        FROM (
+            SELECT [c2].[City]
+            FROM [Orders] AS [o1]
+            LEFT JOIN [Customers] AS [c3] ON [o1].[CustomerID] = [c3].[CustomerID]
+            WHERE [c].[City] = [c3].[City] OR ([c].[City] IS NULL AND [c3].[City] IS NULL)
+        ) AS [s]) IS NULL AND [c].[City] IS NULL)) AS [Customers]
 FROM [Orders] AS [o]
 LEFT JOIN [Customers] AS [c] ON [o].[CustomerID] = [c].[CustomerID]
 GROUP BY [c].[City]
@@ -4706,7 +4717,27 @@ GROUP BY [e].[EmployeeID]
     {
         await base.GroupBy_Select_Distinct_Sum_over_only_the_key(async);
 
-        AssertSql();
+        AssertSql(
+            """
+SELECT (
+    SELECT ISNULL(SUM([o4].[Key]), 0)
+    FROM (
+        SELECT [o0].[Key]
+        FROM (
+            SELECT DISTINCT [o1].[EmployeeID]
+            FROM (
+                SELECT [o2].[EmployeeID], [o2].[OrderID] % 3 AS [Key]
+                FROM [Orders] AS [o2]
+            ) AS [o1]
+            WHERE [o0].[Key] = [o1].[Key] OR ([o0].[Key] IS NULL AND [o1].[Key] IS NULL)
+        ) AS [o3]
+    ) AS [o4])
+FROM (
+    SELECT [o].[OrderID] % 3 AS [Key]
+    FROM [Orders] AS [o]
+) AS [o0]
+GROUP BY [o0].[Key]
+""");
     }
 
     public override async Task GroupBy_Select_uncorrelated_empty_subquery_Distinct_Sum(bool async)
@@ -5313,6 +5344,292 @@ LEFT JOIN (
     WHERE 1 < [s2].[row] AND [s2].[row] <= 3
 ) AS [s3] ON [s1].[Key] = [s3].[Key]
 ORDER BY [s1].[Key]
+""");
+    }
+
+    public override async Task GroupBy_aggregates_with_only_outer_columns_in_subquery(bool async)
+    {
+        await base.GroupBy_aggregates_with_only_outer_columns_in_subquery(async);
+
+        AssertSql(
+            """
+SELECT [c].[CustomerID], (
+    SELECT MAX([o2].[c])
+    FROM (
+        SELECT (
+            SELECT ISNULL(SUM([o1].[c]), 0)
+            FROM (
+                SELECT CAST(LEN([c].[CustomerID]) AS int) AS [c]
+                FROM [Orders] AS [o0]
+                WHERE [c].[CustomerID] = [o0].[CustomerID] AND ([o].[EmployeeID] = [o0].[EmployeeID] OR ([o].[EmployeeID] IS NULL AND [o0].[EmployeeID] IS NULL))
+            ) AS [o1]) AS [c]
+        FROM [Orders] AS [o]
+        WHERE [c].[CustomerID] = [o].[CustomerID]
+        GROUP BY [o].[EmployeeID]
+    ) AS [o2]) AS [Sum], (
+    SELECT MAX([o5].[c])
+    FROM (
+        SELECT (
+            SELECT COUNT(*)
+            FROM [Orders] AS [o4]
+            WHERE [c].[CustomerID] = [o4].[CustomerID] AND ([o3].[EmployeeID] = [o4].[EmployeeID] OR ([o3].[EmployeeID] IS NULL AND [o4].[EmployeeID] IS NULL)) AND ([c].[City] <> N'Lille' OR [c].[City] IS NULL)) AS [c]
+        FROM [Orders] AS [o3]
+        WHERE [c].[CustomerID] = [o3].[CustomerID]
+        GROUP BY [o3].[EmployeeID]
+    ) AS [o5]) AS [Count], (
+    SELECT MAX([o8].[c])
+    FROM (
+        SELECT (
+            SELECT ISNULL(SUM(2), 0)
+            FROM [Orders] AS [o7]
+            WHERE [c].[CustomerID] = [o7].[CustomerID] AND ([o6].[EmployeeID] = [o7].[EmployeeID] OR ([o6].[EmployeeID] IS NULL AND [o7].[EmployeeID] IS NULL)) AND ([c].[City] <> N'Lille' OR [c].[City] IS NULL)) AS [c]
+        FROM [Orders] AS [o6]
+        WHERE [c].[CustomerID] = [o6].[CustomerID]
+        GROUP BY [o6].[EmployeeID]
+    ) AS [o8]) AS [Where], (
+    SELECT MAX([o12].[c])
+    FROM (
+        SELECT (
+            SELECT COUNT(*)
+            FROM (
+                SELECT DISTINCT [c].[City]
+                FROM [Orders] AS [o10]
+                WHERE [c].[CustomerID] = [o10].[CustomerID] AND ([o9].[EmployeeID] = [o10].[EmployeeID] OR ([o9].[EmployeeID] IS NULL AND [o10].[EmployeeID] IS NULL))
+            ) AS [o11]) AS [c]
+        FROM [Orders] AS [o9]
+        WHERE [c].[CustomerID] = [o9].[CustomerID]
+        GROUP BY [o9].[EmployeeID]
+    ) AS [o12]) AS [Distinct]
+FROM [Customers] AS [c]
+WHERE [c].[CustomerID] LIKE N'F%'
+""");
+    }
+
+    public override async Task GroupBy_Where_aggregate_with_only_outer_columns_in_subquery(bool async)
+    {
+        await base.GroupBy_Where_aggregate_with_only_outer_columns_in_subquery(async);
+
+        AssertSql(
+            """
+SELECT [c].[CustomerID], (
+    SELECT COUNT(*)
+    FROM (
+        SELECT 1 AS empty
+        FROM [Orders] AS [o]
+        WHERE [c].[CustomerID] = [o].[CustomerID]
+        GROUP BY [o].[EmployeeID]
+        HAVING (
+            SELECT ISNULL(SUM([o1].[c]), 0)
+            FROM (
+                SELECT CAST(LEN([c].[CustomerID]) AS int) AS [c]
+                FROM [Orders] AS [o0]
+                WHERE [c].[CustomerID] = [o0].[CustomerID] AND ([o].[EmployeeID] = [o0].[EmployeeID] OR ([o].[EmployeeID] IS NULL AND [o0].[EmployeeID] IS NULL))
+            ) AS [o1]) > 5
+    ) AS [o2]) AS [Count]
+FROM [Customers] AS [c]
+WHERE [c].[CustomerID] LIKE N'F%'
+""");
+    }
+
+    public override async Task GroupBy_Select_Distinct_Sum_over_only_outer_columns(bool async)
+    {
+        await base.GroupBy_Select_Distinct_Sum_over_only_outer_columns(async);
+
+        AssertSql(
+            """
+SELECT [c].[CustomerID], (
+    SELECT MAX([o5].[c])
+    FROM (
+        SELECT (
+            SELECT ISNULL(SUM([o4].[c]), 0)
+            FROM (
+                SELECT CAST(LEN([c].[CustomerID]) AS int) AS [c]
+                FROM (
+                    SELECT DISTINCT [o1].[EmployeeID]
+                    FROM (
+                        SELECT [o2].[EmployeeID], [o2].[OrderID] % 2 AS [Key]
+                        FROM [Orders] AS [o2]
+                        WHERE [c].[CustomerID] = [o2].[CustomerID]
+                    ) AS [o1]
+                    WHERE [o0].[Key] = [o1].[Key] OR ([o0].[Key] IS NULL AND [o1].[Key] IS NULL)
+                ) AS [o3]
+            ) AS [o4]) AS [c]
+        FROM (
+            SELECT [o].[OrderID] % 2 AS [Key]
+            FROM [Orders] AS [o]
+            WHERE [c].[CustomerID] = [o].[CustomerID]
+        ) AS [o0]
+        GROUP BY [o0].[Key]
+    ) AS [o5]) AS [Sum]
+FROM [Customers] AS [c]
+WHERE [c].[CustomerID] LIKE N'F%'
+""");
+    }
+
+    public override async Task GroupBy_string_Join_with_only_outer_columns_in_subquery(bool async)
+    {
+        await base.GroupBy_string_Join_with_only_outer_columns_in_subquery(async);
+
+        AssertSql(
+            """
+SELECT [c].[CustomerID], [o4].[City], [o4].[OrderID], [o3].[c]
+FROM [Customers] AS [c]
+OUTER APPLY (
+    SELECT TOP(1) 1 AS [c], [o0].[Key]
+    FROM (
+        SELECT [o].[OrderID] % 2 AS [Key]
+        FROM [Orders] AS [o]
+        WHERE [c].[CustomerID] = [o].[CustomerID]
+    ) AS [o0]
+    GROUP BY [o0].[Key]
+    ORDER BY [o0].[Key]
+) AS [o3]
+OUTER APPLY (
+    SELECT [c].[City], [o1].[OrderID]
+    FROM (
+        SELECT [o2].[OrderID], [o2].[OrderID] % 2 AS [Key]
+        FROM [Orders] AS [o2]
+        WHERE [c].[CustomerID] = [o2].[CustomerID]
+    ) AS [o1]
+    WHERE [o3].[Key] = [o1].[Key] OR ([o3].[Key] IS NULL AND [o1].[Key] IS NULL)
+) AS [o4]
+WHERE [c].[CustomerID] LIKE N'F%'
+ORDER BY [c].[CustomerID]
+""");
+    }
+
+    public override async Task GroupBy_OrderBy_string_Join_with_outer_column_in_subquery(bool async)
+    {
+        // SQL Server doesn't support an outer column together with another column in an aggregate function.
+        var exception = await Assert.ThrowsAsync<SqlException>(
+            () => base.GroupBy_OrderBy_string_Join_with_outer_column_in_subquery(async));
+        Assert.Equal(8124, exception.Number);
+
+        AssertSql(
+            """
+SELECT [c].[CustomerID], (
+    SELECT TOP(1) COALESCE(STRING_AGG(COALESCE([c].[City], N''), N',') WITHIN GROUP (ORDER BY [o0].[OrderID]), N'')
+    FROM (
+        SELECT [o].[OrderID], [o].[OrderID] % 2 AS [Key]
+        FROM [Orders] AS [o]
+        WHERE [c].[CustomerID] = [o].[CustomerID]
+    ) AS [o0]
+    GROUP BY [o0].[Key]
+    ORDER BY [o0].[Key]) AS [Cities]
+FROM [Customers] AS [c]
+WHERE [c].[CustomerID] LIKE N'F%'
+""");
+    }
+
+    public override async Task GroupBy_OrderBy_Sum_with_only_outer_columns_in_subquery(bool async)
+    {
+        await base.GroupBy_OrderBy_Sum_with_only_outer_columns_in_subquery(async);
+
+        AssertSql(
+            """
+SELECT [c].[CustomerID], (
+    SELECT MAX([o2].[c])
+    FROM (
+        SELECT (
+            SELECT ISNULL(SUM([o1].[c]), 0)
+            FROM (
+                SELECT CAST(LEN([c].[CustomerID]) AS int) AS [c]
+                FROM [Orders] AS [o0]
+                WHERE [c].[CustomerID] = [o0].[CustomerID] AND ([o].[EmployeeID] = [o0].[EmployeeID] OR ([o].[EmployeeID] IS NULL AND [o0].[EmployeeID] IS NULL))
+            ) AS [o1]) AS [c]
+        FROM [Orders] AS [o]
+        WHERE [c].[CustomerID] = [o].[CustomerID]
+        GROUP BY [o].[EmployeeID]
+    ) AS [o2]) AS [Sum]
+FROM [Customers] AS [c]
+WHERE [c].[CustomerID] LIKE N'F%'
+""");
+    }
+
+    public override async Task Aggregates_in_subquery_over_only_the_key_of_outer_group(bool async)
+    {
+        await base.Aggregates_in_subquery_over_only_the_key_of_outer_group(async);
+
+        AssertSql(
+            """
+SELECT [o0].[Key], (
+    SELECT ISNULL(SUM([e0].[Key]), 0)
+    FROM (
+        SELECT [o0].[Key]
+        FROM [Employees] AS [e]
+    ) AS [e0]) AS [Sum], (
+    SELECT MAX([e4].[c])
+    FROM (
+        SELECT (
+            SELECT ISNULL(SUM([e3].[Key]), 0)
+            FROM (
+                SELECT [o0].[Key]
+                FROM [Employees] AS [e2]
+                WHERE [e1].[City] = [e2].[City] OR ([e1].[City] IS NULL AND [e2].[City] IS NULL)
+            ) AS [e3]) AS [c]
+        FROM [Employees] AS [e1]
+        GROUP BY [e1].[City]
+    ) AS [e4]) AS [SumOfGroup]
+FROM (
+    SELECT [o].[OrderID] % 3 AS [Key]
+    FROM [Orders] AS [o]
+) AS [o0]
+GROUP BY [o0].[Key]
+""");
+    }
+
+    public override async Task Aggregates_in_subquery_over_only_an_aggregate_of_outer_group(bool async)
+    {
+        await base.Aggregates_in_subquery_over_only_an_aggregate_of_outer_group(async);
+
+        AssertSql(
+            """
+SELECT [o0].[Key], (
+    SELECT ISNULL(SUM([e0].[c]), 0)
+    FROM (
+        SELECT MAX([o0].[OrderID]) AS [c]
+        FROM [Employees] AS [e]
+    ) AS [e0]) AS [Sum], (
+    SELECT MAX([e4].[c])
+    FROM (
+        SELECT (
+            SELECT ISNULL(SUM([e3].[c]), 0)
+            FROM (
+                SELECT MAX([o0].[OrderID]) AS [c]
+                FROM [Employees] AS [e2]
+                WHERE [e1].[City] = [e2].[City] OR ([e1].[City] IS NULL AND [e2].[City] IS NULL)
+            ) AS [e3]) AS [c]
+        FROM [Employees] AS [e1]
+        GROUP BY [e1].[City]
+    ) AS [e4]) AS [SumOfGroup]
+FROM (
+    SELECT [o].[OrderID], [o].[OrderID] % 3 AS [Key]
+    FROM [Orders] AS [o]
+) AS [o0]
+GROUP BY [o0].[Key]
+""");
+    }
+
+    public override async Task Sum_in_subquery_over_aggregates_of_outer_group_with_and_without_column(bool async)
+    {
+        await base.Sum_in_subquery_over_aggregates_of_outer_group_with_and_without_column(async);
+
+        AssertSql();
+    }
+
+    public override async Task Aggregate_of_outer_group_in_subquery(bool async)
+    {
+        await base.Aggregate_of_outer_group_in_subquery(async);
+
+        AssertSql(
+            """
+SELECT [o].[CustomerID] AS [Key], (
+    SELECT COUNT(*)
+    FROM [Employees] AS [e]
+    WHERE [e].[EmployeeID] < MAX([o].[OrderID]) % 10) AS [Count]
+FROM [Orders] AS [o]
+GROUP BY [o].[CustomerID]
+HAVING [o].[CustomerID] LIKE N'F%'
 """);
     }
 

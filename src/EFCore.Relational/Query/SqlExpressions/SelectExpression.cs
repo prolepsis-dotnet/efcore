@@ -1897,7 +1897,11 @@ public sealed partial class SelectExpression : TableExpressionBase
         return new RelationalGroupByShaperExpression(
             keySelector,
             shaperExpression,
-            new ShapedQueryExpression(clonedSelectExpression, rebuiltShaperExpression)) { ElementIdentity = elementIdentity };
+            new ShapedQueryExpression(clonedSelectExpression, rebuiltShaperExpression))
+        {
+            ElementIdentity = elementIdentity,
+            GroupedQuery = this
+        };
     }
 
     private static void PopulateGroupByTerms(

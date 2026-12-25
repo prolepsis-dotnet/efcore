@@ -3120,6 +3120,46 @@ WHERE (c["$type"] = "OrderDetail")
 """);
             });
 
+    public override async Task Aggregates_over_navigation_with_only_outer_columns(bool async)
+    {
+        // Aggregates. Issue #16146.
+        await AssertTranslationFailed(() => base.Aggregates_over_navigation_with_only_outer_columns(async));
+
+        AssertSql();
+    }
+
+    public override async Task Sum_over_navigation_with_only_outer_columns_in_Where_and_OrderBy(bool async)
+    {
+        // Aggregates. Issue #16146.
+        await AssertTranslationFailed(() => base.Sum_over_navigation_with_only_outer_columns_in_Where_and_OrderBy(async));
+
+        AssertSql();
+    }
+
+    public override async Task Sum_over_Select_Take_with_only_outer_columns(bool async)
+    {
+        // Aggregates. Issue #16146.
+        await AssertTranslationFailed(() => base.Sum_over_Select_Take_with_only_outer_columns(async));
+
+        AssertSql();
+    }
+
+    public override async Task Sum_over_nested_navigation_with_only_outer_columns(bool async)
+    {
+        // Aggregates. Issue #16146.
+        await AssertTranslationFailed(() => base.Sum_over_nested_navigation_with_only_outer_columns(async));
+
+        AssertSql();
+    }
+
+    public override async Task Sum_over_navigation_with_subquery_that_uses_only_outer_columns(bool async)
+    {
+        // Aggregates. Issue #16146.
+        await AssertTranslationFailed(() => base.Sum_over_navigation_with_subquery_that_uses_only_outer_columns(async));
+
+        AssertSql();
+    }
+
     private void AssertSql(params string[] expected)
         => Fixture.TestSqlLoggerFactory.AssertBaseline(expected);
 

@@ -3702,13 +3702,148 @@ public abstract class NorthwindGroupByQueryTestBase<TFixture>(TFixture fixture) 
                 .Select(g => new { g.Key, Count = g.Select(x => x.Order).Distinct().Count() }),
             elementSorter: e => e.Key);
 
-    // The sum would be over the outer group, since its argument has only outer columns.
+    // The sum must be over the values in the group, although its argument has only outer columns.
     [Theory, MemberData(nameof(IsAsyncData))]
     public virtual Task GroupBy_Select_Distinct_Sum_over_only_the_key(bool async)
         => AssertQueryScalar(
             async,
             ss => ss.Set<Order>().GroupBy(o => o.OrderID % 3)
                 .Select(g => g.Select(o => o.EmployeeID).Distinct().Sum(int (uint? e) => g.Key)));
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_aggregates_with_only_outer_columns_in_subquery(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Customer>()
+                .Where(c => c.CustomerID.StartsWith("F"))
+                .Select(c => new
+                {
+                    c.CustomerID,
+                    Sum = c.Orders.GroupBy(o => o.EmployeeID).Select(int? (g) => g.Sum(int (o) => c.CustomerID.Length)).Max(),
+                    Count = c.Orders.GroupBy(o => o.EmployeeID).Select(int? (g) => g.Count(o => c.City != "Lille")).Max(),
+                    Where = c.Orders.GroupBy(o => o.EmployeeID).Select(int? (g) => g.Where(o => c.City != "Lille").Sum(int (o) => 2)).Max(),
+                    Distinct = c.Orders.GroupBy(o => o.EmployeeID).Select(int? (g) => g.Select(o => c.City).Distinct().Count()).Max()
+                }),
+            elementSorter: e => e.CustomerID);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_Where_aggregate_with_only_outer_columns_in_subquery(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Customer>()
+                .Where(c => c.CustomerID.StartsWith("F"))
+                .Select(c => new
+                {
+                    c.CustomerID,
+                    Count = c.Orders.GroupBy(o => o.EmployeeID).Where(g => g.Sum(int (o) => c.CustomerID.Length) > 5).Count()
+                }),
+            elementSorter: e => e.CustomerID);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_Select_Distinct_Sum_over_only_outer_columns(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Customer>()
+                .Where(c => c.CustomerID.StartsWith("F"))
+                .Select(c => new
+                {
+                    c.CustomerID,
+                    Sum = c.Orders.GroupBy(o => o.OrderID % 2)
+                        .Select(int? (g) => g.Select(o => o.EmployeeID).Distinct().Sum(int (e) => c.CustomerID.Length)).Max()
+                }),
+            elementSorter: e => e.CustomerID);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_string_Join_with_only_outer_columns_in_subquery(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Customer>()
+                .Where(c => c.CustomerID.StartsWith("F"))
+                .Select(c => new
+                {
+                    c.CustomerID,
+                    Cities = c.Orders.GroupBy(o => o.OrderID % 2).OrderBy(g => g.Key)
+                        .Select(g => string.Join(",", g.Select(o => c.City))).FirstOrDefault()
+                }),
+            elementSorter: e => e.CustomerID);
+
+    // The ordering is a part of the aggregate function, which therefore uses a column of the group.
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_OrderBy_string_Join_with_outer_column_in_subquery(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Customer>()
+                .Where(c => c.CustomerID.StartsWith("F"))
+                .Select(c => new
+                {
+                    c.CustomerID,
+                    Cities = c.Orders.GroupBy(o => o.OrderID % 2).OrderBy(g => g.Key)
+                        .Select(g => string.Join(",", g.OrderBy(o => o.OrderID).Select(o => c.City))).FirstOrDefault()
+                }),
+            elementSorter: e => e.CustomerID);
+
+    // Sum ignores the ordering, so it doesn't use a column of the group.
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_OrderBy_Sum_with_only_outer_columns_in_subquery(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Customer>()
+                .Where(c => c.CustomerID.StartsWith("F"))
+                .Select(c => new
+                {
+                    c.CustomerID,
+                    Sum = c.Orders.GroupBy(o => o.EmployeeID)
+                        .Select(int? (g) => g.OrderBy(o => o.OrderID).Sum(int (o) => c.CustomerID.Length)).Max()
+                }),
+            elementSorter: e => e.CustomerID);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Aggregates_in_subquery_over_only_the_key_of_outer_group(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Order>()
+                .GroupBy(o => o.OrderID % 3)
+                .Select(g => new
+                {
+                    g.Key,
+                    Sum = ss.Set<Employee>().Sum(int (e) => g.Key),
+                    SumOfGroup = ss.Set<Employee>().GroupBy(e => e.City).Select(int? (g2) => g2.Sum(int (e) => g.Key)).Max()
+                }),
+            elementSorter: e => e.Key);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Aggregates_in_subquery_over_only_an_aggregate_of_outer_group(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Order>()
+                .GroupBy(o => o.OrderID % 3)
+                .Select(g => new
+                {
+                    g.Key,
+                    Sum = ss.Set<Employee>().Sum(int (e) => g.Max(int (o) => o.OrderID)),
+                    SumOfGroup = ss.Set<Employee>().GroupBy(e => e.City).Select(int? (g2) => g2.Sum(int (e) => g.Max(int (o) => o.OrderID))).Max()
+                }),
+            elementSorter: e => e.Key);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Sum_in_subquery_over_aggregates_of_outer_group_with_and_without_column(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Order>()
+                .GroupBy(o => o.CustomerID)
+                .Select(g => new { g.Key, Sum = ss.Set<Employee>().Sum(int (e) => g.Max(int (o) => o.OrderID) / g.Count()) }),
+            elementSorter: e => e.Key);
+
+    // This aggregate does belong to the outer query, also in SQL.
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Aggregate_of_outer_group_in_subquery(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Order>()
+                .GroupBy(o => o.CustomerID)
+                .Where(g => g.Key!.StartsWith("F"))
+                .Select(g => new { g.Key, Count = ss.Set<Employee>().Count(e => (int)e.EmployeeID < g.Max(int (o) => o.OrderID) % 10) }),
+            elementSorter: e => e.Key);
 
     // The subquery returns no rows, which must not remove the group.
     [Theory, MemberData(nameof(IsAsyncData))]

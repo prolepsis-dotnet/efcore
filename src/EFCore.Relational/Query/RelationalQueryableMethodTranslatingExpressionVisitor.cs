@@ -2407,6 +2407,24 @@ public partial class RelationalQueryableMethodTranslatingExpressionVisitor : Que
             return null;
         }
 
+        // An aggregate function over only outer columns would be computed over the outer query. Select the value in a subquery first, so that
+        // the function is applied to a column of this query.
+        if (OuterColumnFindingExpressionVisitor.UsesOnlyOuterColumns(selectExpression.Tables, translatedSelector))
+        {
+            // An aggregate over an outer group that uses no columns, such as COUNT(*), would be computed over the subquery.
+            if (OuterColumnFindingExpressionVisitor.ContainsAggregateWithoutColumns(translatedSelector))
+            {
+                return null;
+            }
+
+            var projectionMember = new ProjectionMember();
+            selectExpression.ClearOrdering();
+            selectExpression.ReplaceProjection(new Dictionary<ProjectionMember, Expression> { { projectionMember, translatedSelector } });
+            selectExpression.PushdownIntoSubquery();
+            translatedSelector = (SqlExpression)selectExpression.GetProjection(
+                new ProjectionBindingExpression(selectExpression, projectionMember, translatedSelector.Type));
+        }
+
         var methodCall = Expression.Call(
             methodGenerator(translatedSelector.Type),
             Expression.Call(

@@ -2024,6 +2024,72 @@ public abstract class NorthwindAggregateOperatorsQueryTestBase<TFixture>(TFixtur
             x => (decimal)x.Discount,
             asserter: (e, a) => Assert.Equal(e, a, 5));
 
+    // In SQL, an aggregate function whose argument has only columns of an outer query belongs to that query.
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Aggregates_over_navigation_with_only_outer_columns(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Customer>()
+                .Where(c => c.CustomerID.StartsWith("F"))
+                .Select(c => new
+                {
+                    c.CustomerID,
+                    Sum = c.Orders.Sum(int (o) => c.City!.Length),
+                    Min = c.Orders.Min(string? (o) => c.City),
+                    Max = c.Orders.Where(o => o.OrderID > 10500).Max(string? (o) => c.City),
+                    Average = c.Orders.Average(double? (o) => (double?)c.City!.Length),
+                    Inner = c.Orders.Sum(int (o) => o.OrderID)
+                }),
+            elementSorter: e => e.CustomerID);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Sum_over_navigation_with_only_outer_columns_in_Where_and_OrderBy(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Customer>()
+                .Where(c => c.Orders.Sum(int (o) => c.CustomerID.Length) > 70)
+                .OrderBy(c => c.Orders.Sum(int (o) => c.CustomerID.Length))
+                .ThenBy(c => c.CustomerID)
+                .Select(c => c.CustomerID),
+            assertOrder: true);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Sum_over_Select_Take_with_only_outer_columns(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Customer>()
+                .Where(c => c.CustomerID.StartsWith("F"))
+                .Select(c => new
+                {
+                    c.CustomerID,
+                    Select = c.Orders.Select(o => c.CustomerID.Length).Sum(),
+                    Take = c.Orders.OrderBy(o => o.OrderID).Take(3).Sum(int (o) => c.CustomerID.Length)
+                }),
+            elementSorter: e => e.CustomerID);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Sum_over_nested_navigation_with_only_outer_columns(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Customer>()
+                .Where(c => c.CustomerID.StartsWith("F"))
+                .Select(c => new
+                {
+                    c.CustomerID,
+                    FromMiddle = c.Orders.Sum(int (o) => o.OrderDetails.Sum(int (od) => o.OrderID % 3)),
+                    FromOutermost = c.Orders.Sum(int (o) => o.OrderDetails.Sum(int (od) => c.CustomerID.Length))
+                }),
+            elementSorter: e => e.CustomerID);
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Sum_over_navigation_with_subquery_that_uses_only_outer_columns(bool async)
+        => AssertQuery(
+            async,
+            ss => ss.Set<Customer>()
+                .Where(c => c.CustomerID.StartsWith("F"))
+                .Select(c => new { c.CustomerID, Sum = c.Orders.Sum(int (o) => c.Orders.Count(o2 => o2.OrderID > 10500)) }),
+            elementSorter: e => e.CustomerID);
+
     private class CustomerIdDto
     {
         public string CustomerId { get; set; } = null!;
