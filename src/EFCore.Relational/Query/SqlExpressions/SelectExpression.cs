@@ -451,7 +451,8 @@ public sealed partial class SelectExpression : TableExpressionBase
                         // If there are no other expressions then we can use all entityProjectionIdentifiers
                         _identifier.AddRange(typeProjectionIdentifiers.Zip(typeProjectionValueComparers));
                     }
-                    else if (otherExpressions.All(e => e is ColumnExpression))
+                    // Columns of an inline collection don't have a type mapping yet
+                    else if (otherExpressions.All(e => e is ColumnExpression { TypeMapping: not null }))
                     {
                         _identifier.AddRange(typeProjectionIdentifiers.Zip(typeProjectionValueComparers));
                         _identifier.AddRange(otherExpressions.Select(e => ((ColumnExpression)e, e.TypeMapping!.KeyComparer)));

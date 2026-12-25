@@ -8,6 +8,25 @@ namespace Microsoft.EntityFrameworkCore.Query;
 public abstract class NorthwindGroupByQueryRelationalTestBase<TFixture>(TFixture fixture) : NorthwindGroupByQueryTestBase<TFixture>(fixture)
     where TFixture : NorthwindQueryFixtureBase<NoopModelCustomizer>, new()
 {
+    public override Task GroupBy_Select_Distinct_Sum_over_only_the_key(bool async)
+        => AssertTranslationFailed(() => base.GroupBy_Select_Distinct_Sum_over_only_the_key(async));
+
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_over_inline_collection_Distinct_Sum_with_selector(bool async)
+    {
+        var numbers = new List<int> { 3, 10, 7, 3 };
+
+        return AssertQuery(
+            async,
+            ss => ss.Set<Customer>().Where(c => c.CustomerID.StartsWith("A"))
+                .Select(c => new
+                {
+                    c.CustomerID,
+                    Sum = numbers.GroupBy(n => n % 2).Select(int (IGrouping<int, int> g) => g.Distinct().Sum(int (int n) => n % 4)).Sum()
+                }),
+            elementSorter: e => e.CustomerID);
+    }
+
     [Theory, MemberData(nameof(IsAsyncData))]
     public virtual Task SelectMany_DefaultIfEmpty_over_GroupBy(bool async)
         => AssertQuery(

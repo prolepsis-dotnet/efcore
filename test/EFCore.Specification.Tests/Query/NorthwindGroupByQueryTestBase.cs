@@ -3561,12 +3561,23 @@ public abstract class NorthwindGroupByQueryTestBase<TFixture>(TFixture fixture) 
                     Max = g.Select(o => new { o.EmployeeID, Remainder = o.OrderID % 3 }).Distinct().Max(x => x.Remainder),
                     Min = g.Select(o => o.OrderID).Distinct().Select(x => x % 3).Min(),
                     Sum = g.Select(o => o.OrderID % 3).Distinct().Sum(x => x),
-                    LongSum = g.Select(o => o.OrderID % 3).Distinct().Sum(x => (long)x),
+                    LongSum = g.Select(o => o.OrderID % 3).Distinct().Sum(long (int x) => x),
+                    DecimalSum = g.Select(o => o.OrderID % 3).Distinct().Sum(decimal (int x) => x),
+                    NullableValue = g.Where(o => o.EmployeeID != null).Select(o => (int?)o.EmployeeID).Distinct()
+                        .Sum(int (int? x) => x!.Value),
                     SingleMember = g.Select(o => new { Remainder = o.OrderID % 3 }).Distinct().Sum(x => x.Remainder),
                     DistinctTwice = g.Select(o => new { o.EmployeeID, Remainder = o.OrderID % 3 }).Distinct()
                         .Select(x => x.Remainder).Distinct().Sum()
                 }),
             elementSorter: e => e.Key);
+
+    // The sum would be over the outer group, since its argument has only outer columns.
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task GroupBy_Select_Distinct_Sum_over_only_the_key(bool async)
+        => AssertQueryScalar(
+            async,
+            ss => ss.Set<Order>().GroupBy(o => o.OrderID % 3)
+                .Select(g => g.Select(o => o.EmployeeID).Distinct().Sum(int (uint? e) => g.Key)));
 
     // The subquery returns no rows, which must not remove the group.
     [Theory, MemberData(nameof(IsAsyncData))]

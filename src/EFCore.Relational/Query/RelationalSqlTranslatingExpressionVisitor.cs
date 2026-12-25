@@ -1429,7 +1429,6 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
                 ? methodCallExpression.Method.GetGenericMethodDefinition()
                 : methodCallExpression.Method;
             var arguments = methodCallExpression.Arguments;
-            var abortTranslation = false;
 
             // Duplicates make no difference to Min and Max.
             var ignoreDistinct = genericMethod.Name is nameof(Queryable.Min) or nameof(Queryable.Max);
@@ -1460,7 +1459,6 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
                     case nameof(Queryable.Sum)
                         when QueryableMethods.IsSumWithSelector(genericMethod):
                         enumerableExpression = ProcessSelector(enumerableExpression, arguments[1].UnwrapLambdaFromQuote());
-                        abortTranslation = enumerableExpression == null;
                         break;
 
                     case nameof(Queryable.Count)
@@ -1468,18 +1466,17 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
                     case nameof(Queryable.LongCount)
                         when genericMethod == QueryableMethods.LongCountWithPredicate:
                         enumerableExpression = ProcessPredicate(enumerableExpression, arguments[1].UnwrapLambdaFromQuote());
-                        abortTranslation = enumerableExpression == null;
                         break;
 
                     default:
-                        abortTranslation = true;
+                        enumerableExpression = null;
                         break;
                 }
 
-                if (!abortTranslation)
+                if (enumerableExpression != null)
                 {
                     translation = TranslateAggregateMethod(
-                        enumerableExpression!, methodCallExpression.Method, []);
+                        enumerableExpression, methodCallExpression.Method, []);
 
                     return translation != null;
                 }
@@ -1603,6 +1600,7 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
         else if (enumerableExpression.IsDistinct)
         {
             // DISTINCT inside an aggregate function applies to a single value, so it can't remove duplicates of elements that have several.
+            // It isn't used for an anonymous type with a single member either: COUNT(DISTINCT x) wouldn't count the element with a null.
             return null;
         }
 
@@ -1613,27 +1611,46 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
     private static Expression RemapLambda(EnumerableExpression enumerableExpression, LambdaExpression lambdaExpression)
         => ReplacingExpressionVisitor.Replace(lambdaExpression.Parameters[0], enumerableExpression.Selector, lambdaExpression.Body);
 
-    private static EnumerableExpression? ProcessSelector(EnumerableExpression enumerableExpression, LambdaExpression lambdaExpression)
+    private EnumerableExpression? ProcessSelector(EnumerableExpression enumerableExpression, LambdaExpression lambdaExpression)
     {
         var selector = RemapLambda(enumerableExpression, lambdaExpression);
 
         // DISTINCT is applied to the final selector. That's wrong when different elements can have the same selected value: the values of
         // new[] { "a", "b" }.Distinct().Select(x => x.Length) must both be kept.
-        return enumerableExpression.IsDistinct
-            && !ExpressionEqualityComparer.Instance.Equals(UnwrapValue(enumerableExpression.Selector), UnwrapValue(selector))
-                ? null
-                : enumerableExpression.ApplySelector(selector);
+        if (!enumerableExpression.IsDistinct
+            || ExpressionEqualityComparer.Instance.Equals(UnwrapValue(enumerableExpression.Selector), UnwrapValue(selector)))
+        {
+            return enumerableExpression.ApplySelector(selector);
+        }
+
+        // The caller uses a subquery over the group instead. That doesn't work for a selector that ignores the element and uses only
+        // columns from outside the subquery, since SQL then computes the aggregate function over the outer query.
+        if (selector == lambdaExpression.Body
+            && TranslateInternal(selector) is SqlExpression translatedSelector
+            && ColumnFindingExpressionVisitor.ContainsColumn(translatedSelector))
+        {
+            throw new InvalidOperationException(CoreStrings.TranslationFailed(lambdaExpression.Print()));
+        }
+
+        return null;
 
         // Removes what can't make different values equal: conversions that lose nothing, and an anonymous type with a single member.
         static Expression UnwrapValue(Expression expression)
         {
             while (true)
             {
+                expression = TryRemoveImplicitConvert(expression);
+
                 switch (expression)
                 {
-                    case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } convert
-                        when IsLosslessConversion(convert.Operand.Type.UnwrapNullableType(), convert.Type.UnwrapNullableType()):
+                    case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert
+                        when IsWideningConversion(convert.Operand.Type.UnwrapNullableType(), convert.Type.UnwrapNullableType()):
                         expression = convert.Operand;
+                        continue;
+
+                    case MemberExpression { Member.Name: nameof(Nullable<>.Value), Expression: { } nullable }
+                        when nullable.Type.IsNullableValueType():
+                        expression = nullable;
                         continue;
 
                     case NewExpression { Arguments: [var argument], Members.Count: 1 }:
@@ -1646,29 +1663,47 @@ public partial class RelationalSqlTranslatingExpressionVisitor : ExpressionVisit
             }
         }
 
-        static bool IsLosslessConversion(Type from, Type to)
-        {
-            if (from.IsEnum)
-            {
-                from = Enum.GetUnderlyingType(from);
-            }
-
-            return from == to
-                || (to == typeof(int)
-                    && (from == typeof(byte)
-                        || from == typeof(sbyte)
-                        || from == typeof(char)
-                        || from == typeof(short)
-                        || from == typeof(ushort)))
-                || ((to == typeof(long) || to == typeof(decimal) || to == typeof(double))
-                    && (from == typeof(byte)
-                        || from == typeof(sbyte)
-                        || from == typeof(short)
-                        || from == typeof(ushort)
-                        || from == typeof(int)
-                        || from == typeof(uint)))
+        // The conversions that TryRemoveImplicitConvert doesn't remove. long to double isn't here, since it can lose digits.
+        static bool IsWideningConversion(Type from, Type to)
+            => (to == typeof(long) || to == typeof(decimal) || to == typeof(double))
+                && (from == typeof(byte)
+                    || from == typeof(sbyte)
+                    || from == typeof(short)
+                    || from == typeof(ushort)
+                    || from == typeof(int)
+                    || from == typeof(uint))
                 || (to == typeof(decimal) && from == typeof(long))
                 || (to == typeof(double) && from == typeof(float));
+    }
+
+    private sealed class ColumnFindingExpressionVisitor : ExpressionVisitor
+    {
+        private bool _found;
+
+        public static bool ContainsColumn(Expression expression)
+        {
+            var visitor = new ColumnFindingExpressionVisitor();
+            visitor.Visit(expression);
+
+            return visitor._found;
+        }
+
+        [return: NotNullIfNotNull(nameof(expression))]
+        public override Expression? Visit(Expression? expression)
+        {
+            switch (expression)
+            {
+                case ColumnExpression:
+                    _found = true;
+                    return expression;
+
+                // A subquery has its own columns
+                case SelectExpression:
+                    return expression;
+
+                default:
+                    return _found ? expression : base.Visit(expression);
+            }
         }
     }
 

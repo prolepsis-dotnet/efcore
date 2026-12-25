@@ -4430,10 +4430,52 @@ GROUP BY [o].[CustomerID]
 
         AssertSql(
             """
-SELECT [o].[CustomerID] AS [Key], MAX([o].[OrderID] % 3) AS [Max], MIN([o].[OrderID] % 3) AS [Min], ISNULL(SUM(DISTINCT ([o].[OrderID] % 3)), 0) AS [Sum], COALESCE(SUM(DISTINCT (CAST([o].[OrderID] % 3 AS bigint))), CAST(0 AS bigint)) AS [LongSum]
+SELECT [o].[CustomerID] AS [Key], MAX([o].[OrderID] % 3) AS [Max], MIN([o].[OrderID] % 3) AS [Min], ISNULL(SUM(DISTINCT ([o].[OrderID] % 3)), 0) AS [Sum], COALESCE(SUM(DISTINCT (CAST([o].[OrderID] % 3 AS bigint))), CAST(0 AS bigint)) AS [LongSum], COALESCE(SUM(DISTINCT (CAST([o].[OrderID] % 3 AS decimal(18,2)))), 0.0) AS [DecimalSum], ISNULL(SUM(DISTINCT ([o].[EmployeeID])), 0) AS [NullableValue]
 FROM [Orders] AS [o]
 GROUP BY [o].[CustomerID]
 """);
+    }
+
+    public override async Task GroupBy_over_inline_collection_Distinct_Sum_with_selector(bool async)
+    {
+        await base.GroupBy_over_inline_collection_Distinct_Sum_with_selector(async);
+
+        AssertSql(
+            """
+@numbers1='3'
+@numbers2='10'
+@numbers3='7'
+@numbers4='3'
+
+SELECT [c].[CustomerID], (
+    SELECT ISNULL(SUM([n4].[c]), 0)
+    FROM (
+        SELECT (
+            SELECT ISNULL(SUM([n3].[Value] % 4), 0)
+            FROM (
+                SELECT DISTINCT [n1].[Value]
+                FROM (
+                    SELECT [n2].[Value], [n2].[Value] % 2 AS [Key]
+                    FROM (VALUES (@numbers1), (@numbers2), (@numbers3), (@numbers4)) AS [n2]([Value])
+                ) AS [n1]
+                WHERE [n0].[Key] = [n1].[Key] OR ([n0].[Key] IS NULL AND [n1].[Key] IS NULL)
+            ) AS [n3]) AS [c]
+        FROM (
+            SELECT [n].[Value] % 2 AS [Key]
+            FROM (VALUES (@numbers1), (@numbers2), (@numbers3), (@numbers4)) AS [n]([Value])
+        ) AS [n0]
+        GROUP BY [n0].[Key]
+    ) AS [n4]) AS [Sum]
+FROM [Customers] AS [c]
+WHERE [c].[CustomerID] LIKE N'A%'
+""");
+    }
+
+    public override async Task GroupBy_Select_Distinct_Sum_over_only_the_key(bool async)
+    {
+        await base.GroupBy_Select_Distinct_Sum_over_only_the_key(async);
+
+        AssertSql();
     }
 
     public override async Task GroupBy_Select_uncorrelated_empty_subquery_Distinct_Sum(bool async)
