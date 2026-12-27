@@ -219,6 +219,21 @@ public static class Seeds
                 tickets => tickets.Where(t => t.Priority > 0).OrderBy(t => t.Id).Take(6)
                     .Select(t => new Row<int, List<Comment>>(t.Id, t.Comments.OrderBy(c => c.Id).ToList())).AsSplitQuery()),
 
+            // Many-to-many, and lists.
+            ["ManyToMany"] = Seed(
+                tickets => tickets.Where(t => t.Labels.Any(l => l.Weight > 0))
+                    .Select(t => new Row<int, int>(t.Id, t.Labels.Count(l => l.Tickets.Count() > 2)))),
+
+            ["IncludeManyToMany"] = Seed(tickets => tickets.Include(t => t.Labels).Where(t => t.Priority > 1).AsSplitQuery()),
+
+            ["SharedList"] = SharedList([1, 2, 3]),
+
+            ["AllOverList"] = AllOverList([1, 2]),
+
+            ["MaxOverInlineArray"] = Seed(
+                tickets => tickets.Where(t => new[] { t.Priority, 2, t.Id }.Max() > 2)
+                    .Select(t => new Row<int, int>(t.Id, new[] { t.Priority, t.AgentId }.Min()))),
+
             ["HierarchyValues"] = Seed(tickets => Tables.All<Asset>().Select(a => new Row<int, int?>(a.Id, (int?)a.Place!.Lat)))
         };
 
@@ -231,6 +246,12 @@ public static class Seeds
 
     private static Expression<Func<IQueryable<Ticket>, IQueryable>> WhereStartsWith(string prefix)
         => Seed(tickets => tickets.Where(t => t.Title!.StartsWith(prefix)));
+
+    private static Expression<Func<IQueryable<Ticket>, IQueryable>> SharedList(HashSet<int> ids)
+        => Seed(tickets => tickets.Where(t => ids.Contains(t.Id) || ids.Contains(t.Priority)));
+
+    private static Expression<Func<IQueryable<Ticket>, IQueryable>> AllOverList(IReadOnlyList<int> values)
+        => Seed(tickets => tickets.Where(t => values.All(v => v != t.Priority) || values.Any(v => v > t.Id)));
 
     private static Expression<Func<IQueryable<Ticket>, IQueryable>> WhereContains(List<int> ids)
         => Seed(tickets => tickets.Where(t => ids.Contains(t.Id)));

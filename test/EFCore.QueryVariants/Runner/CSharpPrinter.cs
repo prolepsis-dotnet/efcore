@@ -96,16 +96,24 @@ public static class CSharpPrinter
                     return ($"{Print(list, Primary)}[{Print(item.Arguments[0])}]", Primary);
                 case UnaryExpression { NodeType: ExpressionType.ArrayLength } length:
                     return ($"{Print(length.Operand, Primary)}.Length", Primary);
+                case MethodCallExpression { Method: var conversion, Arguments: [var array] } when IsSpanConversion(conversion):
+                    return PrintNode(array);
                 case MethodCallExpression { Object: { } instance } call:
                     return (Call(instance, call.Method, call.Arguments), Primary);
                 case MethodCallExpression { Method: var method } call
                     when method.DeclaringType == typeof(Queryable) || method.DeclaringType == typeof(Enumerable)
-                        || Includes.IsInclude(method) || Includes.IsSplitQuery(method):
+                        || Includes.IsInclude(method) || Includes.IsSplitQuery(method)
+                        // For example Max of an array, which C# reads as a span.
+                        || call.Arguments is [MethodCallExpression { Method: var first }, ..] && IsSpanConversion(first):
                     return (Call(call.Arguments[0], method, call.Arguments.Skip(1)), Primary);
                 default:
                     throw new NotSupportedException($"Can't write a {node.NodeType} expression as C#: {node}");
             }
         }
+
+        /// <summary>The conversion to a span that C# adds to an array, which isn't written.</summary>
+        private static bool IsSpanConversion(MethodInfo method)
+            => method.Name == "op_Implicit" && method.ReturnType.IsByRefLike;
 
         private string Call(Expression instance, MethodInfo method, IEnumerable<Expression> arguments)
             // Without the type, C# can't tell the two methods apart when the lambda fits both.
@@ -193,12 +201,17 @@ public static class CSharpPrinter
                     return name;
                 }
 
-                var declared = value == null || Nullable.GetUnderlyingType(type) != null ? TypeName(type) : "var";
+                var declared = value == null || Nullable.GetUnderlyingType(type) != null || type.IsInterface && !IsEnumerable(type)
+                    ? TypeName(type)
+                    : "var";
                 Declarations.Add($"{declared} {name} = {(Expressions.GetListKind(type) is { } kind ? List(kind, value!) : Literal(value))};");
             }
 
             return name;
         }
+
+        private static bool IsEnumerable(Type type)
+            => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IEnumerable<>);
 
         private static string Literal(object? value)
             => value switch
@@ -228,11 +241,19 @@ public static class CSharpPrinter
             return (isRange, kind) switch
             {
                 (true, ListKind.Enumerable) => Range(),
-                (true, _) => Range() + $".To{kind}()",
+                (true, _) => Range() + To(kind),
                 (_, ListKind.Array) => Literals(),
                 (_, ListKind.Enumerable) => Literals() + ".Select(i => i)",
-                _ => Literals() + $".To{kind}()"
+                _ => Literals() + To(kind)
             };
+
+            static string To(ListKind kind)
+                => kind switch
+                {
+                    ListKind.Collection or ListKind.ListInterface or ListKind.ReadOnlyList or ListKind.ReadOnlyCollection => ".ToList()",
+                    ListKind.ReadOnlyWrapper => ".ToList().AsReadOnly()",
+                    _ => $".To{kind}()"
+                };
 
             string Literals()
                 => Array(element, values.Select(Literal));

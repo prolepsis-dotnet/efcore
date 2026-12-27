@@ -18,6 +18,7 @@ public static class Mutators
         new("scalar", ChangeScalar),
         new("variable", ConstantToVariable),
         new("share", ShareVariable),
+        new("sharelist", ShareList),
         new("list", ChangeList),
         new("mark", MarkValue),
         new("order", AddOrdering),
@@ -110,6 +111,38 @@ public static class Mutators
         List<Expression> Comparable(ParameterExpression element)
             => Expressions.Scalars(element)
                 .Where(s => (Nullable.GetUnderlyingType(s.Type) ?? s.Type) == (Nullable.GetUnderlyingType(variable.Type) ?? variable.Type)).ToList();
+    }
+
+    /// <summary>Uses one variable with a list twice: instead of another list, or in a new condition.</summary>
+    private static QueryChain? ShareList(QueryChain chain, Expressions expressions)
+    {
+        var finder = new ValueFinder(chain);
+        var lists = finder.Values.Where(v => Expressions.IsVariable(v) && Expressions.GetListKind(v.Type) != null).ToList();
+        if (lists.Count == 0)
+        {
+            return null;
+        }
+
+        var list = expressions.Pick(lists);
+        var others = lists.Where(l => l != list && l.Type == list.Type).ToList();
+        if (others.Count > 0)
+        {
+            return chain.Replace(expressions.Pick(others), list);
+        }
+
+        var type = Expressions.Element(list);
+        return ReplaceNode(
+            chain, expressions, (node, element) => node.Type == typeof(bool) && Comparable(element).Count > 0,
+            (node, element) => Expression.MakeBinary(
+                expressions.Pick(ExpressionType.AndAlso, ExpressionType.OrElse), node,
+                Expressions.Contains(
+                    list,
+                    Expressions.GetListKind(list.Type) is { } && expressions.Pick(Comparable(element)) is var value && value.Type == type
+                        ? value
+                        : Expressions.MakeNullable(expressions.Pick(Comparable(element))))));
+
+        List<Expression> Comparable(ParameterExpression element)
+            => Expressions.Scalars(element).Where(s => s.Type == type || Nullable.GetUnderlyingType(type) == s.Type).ToList();
     }
 
     private static QueryChain? ChangeList(QueryChain chain, Expressions expressions)
@@ -545,8 +578,31 @@ public static class Mutators
             return node;
         }
 
+        // An index that is changed can be out of range, where C# throws. What is inside EF.Parameter is a parameter already.
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            if (node.Method.DeclaringType == typeof(Values))
+            {
+                return node;
+            }
+
+            if (node is { Method.Name: "get_Item", Object: { } list })
+            {
+                Visit(list);
+                return node;
+            }
+
+            return base.VisitMethodCall(node);
+        }
+
         protected override Expression VisitBinary(BinaryExpression node)
         {
+            if (node.NodeType == ExpressionType.ArrayIndex)
+            {
+                Visit(node.Left);
+                return node;
+            }
+
             if (IsConvertedEnum(node.Left))
             {
                 _foldedEnums.Add(node.Right is UnaryExpression { NodeType: ExpressionType.Convert } convert ? convert.Operand : node.Right);

@@ -144,6 +144,17 @@ public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
             return ItemAt(Visit(list), Visit(node.Arguments[0]));
         }
 
+        if (node.Method.Name != "Contains"
+            && node.Arguments is [MethodCallExpression { Method: { Name: "op_Implicit" } conversion, Arguments: [var array] }, ..]
+            && conversion.ReturnType.IsByRefLike)
+        {
+            // Max of a span, for example, can't be evaluated from a tree. Enumerable has the same method.
+            return Visit(
+                Expression.Call(
+                    typeof(Enumerable), node.Method.Name, node.Method.GetGenericArguments().Length == 0 ? null : node.Method.GetGenericArguments(),
+                    [array, .. node.Arguments.Skip(1)]));
+        }
+
         if (Includes.IsInclude(node.Method) || Includes.IsSplitQuery(node.Method))
         {
             // The objects in memory have everything loaded. What should be loaded is written from the include itself.

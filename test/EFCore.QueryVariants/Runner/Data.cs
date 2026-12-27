@@ -68,6 +68,7 @@ public static class Data
 {
     public const int HiddenQuantity = 9;
     public const int HiddenAmount = 15;
+    public const int HiddenWeight = 3;
 
     /// <summary>
     ///     What a query should see. For <see cref="ModelKind.Filtered" />, a reference to a hidden row is null and hidden children are missing.
@@ -102,6 +103,11 @@ public static class Data
         var assets = CreateAssets(agents, companies);
         var laptops = assets.OfType<Laptop>().ToList();
         var paymentId = 1;
+
+        // The last one has no tickets.
+        var labels = Enumerable.Range(1, 5)
+            .Select(i => new Label { Id = i, Name = i % 2 == 0 ? "a" : "b", Weight = i % 4 })
+            .ToList();
 
         var lineId = 1;
         var orders = Enumerable.Range(1, 7).Select(
@@ -148,6 +154,7 @@ public static class Data
                     Customer = parties.Single(p => p.Id == customerId),
                     ContactId = contactId,
                     Contact = people.SingleOrDefault(p => p.Id == contactId),
+                    Labels = labels.Where(l => l.Id < 5 && (i + l.Id) % 3 == 0 || l.Id == 1 && i % 5 == 1).ToList(),
                     Payments = Enumerable.Range(0, i % 3 == 2 ? 3 : i % 3).Select(n => Payment(i, n)).ToList(),
                     Address = CreateAddress(i),
                     Billing = (i % 3) switch { 0 => null, 1 => CreateAddress(i), _ => CreateAddress(i + 5) },
@@ -187,6 +194,11 @@ public static class Data
             agent.Assets = assets.Where(a => a.OwnerId == agent.Id).ToList();
         }
 
+        foreach (var label in labels)
+        {
+            label.Tickets = tickets.Where(t => t.Labels.Contains(label)).ToList();
+        }
+
         // The tables, before a filter changes a navigation: a row can be visible when the row that refers to it is hidden.
         var tables = new Dictionary<Type, IList>
         {
@@ -199,6 +211,7 @@ public static class Data
             [typeof(Comment)] = tickets.SelectMany(t => t.Comments).Where(c => kind != ModelKind.Filtered || !c.Hidden).ToList(),
             [typeof(Asset)] = assets.Where(a => kind != ModelKind.Filtered || !a.Retired).ToList(),
             [typeof(Party)] = parties.ToList(),
+            [typeof(Label)] = labels.Where(l => kind != ModelKind.Filtered || l.Weight != HiddenWeight).ToList(),
             [typeof(Payment)] = tickets.SelectMany(t => t.Payments).Where(p => kind != ModelKind.Filtered || p.Amount != HiddenAmount).ToList()
         };
 
@@ -213,6 +226,7 @@ public static class Data
                 }
 
                 ticket.Payments.RemoveAll(p => p.Amount == HiddenAmount);
+                ticket.Labels.RemoveAll(l => l.Weight == HiddenWeight);
                 if (ticket.Asset is { Retired: true })
                 {
                     ticket.Asset = null;

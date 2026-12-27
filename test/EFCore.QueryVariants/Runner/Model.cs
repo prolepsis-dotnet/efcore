@@ -77,6 +77,9 @@ public class Ticket
     public List<int> Codes { get; set; } = [];
     public string[] Words { get; set; } = [];
     public List<int?> Gaps { get; set; } = [];
+
+    /// <summary>Many-to-many.</summary>
+    public List<Label> Labels { get; set; } = [];
 }
 
 public class Order
@@ -89,6 +92,14 @@ public class Order
     public int? RegionId { get; set; }
     public Region? Region { get; set; }
     public List<Line> Lines { get; set; } = [];
+}
+
+public class Label
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+    public int Weight { get; set; }
+    public List<Ticket> Tickets { get; set; } = [];
 }
 
 public class Region
@@ -160,7 +171,7 @@ public class HelpDesk(ModelKind kind, Action<DbContextOptionsBuilder> configure)
         [
             typeof(Ticket), typeof(Order), typeof(Region), typeof(Line), typeof(Agent), typeof(Skill), typeof(Comment),
             typeof(Asset), typeof(Device), typeof(Laptop), typeof(Licence), typeof(Party), typeof(Person), typeof(Company),
-            typeof(Payment), typeof(Card), typeof(Transfer)
+            typeof(Payment), typeof(Card), typeof(Transfer), typeof(Label)
         ];
 
     public ModelKind Kind { get; } = kind;
@@ -215,6 +226,9 @@ public class HelpDesk(ModelKind kind, Action<DbContextOptionsBuilder> configure)
 
     public DbSet<Transfer> Transfers
         => Set<Transfer>();
+
+    public DbSet<Label> Labels
+        => Set<Label>();
 
     private static readonly Type[] ComplexTypes = [typeof(Address), typeof(Geo), typeof(Profile), typeof(Spot), typeof(Entry)];
 
@@ -303,6 +317,7 @@ public class HelpDesk(ModelKind kind, Action<DbContextOptionsBuilder> configure)
         modelBuilder.Entity<Person>().ComplexProperty(p => p.Home, a => a.ComplexProperty(x => x.Geo));
         modelBuilder.Entity<Company>().OwnsMany(c => c.Offices, n => n.Property(x => x.Id).ValueGeneratedNever());
         modelBuilder.Entity<Card>().ComplexProperty(c => c.Limit);
+        modelBuilder.Entity<Ticket>().HasMany(t => t.Labels).WithMany(l => l.Tickets);
         modelBuilder.Entity<Party>().UseTptMappingStrategy();
         modelBuilder.Entity<Payment>().UseTpcMappingStrategy();
         modelBuilder.Entity<Ticket>().HasOne(t => t.Asset).WithMany().HasForeignKey(t => t.AssetId);
@@ -326,6 +341,7 @@ public class HelpDesk(ModelKind kind, Action<DbContextOptionsBuilder> configure)
             modelBuilder.Entity<Comment>().HasQueryFilter(c => !c.Hidden);
             modelBuilder.Entity<Asset>().HasQueryFilter(a => !a.Retired);
             modelBuilder.Entity<Payment>().HasQueryFilter(p => p.Amount != Data.HiddenAmount);
+            modelBuilder.Entity<Label>().HasQueryFilter(l => l.Weight != Data.HiddenWeight);
         }
         else if (Kind == ModelKind.RequiredFiltered)
         {

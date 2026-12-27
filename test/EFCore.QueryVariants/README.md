@@ -121,6 +121,10 @@ An `Include` is judged by what is loaded, which the report writes in angle brack
 applied to it. Only an ordered include has to keep its order. A query with an include runs without tracking, so that nothing is filled from
 entities that are tracked for another reason.
 
+Tickets and labels are many-to-many. A list in a variable has one of many types (array, `List`, `HashSet`, immutable and read-only ones, and
+interfaces), and one variable can be used in two places. `All`, `Any`, `Count`, `Max`, `Min` and `Sum` are used on lists and on arrays that
+are written in the query.
+
 ## What isn't generated
 
 Some things differ between C# and EF Core by design:
@@ -132,6 +136,8 @@ Some things differ between C# and EF Core by design:
   also inside `!` and `??`, where EF Core takes the item to be there.
 - A JSON collection of something that is missing isn't counted or searched. SQL has no number of items for it, while EF Core gives 0 for a
   collection of rows.
+- `Max` and `Min` of a list of numbers that can't be null: of an empty list, C# throws.
+- Collation, column sizes and other mapping details where C# and the database disagree by design.
 - Set operations on rows that hold a collection, and two includes of one navigation with different filters. EF Core refuses both.
 
 Some fail on the build for which this was written, and would bury everything else. Generate them again when they are fixed:
@@ -144,6 +150,8 @@ Some fail on the build for which this was written, and would bury everything els
 - A set operation on the result of another one fails on entities with complex values, so there is only one per query for those.
 - `Concat` of entities that have an owned reference and collection loses rows that are on both sides. So entities with an owned or included
   collection aren't concatenated.
+- An array that is written in the query and reads through a reference gives invalid SQL with `Any`, `All`, `Count` and others, as does `Max`
+  of one value on SQLite. So those arrays have two or more items, from columns of the element itself, variables and constants.
 
 ## Add a known issue
 

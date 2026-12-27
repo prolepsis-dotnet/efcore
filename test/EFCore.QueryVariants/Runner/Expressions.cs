@@ -4,13 +4,18 @@
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Collections.ObjectModel;
 using System.Linq.Expressions;
 using System.Reflection;
 
 namespace Microsoft.EntityFrameworkCore.QueryVariants;
 
 /// <summary>The types that a variable with a list of values can have.</summary>
-public enum ListKind { Array, List, Enumerable, ImmutableArray }
+public enum ListKind
+{
+    Array, List, Enumerable, ImmutableArray, HashSet, Collection, ListInterface, ReadOnlyList, ReadOnlyCollection, ImmutableList,
+    ImmutableHashSet, ReadOnlyWrapper
+}
 
 /// <summary>
 ///     Creates random expressions over an entity, a row or a group. The trees are the ones that the C# compiler creates, because bugs can
@@ -72,18 +77,30 @@ public class Expressions(Random random)
         // The values of the element itself are few among all that can be reached from it, and many bugs need them.
         var own = values.Where(IsOwn).ToList();
         return WriteCasts(Pick(own.Count > 0 && OneIn(2) ? own : values));
+    }
 
-        static bool IsOwn(Expression value)
+    private static bool IsOwn(Expression value)
+    {
+        var member = (value is UnaryExpression unary ? unary.Operand : value) as MemberExpression;
+        var instance = member?.Expression;
+        while (instance is MemberExpression { Expression: { } row } && typeof(IRow).IsAssignableFrom(row.Type))
         {
-            var member = (value is UnaryExpression unary ? unary.Operand : value) as MemberExpression;
-            var instance = member?.Expression;
-            while (instance is MemberExpression { Expression: { } row } && typeof(IRow).IsAssignableFrom(row.Type))
-            {
-                instance = row;
-            }
-
-            return instance is ParameterExpression;
+            instance = row;
         }
+
+        return instance is ParameterExpression;
+    }
+
+    /// <summary>
+    ///     A column of the element itself, or a variable. An array in a query can't hold what is read through a reference, or a value of an
+    ///     element of a JSON collection: EF Core writes invalid SQL for most operators on it.
+    /// </summary>
+    private Expression OwnNumber(Expression root)
+    {
+        var values = HelpDesk.IsEntity(root.Type) || typeof(IRow).IsAssignableFrom(root.Type)
+            ? Scalars(root).Where(s => (s.Type == typeof(int) || s.Type == typeof(int?)) && IsOwn(s)).ToList()
+            : [];
+        return values.Count > 0 ? ToInt(WriteCasts(Pick(values))) : Variable(random.Next(4), typeof(int));
     }
 
     public static IEnumerable<Expression> Scalars(Expression root)
@@ -200,6 +217,11 @@ public class Expressions(Random random)
             return set;
         }
 
+        if (depth > 0 && OneIn(12) && AggregateOfList(root) is { } aggregate)
+        {
+            return aggregate;
+        }
+
         var collection = Collection(root);
         return random.Next(collection == null ? 3 : 6) switch
         {
@@ -243,6 +265,11 @@ public class Expressions(Random random)
         if (depth > 0 && OneIn(6))
         {
             return Subquery(root, typeof(bool));
+        }
+
+        if (depth > 0 && OneIn(10) && OverList(root) is { } overList)
+        {
+            return overList;
         }
 
         var collection = Collection(root);
@@ -529,6 +556,14 @@ public class Expressions(Random random)
             ListKind.Array => Variable(values, typeof(T[])),
             ListKind.List => Variable(values.ToList(), typeof(List<T>)),
             ListKind.Enumerable => Variable(values.Select(v => v), typeof(IEnumerable<T>)),
+            ListKind.HashSet => Variable(values.ToHashSet(), typeof(HashSet<T>)),
+            ListKind.Collection => Variable(values.ToList(), typeof(ICollection<T>)),
+            ListKind.ListInterface => Variable(values.ToList(), typeof(IList<T>)),
+            ListKind.ReadOnlyList => Variable(values.ToList(), typeof(IReadOnlyList<T>)),
+            ListKind.ReadOnlyCollection => Variable(values.ToList(), typeof(IReadOnlyCollection<T>)),
+            ListKind.ImmutableList => Variable(values.ToImmutableList(), typeof(ImmutableList<T>)),
+            ListKind.ImmutableHashSet => Variable(values.ToImmutableHashSet(), typeof(ImmutableHashSet<T>)),
+            ListKind.ReadOnlyWrapper => Variable(values.ToList().AsReadOnly(), typeof(ReadOnlyCollection<T>)),
             _ => Variable(values.ToImmutableArray(), typeof(ImmutableArray<T>))
         };
 
@@ -539,12 +574,26 @@ public class Expressions(Random random)
             : type.GetGenericTypeDefinition() is var definition && definition == typeof(List<>) ? ListKind.List
             : definition == typeof(IEnumerable<>) ? ListKind.Enumerable
             : definition == typeof(ImmutableArray<>) ? ListKind.ImmutableArray
+            : definition == typeof(HashSet<>) ? ListKind.HashSet
+            : definition == typeof(ICollection<>) ? ListKind.Collection
+            : definition == typeof(IList<>) ? ListKind.ListInterface
+            : definition == typeof(IReadOnlyList<>) ? ListKind.ReadOnlyList
+            : definition == typeof(IReadOnlyCollection<>) ? ListKind.ReadOnlyCollection
+            : definition == typeof(ImmutableList<>) ? ListKind.ImmutableList
+            : definition == typeof(ImmutableHashSet<>) ? ListKind.ImmutableHashSet
+            : definition == typeof(ReadOnlyCollection<>) ? ListKind.ReadOnlyWrapper
             : null;
 
+    // The method that C# picks: the one of the type when it has one.
     public static Expression Contains(Expression list, Expression value)
-        => GetListKind(list.Type) is ListKind.List or ListKind.ImmutableArray
-            ? Expression.Call(list, list.Type.GetMethod("Contains", [value.Type])!, value)
-            : Call("Contains", [value.Type], list, value);
+        => GetListKind(list.Type) switch
+        {
+            ListKind.Array or ListKind.Enumerable or ListKind.ReadOnlyList or ListKind.ReadOnlyCollection
+                => Call("Contains", [value.Type], list, value),
+            ListKind.ListInterface
+                => Expression.Call(list, typeof(ICollection<>).MakeGenericType(value.Type).GetMethod("Contains", [value.Type])!, value),
+            _ => Expression.Call(list, list.Type.GetMethod("Contains", [value.Type])!, value)
+        };
 
     /// <summary>Asks EF Core to send the value as a constant or as a parameter.</summary>
     public Expression Mark(Expression value)
@@ -747,7 +796,8 @@ public class Expressions(Random random)
             collection = Call("Where", collection, x => Bool(x, 1));
         }
 
-        if (type.GetProperty("Id") != null && OneIn(3))
+        // EF Core doesn't order payments by id by itself, as they come from two tables, so their order is left open.
+        if (type.GetProperty("Id") != null && (typeof(Payment).IsAssignableFrom(type) || OneIn(3)))
         {
             collection = Call(Pick("OrderBy", "OrderByDescending"), collection, x => Expression.Property(x, "Id"));
             if (OneIn(2))
@@ -792,6 +842,82 @@ public class Expressions(Random random)
 
         static void Types(out Type[] types, LambdaExpression lambda)
             => types = [lambda.Parameters[0].Type, lambda.ReturnType];
+    }
+
+    // ---- Lists and inline arrays ----
+
+    /// <summary>A variable with a list of numbers, or an array that is written in the query.</summary>
+    private Expression Numbers(Expression root)
+    {
+        if (OneIn(2))
+        {
+            return List(OneIn(3) ? typeof(int?) : typeof(int));
+        }
+
+        var type = OneIn(3) ? typeof(int?) : typeof(int);
+        // Two or more: on SQLite, Max of one value is the aggregate function, which fails.
+        var items = Enumerable.Range(0, 2 + random.Next(2)).Select(
+            i => (Expression)(i > 0 && OneIn(2) ? Constant(typeof(int)) : OneIn(4) ? Variable(random.Next(4), typeof(int)) : OwnNumber(root)));
+        return Expression.NewArrayInit(type, items.Select(i => type == typeof(int) ? i : MakeNullable(i)));
+    }
+
+    // All, Any or Contains, with a condition on the items.
+    private Expression? OverList(Expression root)
+    {
+        if (!Scalars(root).Any(s => s.Type == typeof(int) || s.Type == typeof(int?)))
+        {
+            return null;
+        }
+
+        var list = Numbers(root);
+        // C# has other methods of these names for immutable arrays, which EF Core doesn't know.
+        if (GetListKind(list.Type) == ListKind.ImmutableArray)
+        {
+            return null;
+        }
+
+        var item = Parameter(Element(list));
+        var value = list is NewArrayExpression ? OwnNumber(root) : Scalar(root, typeof(int), typeof(int?));
+        var type = Nullable.GetUnderlyingType(item.Type) != null || Nullable.GetUnderlyingType(value.Type) != null;
+        var (left, right) = type ? (MakeNullable(item), MakeNullable(value)) : ((Expression)item, value);
+        // Values that can be null are only compared with == and !=.
+        var condition = Expression.MakeBinary(
+            type ? Pick(ExpressionType.Equal, ExpressionType.NotEqual)
+                : Pick(ExpressionType.Equal, ExpressionType.NotEqual, ExpressionType.LessThan, ExpressionType.GreaterThan),
+            left, right);
+        return Call(Pick("Any", "All"), [item.Type], list, Expression.Lambda(condition, item));
+    }
+
+    private Expression? AggregateOfList(Expression root)
+    {
+        if (!Scalars(root).Any(s => s.Type == typeof(int) || s.Type == typeof(int?)))
+        {
+            return null;
+        }
+
+        var list = Numbers(root);
+        if (GetListKind(list.Type) == ListKind.ImmutableArray)
+        {
+            return null;
+        }
+
+        var element = Element(list);
+        var item = Parameter(element);
+        switch (random.Next(3))
+        {
+            case 0:
+                var isNullable = element != typeof(int);
+                var value = list is NewArrayExpression ? OwnNumber(root) : ToInt(Scalar(root, typeof(int), typeof(int?)));
+                var condition = Expression.Equal(item, isNullable ? MakeNullable(value) : value);
+                return Call("Count", [element], list, Expression.Lambda(condition, item));
+            default:
+                // Of an empty list, C# has no Max or Min of numbers, and null of numbers with null.
+                // A variable can have an empty list.
+                var method = element != typeof(int) || list is NewArrayExpression ? Pick("Max", "Min", "Sum") : "Sum";
+                var call = Expression.Call(
+                    GetOperators(list), method, Type.EmptyTypes, element == typeof(int) ? Expression.Convert(list, typeof(IEnumerable<int>)) : Expression.Convert(list, typeof(IEnumerable<int?>)));
+                return ToInt(call);
+        }
     }
 
     public static Expression DefaultIfEmpty(Expression source)
