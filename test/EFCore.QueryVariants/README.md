@@ -26,6 +26,19 @@ drops them. It never uses the connection string of the other tests.
 
 The exit code is 0 if nothing is newly or still broken, 1 if something is, and 2 if the tool failed.
 
+## Run one build alone
+
+```console
+dotnet run --project test/EFCore.QueryVariants/Tool -- --seed all --only . --count 300
+```
+
+To look for bugs that a build already has, `--only` runs that build against the query on objects in memory, with no second build. `--seed` can
+then be a list with commas, or `all`. Every wrong result and every exception is a failure, grouped and shrunk, unless it matches a known issue.
+Queries that can't be translated are listed by their error, apart from the failures. A query that fails in memory isn't judged. The report and
+a `failures.jsonl` with every failing query are in `artifacts/query-variants`.
+
+`--parallel N`, or the variable `QUERY_VARIANTS_PARALLEL`, limits how many runner processes run at a time.
+
 ## Read the report
 
 The tool prints the path of `report.md`, in `artifacts/query-variants`. The JSON Lines files next to it have every query, with its result and SQL.

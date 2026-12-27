@@ -12,7 +12,10 @@ const string usage =
     dotnet run --project test/EFCore.QueryVariants/Tool -- --seed SEED --before SOURCE --after SOURCE [options]
 
       SOURCE              A published version (11.0.1), or the path of a checkout. Add ;NAME to turn on an AppContext switch.
+      --only SOURCE       Instead of --before and --after: run one build against the query on objects in memory. --seed can then be
+                          "all" or a list with commas.
       --count N           Variants for each model and database. Default: 1000.
+      --parallel N        How many runners run at a time.
       --sqlite-only       Don't use SQL Server.
       --list-unsupported  List the queries that no build can translate.
       --fixing N          The number of the issue that the change fixes. If it is a known issue, its queries are reported like all others.
@@ -28,12 +31,25 @@ try
     for (var i = 0; i < args.Length; i++)
     {
         options[args[i]] = args[i] is "--sqlite-only" or "--list-unsupported" ? ""
-            : args[i] is "--seed" or "--before" or "--after" or "--count" or "--fixing" && i + 1 < args.Length ? args[++i]
+            : args[i] is "--seed" or "--before" or "--after" or "--only" or "--count" or "--parallel" or "--fixing" && i + 1 < args.Length
+                ? args[++i]
             : throw new ArgumentException($"Unknown or incomplete option '{args[i]}'.\n\n{usage}");
     }
 
     string Get(string name) => options.GetValueOrDefault(name) ?? throw new ArgumentException($"{name} is missing.\n\n{usage}");
-    var (seed, beforeSource, afterSource) = (Get("--seed"), Get("--before"), Get("--after"));
+    var seed = Get("--seed");
+    var only = options.GetValueOrDefault("--only");
+    if (only != null && (options.ContainsKey("--before") || options.ContainsKey("--after")))
+    {
+        throw new ArgumentException($"--only can't be used with --before or --after.\n\n{usage}");
+    }
+
+    var (beforeSource, afterSource) = only == null ? (Get("--before"), Get("--after")) : ("", "");
+    if (options.TryGetValue("--parallel", out var parallel))
+    {
+        Environment.SetEnvironmentVariable(RunnerProcess.ParallelVariable, parallel);
+    }
+
     if (!int.TryParse(options.GetValueOrDefault("--count", "1000"), out var count) || count < 1)
     {
         throw new ArgumentException("--count must be a positive number.");
@@ -43,6 +59,10 @@ try
         && SqlServerInstance.GetConnectionString(Environment.GetEnvironmentVariable(SqlServerInstance.Variable)) != null;
     string[] databases = useSqlServer ? ["sqlite", "sqlserver"] : ["sqlite"];
     var knownIssues = KnownIssues.Without(KnownIssues.Load(), options.GetValueOrDefault("--fixing", ""));
+    if (only != null)
+    {
+        return await SingleBuild.RunAsync(seed, only, count, databases, models, knownIssues);
+    }
 
     Console.WriteLine("Building...");
     var builds = await Task.WhenAll(
