@@ -52,6 +52,20 @@ public class Ticket
     public int? ContactId { get; set; }
     public Person? Contact { get; set; }
     public List<Payment> Payments { get; set; } = [];
+
+    /// <summary>A required complex type.</summary>
+    public Address Address { get; set; } = new();
+
+    /// <summary>An optional complex type.</summary>
+    public Address? Billing { get; set; }
+
+    /// <summary>An optional owned type.</summary>
+    public Caller? Caller { get; set; }
+
+    /// <summary>A required owned type.</summary>
+    public Stamp Stamp { get; set; } = new();
+
+    public List<Note> Notes { get; set; } = [];
 }
 
 public class Order
@@ -183,6 +197,19 @@ public class HelpDesk(ModelKind kind, Action<DbContextOptionsBuilder> configure)
     public DbSet<Transfer> Transfers
         => Set<Transfer>();
 
+    private static readonly Type[] ComplexTypes = [typeof(Address), typeof(Geo)];
+    private static readonly Type[] OwnedTypes = [typeof(Caller), typeof(Visit), typeof(Stamp), typeof(Note)];
+
+    public static bool IsComplex(Type type)
+        => ComplexTypes.Contains(type);
+
+    public static bool IsOwned(Type type)
+        => OwnedTypes.Contains(type);
+
+    /// <summary>Whether a value of this type has members that a query can read: an entity, or an owned or complex type.</summary>
+    public static bool HasMembers(Type type)
+        => IsEntity(type) || IsOwned(type) || IsComplex(type);
+
     /// <summary>The name of the property with the table of a type, as a query in C# uses it.</summary>
     public static string GetSetName(Type type)
         => typeof(HelpDesk).GetProperties().Single(p => p.PropertyType == typeof(DbSet<>).MakeGenericType(type)).Name;
@@ -214,6 +241,21 @@ public class HelpDesk(ModelKind kind, Action<DbContextOptionsBuilder> configure)
             }
         }
 
+        modelBuilder.Entity<Ticket>(
+            b =>
+            {
+                b.ComplexProperty(t => t.Address, a => a.ComplexProperty(x => x.Geo));
+                b.ComplexProperty(t => t.Billing, a => a.ComplexProperty(x => x.Geo));
+                b.OwnsOne(t => t.Caller, c => c.OwnsOne(x => x.Visit));
+                b.OwnsOne(t => t.Stamp);
+                b.Navigation(t => t.Stamp).IsRequired();
+                b.OwnsMany(t => t.Notes, n => n.Property(x => x.Id).ValueGeneratedNever());
+            });
+        modelBuilder.Entity<Asset>().ComplexProperty(a => a.Place);
+        modelBuilder.Entity<Licence>().OwnsOne(l => l.Terms);
+        modelBuilder.Entity<Person>().ComplexProperty(p => p.Home, a => a.ComplexProperty(x => x.Geo));
+        modelBuilder.Entity<Company>().OwnsMany(c => c.Offices, n => n.Property(x => x.Id).ValueGeneratedNever());
+        modelBuilder.Entity<Card>().ComplexProperty(c => c.Limit);
         modelBuilder.Entity<Party>().UseTptMappingStrategy();
         modelBuilder.Entity<Payment>().UseTpcMappingStrategy();
         modelBuilder.Entity<Ticket>().HasOne(t => t.Asset).WithMany().HasForeignKey(t => t.AssetId);

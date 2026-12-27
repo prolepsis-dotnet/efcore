@@ -50,11 +50,11 @@ public class Expressions(Random random)
 
     /// <summary>Whether there is a predicate for elements of this type.</summary>
     public static bool Supports(Type type)
-        => HelpDesk.IsEntity(type) || typeof(IRow).IsAssignableFrom(type) || IsGrouping(type);
+        => HelpDesk.HasMembers(type) || typeof(IRow).IsAssignableFrom(type) || IsGrouping(type);
 
     /// <summary>Whether the element is an entity, or a row that a join made.</summary>
     public static bool HasEntities(Type type)
-        => HelpDesk.IsEntity(type)
+        => HelpDesk.HasMembers(type)
             || typeof(IRow).IsAssignableFrom(type) && type.GetProperties().Any(p => p.Name != nameof(IRow.Values) && HasEntities(p.PropertyType));
 
     // ---- Values ----
@@ -116,6 +116,12 @@ public class Expressions(Random random)
             : [];
 
     /// <summary>An entity that can be reached from the element, which can be missing.</summary>
+    /// <summary>A complex value that can be reached from the element, or null when there is none.</summary>
+    public Expression? Complex(Expression root)
+        => References(root, isOptional: false, depth: 2).Select(r => r.Path).Where(p => HelpDesk.IsComplex(p.Type)).ToList() is [_, ..] values
+            ? WriteCasts(Pick<Expression>(values))
+            : null;
+
     public Expression Entity(Expression root)
         => WriteCasts(Pick(References(root, isOptional: false, depth: 2).Select(r => r.Path).Where(p => p is not UnaryExpression).ToList()));
 
@@ -225,7 +231,24 @@ public class Expressions(Random random)
 
     private Expression? CompareReferences(Expression root)
     {
-        var references = References(root, isOptional: false, depth: 2).Select(r => r.Path).Where(p => p is not UnaryExpression).ToList();
+        // Owned values are compared by the key of their owner, which C# can't do.
+        var references = References(root, isOptional: false, depth: 2).Select(r => r.Path)
+            .Where(p => p is not UnaryExpression && !HelpDesk.IsOwned(p.Type)).ToList();
+        var complex = references.Where(p => HelpDesk.IsComplex(p.Type)).ToList();
+        if (complex.Count > 0 && OneIn(3))
+        {
+            // With a value from a variable, which EF Core has to take apart.
+            var value = Pick(complex);
+            object? other = value.Type == typeof(Geo)
+                ? OneIn(4) ? null : new Geo { Lat = random.Next(3), Lon = OneIn(2) ? null : random.Next(2) }
+                : OneIn(4) ? null : new Address
+                {
+                    City = Pick("a", "b"), Zip = random.Next(4), Street = OneIn(3) ? null : "a",
+                    Geo = OneIn(2) ? null : new Geo { Lat = random.Next(3), Lon = OneIn(2) ? null : random.Next(2) }
+                };
+            return Expression.MakeBinary(Pick(ExpressionType.Equal, ExpressionType.NotEqual), value, Variable(other, value.Type));
+        }
+
         var pairs = (from first in references
                      from second in references
                      where first != second && first.Type.IsAssignableFrom(second.Type)
@@ -520,7 +543,10 @@ public class Expressions(Random random)
             var item = Parameter(typeof(int));
             return new Step(
                 "Join",
-                [ListVariable(kind, values), Expression.Lambda(Scalar(element, typeof(int)), element), Expression.Lambda(item, item)]);
+                [
+                    ListVariable(kind, values), Expression.Lambda(ToInt(Scalar(element, typeof(int), typeof(int?))), element),
+                    Expression.Lambda(item, item)
+                ]);
         }
 
         Expression table = Expression.Call(typeof(Tables), nameof(Tables.All), [Pick(HelpDesk.OtherTypes)]);
@@ -618,7 +644,7 @@ public class Expressions(Random random)
         if (depth > 0 || isRow)
         {
             foreach (var property in Members(root)
-                         .Where(p => HelpDesk.IsEntity(p.PropertyType) || isRow && typeof(IRow).IsAssignableFrom(p.PropertyType)))
+                         .Where(p => HelpDesk.HasMembers(p.PropertyType) || isRow && typeof(IRow).IsAssignableFrom(p.PropertyType)))
             {
                 foreach (var nested in References(
                              Expression.Property(root, property), isOptional || IsOptional(property), isRow ? depth : depth - 1))
@@ -651,7 +677,7 @@ public class Expressions(Random random)
                 when HelpDesk.IsEntity(path.Type) && HelpDesk.IsEntity(operand.Type)
                 => path.Type.IsSubclassOf(operand.Type) || IsOptional(operand),
             MemberExpression { Expression: { } instance, Member: PropertyInfo property }
-                => HelpDesk.IsEntity(property.PropertyType) && (IsOptional(property) || IsOptional(instance)),
+                => HelpDesk.HasMembers(property.PropertyType) && (IsOptional(property) || IsOptional(instance)),
             _ => false
         };
 

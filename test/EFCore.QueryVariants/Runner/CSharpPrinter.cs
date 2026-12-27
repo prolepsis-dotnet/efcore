@@ -16,12 +16,12 @@ public static class CSharpPrinter
 {
     public static string Print(Expression body)
     {
-        var printer = new Printer();
+        var printer = new Printer(Tracking.IsNeeded(body) ? Tracking.GetSource(body) : null);
         var query = printer.Print(body);
         return string.Join('\n', [.. printer.Declarations, query]);
     }
 
-    private sealed class Printer
+    private sealed class Printer(Expression? untracked)
     {
         private const int Primary = 20;
         private const int Unary = 19;
@@ -35,6 +35,11 @@ public static class CSharpPrinter
         public string Print(Expression node, int minimumPrecedence = Lowest)
         {
             var (text, precedence) = PrintNode(node);
+            if (node == untracked)
+            {
+                text += ".AsNoTracking()";
+            }
+
             return precedence < minimumPrecedence ? $"({text})" : text;
         }
 
@@ -192,6 +197,8 @@ public static class CSharpPrinter
                 int i => i.ToString(CultureInfo.InvariantCulture),
                 double d => d.ToString("R", CultureInfo.InvariantCulture) + "d",
                 Type type => $"typeof({type.Name})",
+                _ when HelpDesk.IsComplex(value.GetType()) =>
+                    $"new {value.GetType().Name} {{ {string.Join(", ", value.GetType().GetProperties().Select(p => $"{p.Name} = {Literal(p.GetValue(value))}"))} }}",
                 _ => throw new NotSupportedException($"Can't write a value of type {value.GetType()} as C#.")
             };
 

@@ -65,7 +65,7 @@ public static class Mutators
     private static QueryChain? ChangeScalar(QueryChain chain, Expressions expressions)
         => ReplaceNode(
             chain, expressions,
-            (node, _) => node is MemberExpression { Expression: { } instance } && node.Type == typeof(int) && HelpDesk.IsEntity(instance.Type),
+            (node, _) => node is MemberExpression { Expression: { } instance } && node.Type == typeof(int) && HelpDesk.HasMembers(instance.Type),
             (_, element) => expressions.Int(element, 1));
 
     private static QueryChain? ConstantToVariable(QueryChain chain, Expressions expressions)
@@ -145,9 +145,14 @@ public static class Mutators
         }
 
         var index = expressions.Pick(
-            Enumerable.Range(0, chain.ElementTypes.Count).Where(i => Expressions.HasEntities(chain.ElementTypes[i])).ToList());
+            Enumerable.Range(0, chain.ElementTypes.Count).Where(i => CanBeJoined(chain.ElementTypes[i])).ToList());
         return chain.Insert(index, expressions.Join(chain.ElementTypes[index]));
     }
+
+    // A join needs a number for its key.
+    private static bool CanBeJoined(Type type)
+        => Expressions.HasEntities(type)
+            && Expressions.Scalars(Expression.Parameter(type)).Any(s => (Nullable.GetUnderlyingType(s.Type) ?? s.Type) == typeof(int));
 
     /// <summary>Makes an inner join from a left join, or the other way around.</summary>
     private static QueryChain? ChangeJoin(QueryChain chain, Expressions expressions)
@@ -245,8 +250,9 @@ public static class Mutators
         }
 
         var element = expressions.Parameter(chain.ElementTypes[index]);
-        var key = expressions.Pick(0, 1, 2, 3, 4, 5) switch
+        var key = expressions.Pick(0, 1, 2, 3, 4, 5, 6) switch
         {
+            6 when expressions.Complex(element) is { } complex => complex,
             0 => Seeds.NewRow([expressions.Scalar(element), expressions.Scalar(element)]),
             1 => expressions.Int(element, 1),
             2 => expressions.Bool(element, 1),

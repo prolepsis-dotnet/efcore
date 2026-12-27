@@ -46,7 +46,7 @@ public class HierarchyTests
      InlineData("TptNavigation", @"new \{ A = .*, B = .*\.(Asset|Loaner|Contact|Customer) \}")]
     public void Hierarchies_are_generated(string seed, string pattern)
     {
-        var count = Generator.Generate(seed, 1000).Count(v => Regex.IsMatch(CSharpPrinter.Print(v.Body), pattern));
+        var count = Generator.Generate(seed, 3000).Count(v => Regex.IsMatch(CSharpPrinter.Print(v.Body), pattern));
 
         Assert.True(count >= 3, $"{seed} {pattern}: {count}");
     }

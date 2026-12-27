@@ -15,6 +15,9 @@ public class Asset
     public bool Retired { get; set; }
     public int? OwnerId { get; set; }
     public Agent? Owner { get; set; }
+
+    /// <summary>A complex type in a TPH hierarchy.</summary>
+    public Geo? Place { get; set; }
 }
 
 public class Device : Asset
@@ -38,6 +41,9 @@ public class Licence : Asset
     public int? VendorId { get; set; }
 
     public Company? Vendor { get; set; }
+
+    /// <summary>An owned type on a derived type.</summary>
+    public Stamp? Terms { get; set; }
 }
 
 /// <summary>The root of a TPT hierarchy.</summary>
@@ -54,6 +60,9 @@ public class Person : Party
     public string? Nickname { get; set; }
     public int? EmployerId { get; set; }
     public Company? Employer { get; set; }
+
+    /// <summary>A complex type on a derived type of a TPT hierarchy.</summary>
+    public Address? Home { get; set; }
 }
 
 public class Company : Party
@@ -63,6 +72,8 @@ public class Company : Party
 
     /// <summary>A collection of a derived type.</summary>
     public List<Licence> Licences { get; set; } = [];
+
+    public List<Note> Offices { get; set; } = [];
 }
 
 /// <summary>The abstract root of a TPC hierarchy.</summary>
@@ -78,6 +89,9 @@ public class Card : Payment
 {
     public int Last { get; set; }
     public int? Fee { get; set; }
+
+    /// <summary>A complex type on a derived type of a TPC hierarchy.</summary>
+    public Geo? Limit { get; set; }
 }
 
 public class Transfer : Payment

@@ -40,7 +40,9 @@ public class ShrinkerTests
         foreach (var variant in Generator.Generate(seed, 200))
         {
             var size = Size(variant.Body);
-            Assert.All(Shrinker.Candidates(variant.Body), c => Assert.InRange(Size(c), 1, size - 1));
+            Assert.All(
+                Shrinker.Candidates(variant.Body),
+                c => Assert.True(Size(c) >= 1 && Size(c) < size, $"{size}: {variant.Body}\n{Size(c)}: {c}"));
         }
     }
 

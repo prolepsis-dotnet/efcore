@@ -20,7 +20,7 @@ public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
     protected override Expression VisitMember(MemberExpression node)
     {
         // A parameter can be null too: the missing side of a left join, projected and then used in a lambda.
-        if (node.Expression is null || !HelpDesk.IsEntity(node.Expression.Type))
+        if (node.Expression is null || !HelpDesk.HasMembers(node.Expression.Type))
         {
             return base.VisitMember(node);
         }
@@ -44,6 +44,14 @@ public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
         if (node.NodeType is ExpressionType.AndAlso or ExpressionType.OrElse)
         {
             return Expression.MakeBinary(node.NodeType, Coerce(left, typeof(bool)), Coerce(right, typeof(bool)));
+        }
+
+        if (node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual
+            && (HelpDesk.IsComplex(node.Left.Type) || HelpDesk.IsComplex(node.Right.Type)))
+        {
+            // Two complex values are equal when their content is, but the == of their classes compares references.
+            var equals = Expression.Call(typeof(object), nameof(Equals), null, left, right);
+            return node.NodeType == ExpressionType.Equal ? equals : Expression.Not(equals);
         }
 
         if (node.NodeType == ExpressionType.Coalesce)

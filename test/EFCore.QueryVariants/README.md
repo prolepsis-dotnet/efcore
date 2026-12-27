@@ -106,12 +106,19 @@ map them, with references and collections to and from derived types:
 | TPT | `Party`, `Person : Party`, `Company : Party` |
 | TPC | `Payment` (abstract), `Card : Payment`, `Transfer : Payment` |
 
+`Runner/ValueObjects.cs` has the complex and owned types, required and optional, in the columns of their owner and, for owned collections,
+in tables of their own. The hierarchies have some too.
+
+In memory, two complex values are equal when their content is. A value that is missing is null, as is anything that is read through it. A query
+that returns an owned value can't track it, so it runs without tracking, and is printed with `AsNoTracking()`.
+
 ## What isn't generated
 
 Some things differ between C# and EF Core by design:
 
 - A cast `(T)x` of an entity of another type throws in C#. In memory, the tool reads it like `x as T`, and no query projects a cast.
 - Columns are never shared between sibling types.
+- Owned values are never compared with each other: EF Core compares the keys of their owners.
 
 Some fail on the build for which this was written, and would bury everything else. Generate them again when they are fixed:
 
@@ -135,7 +142,7 @@ match. Make them narrow: a wide one hides other bugs. A known issue never hides 
 ## What it can't find
 
 - Bugs in operators that it doesn't generate, such as set operations and `Include`, and in mappings that the model lacks, such as
-  owned types and JSON columns.
+  JSON columns.
 - Bugs in what "What isn't generated" lists.
 - Bugs in both EF Core and LINQ to Objects, and slow SQL.
 - Bugs that need data that `Runner/Data.cs` doesn't have.

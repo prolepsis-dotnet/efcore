@@ -133,6 +133,17 @@ public static class Data
                     ContactId = contactId,
                     Contact = people.SingleOrDefault(p => p.Id == contactId),
                     Payments = Enumerable.Range(0, i % 3 == 2 ? 3 : i % 3).Select(n => Payment(i, n)).ToList(),
+                    Address = CreateAddress(i),
+                    Billing = (i % 3) switch { 0 => null, 1 => CreateAddress(i), _ => CreateAddress(i + 5) },
+                    Caller = i % 4 == 0
+                        ? null
+                        : new Caller
+                        {
+                            Name = i % 2 == 0 ? "ann" : "bob", Phone = i % 3 == 0 ? null : "a", Rank = i % 3,
+                            Visit = i % 2 == 0 ? null : new Visit { Day = i % 3, Purpose = i % 5 == 0 ? null : "b" }
+                        },
+                    Stamp = new Stamp { By = 1 + i % 3, Reason = i % 4 == 0 ? null : "a" },
+                    Notes = CreateNotes(i * 10, i % 4 == 3 ? 2 : i % 3),
                     Comments = Enumerable.Range(0, i % 4).Select(
                         n =>
                         {
@@ -223,7 +234,8 @@ public static class Data
                 ? new Card
                 {
                     Id = id, TicketId = ticketId, Amount = amount, Note = note, Last = n,
-                    Fee = (ticketId + n) % 3 == 0 ? null : ticketId % 3
+                    Fee = (ticketId + n) % 3 == 0 ? null : ticketId % 3,
+                    Limit = ticketId % 3 == 0 ? null : CreateGeo(ticketId + n)
                 }
                 : new Transfer
                 {
@@ -232,6 +244,28 @@ public static class Data
                 };
         }
     }
+
+    private static Address CreateAddress(int i)
+        => new()
+        {
+            City = i % 3 == 0 ? "a" : i % 3 == 1 ? "b" : "bob",
+            Zip = i % 4,
+            Street = i % 5 == 0 ? null : "a",
+            Geo = i % 2 == 0 ? null : CreateGeo(i)
+        };
+
+    private static Geo CreateGeo(int i)
+        => new() { Lat = i % 3, Lon = i % 4 == 0 ? null : i % 2 };
+
+    // Ids are unique across all owners, so that they can order a query.
+    private static List<Note> CreateNotes(int firstId, int count)
+        => Enumerable.Range(0, count)
+            .Select(
+                n => new Note
+                {
+                    Id = firstId + n, Size = (firstId / 10 + n) % 4, Text = n == 0 ? null : "a", IsPinned = (firstId / 10 + n) % 2 == 0
+                })
+            .ToList();
 
     private static (Party[] All, List<Person> People, List<Company> Companies) CreateParties()
     {
@@ -252,6 +286,14 @@ public static class Data
         {
             party.Name = party.Id % 3 == 0 ? "a" : party.Id % 3 == 1 ? "b" : "bob";
             party.Rating = party.Id % 4;
+            if (party is Person resident)
+            {
+                resident.Home = party.Id % 4 == 0 ? null : CreateAddress(party.Id);
+            }
+            else if (party is Company firm)
+            {
+                firm.Offices = CreateNotes(party.Id * 1000, party.Id % 3);
+            }
         }
 
         var people = parties.OfType<Person>().ToList();
@@ -288,10 +330,12 @@ public static class Data
             asset.Retired = asset.Id is 4 or 9;
             asset.OwnerId = asset.Id % 4 == 0 ? null : 1 + asset.Id % 3;
             asset.Owner = agents.SingleOrDefault(a => a.Id == asset.OwnerId);
+            asset.Place = asset.Id % 3 == 0 ? null : CreateGeo(asset.Id);
             if (asset is Licence licence)
             {
                 licence.Vendor = companies.SingleOrDefault(c => c.Id == licence.VendorId);
                 licence.Vendor?.Licences.Add(licence);
+                licence.Terms = licence.Id % 2 == 0 ? null : new Stamp { By = licence.Id % 3, Reason = licence.Id == 3 ? null : "a" };
             }
         }
 

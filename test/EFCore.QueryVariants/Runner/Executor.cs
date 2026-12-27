@@ -42,6 +42,11 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
 
         using var db = new HelpDesk(kind, configure);
         db.Database.SetCommandTimeout(commandTimeout);
+        if (Tracking.IsNeeded(variant.Body))
+        {
+            db.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
+        }
+
         var set = (IQueryable)db.Tickets;
         var query = new QueryPreparer(variant.Root, db).Visit(HasLeftJoin ? variant.Body : ReplaceLeftJoins(variant.Body));
         string? sql = null, sqlError = null;
@@ -192,6 +197,7 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
             IRow row => "{" + string.Join(", ", row.Values.Select(v => Format(v, data))) + "}",
             IEnumerable group when Expressions.IsGrouping(GetGrouping(group)) => FormatGroup(group, data),
             _ when HelpDesk.IsEntity(value.GetType()) => FormatEntity(value, data),
+            _ when HelpDesk.HasMembers(value.GetType()) => FormatValue(value),
             IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
             _ => value.ToString()!
         };
@@ -212,11 +218,28 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
             return name;
         }
 
-        var differences = type.GetProperties().Where(p => Expressions.IsScalar(p.PropertyType))
-            .Where(p => !Equals(p.GetValue(entity), p.GetValue(saved)))
-            .Select(p => $"{p.Name}={Format(p.GetValue(entity))}").ToList();
+        var differences = type.GetProperties().Where(IsContent)
+            .Select(p => (p.Name, Actual: FormatContent(p.GetValue(entity)), Saved: FormatContent(p.GetValue(saved))))
+            .Where(p => p.Actual != p.Saved)
+            .Select(p => $"{p.Name}={p.Actual}").ToList();
         return differences.Count == 0 ? name : $"{name}({string.Join(", ", differences)})";
     }
+
+    // What is loaded with an entity or a value, without any navigation: scalars, and owned and complex values.
+    private static bool IsContent(PropertyInfo property)
+        => Expressions.IsScalar(property.PropertyType)
+            || HelpDesk.IsOwned(property.PropertyType)
+            || HelpDesk.IsComplex(property.PropertyType)
+            || property.PropertyType is { IsGenericType: true } list && HelpDesk.IsOwned(list.GetGenericArguments()[0]);
+
+    private static string FormatContent(object? value)
+        => value is IEnumerable values and not string
+            ? $"[{string.Join(' ', values.Cast<object?>().Select(FormatContent).Order(StringComparer.Ordinal))}]"
+            : Format(value);
+
+    private static string FormatValue(object value)
+        => "{" + string.Join(
+            ", ", value.GetType().GetProperties().Where(IsContent).Select(p => $"{p.Name}={FormatContent(p.GetValue(value))}")) + "}";
 
     private static Type GetGrouping(IEnumerable group)
         => group.GetType().GetInterfaces().FirstOrDefault(Expressions.IsGrouping) ?? typeof(object);

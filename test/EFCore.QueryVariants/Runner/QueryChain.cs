@@ -44,7 +44,7 @@ public record Step(string Method, IReadOnlyList<Expression> Arguments, Type? Typ
         };
 
     private Type GetRowDefinition(Type inner)
-        => IsLeftJoin && HelpDesk.IsEntity(inner) ? typeof(OptionalRow<,>) : typeof(Row<,>);
+        => IsLeftJoin && HelpDesk.HasMembers(inner) ? typeof(OptionalRow<,>) : typeof(Row<,>);
 }
 
 /// <summary>
@@ -266,6 +266,12 @@ public class QueryChain
             }
 
             var chain = new QueryChain(root, source, steps);
+            // OfType of a type that the elements can't have would be empty, and no query does that on purpose.
+            if (chain.Steps.Select((s, i) => (s, i)).Any(p => p.s.Method == "OfType" && !p.s.TypeArgument!.IsSubclassOf(chain.ElementTypes[p.i])))
+            {
+                return null;
+            }
+
             chain.ToExpression();
             return chain.FindKeys(steps.Count) != null && !OptionalReadFinder.FindsAny(steps) ? chain : null;
         }
@@ -315,7 +321,10 @@ public class QueryChain
                     break;
                 case "GroupBy":
                     isOrdered = false;
-                    keys = [step.Lambda!.Body is NewExpression { Members: { } names } ? names.Select(n => $"Key.{n.Name}").ToArray() : ["Key"]];
+                    // A key that is an entity or a value object has no order.
+                    keys = step.Lambda!.Body is NewExpression { Members: { } names } ? [names.Select(n => $"Key.{n.Name}").ToArray()]
+                        : Expressions.IsScalar(step.Lambda.Body.Type) ? [["Key"]]
+                        : [];
                     break;
                 case "Select":
                     keys = step.Lambda!.Body is NewExpression { Members: { } members } row
@@ -325,7 +334,9 @@ public class QueryChain
                     break;
                 case var _ when step.InnerType is { } inner:
                     isOrdered = false;
-                    keys = HelpDesk.IsEntity(inner) ? keys.Select(k => (string[])[.. k.Select(p => "A." + p), "B.Id"]).ToList() : [];
+                    keys = HelpDesk.HasMembers(inner) && inner.GetProperty("Id") != null
+                        ? keys.Select(k => (string[])[.. k.Select(p => "A." + p), "B.Id"]).ToList()
+                        : [];
                     break;
             }
         }
@@ -401,7 +412,7 @@ public class QueryChain
         // A new join can have made a row of what was an entity. The entity is its outer element then.
         private Expression Entity(Expression visited, Type type)
         {
-            while (HelpDesk.IsEntity(type) && typeof(IRow).IsAssignableFrom(visited.Type))
+            while (HelpDesk.HasMembers(type) && typeof(IRow).IsAssignableFrom(visited.Type))
             {
                 visited = Expression.Property(visited, "A");
             }
@@ -555,7 +566,7 @@ public class QueryChain
             {
                 var isOptionalRow = node.Type.GetGenericTypeDefinition() == typeof(OptionalRow<,>);
                 _found |= node.Arguments.Where((a, i) => !(isOptionalRow && i == 1) && a is MemberExpression or UnaryExpression)
-                    .Any(a => HelpDesk.IsEntity(a.Type) && Expressions.IsOptional(a) && !IsElement(a));
+                    .Any(a => HelpDesk.HasMembers(a.Type) && Expressions.IsOptional(a) && !IsElement(a));
             }
 
             return base.VisitNew(node);

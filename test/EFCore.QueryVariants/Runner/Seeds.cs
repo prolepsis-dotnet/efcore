@@ -142,8 +142,32 @@ public static class Seeds
                     .Select(r => new Row<int, int?>(r.A.Id, (int?)r.B.Vendor!.Employees))),
 
             ["DerivedCollection"] = Seed(
-                tickets => tickets.SelectMany(t => (t.Customer as Company)!.Staff, (t, a) => new Row<Ticket, Person>(t, a))
-                    .Select(r => new Row<int, int>(r.A.Id, r.B.Age)))
+                tickets => tickets.SelectMany(t => (t.Customer as Company)!.Staff, (t, pe) => new Row<Ticket, Person>(t, pe))
+                    .Select(r => new Row<int, int>(r.A.Id, r.B.Age))),
+
+            // Complex and owned types.
+            ["ComplexWhere"] = Seed(tickets => tickets.Where(t => t.Address.Zip > 1 && t.Billing!.City == "b")),
+
+            ["ComplexEquality"] = Seed(tickets => tickets.Where(t => t.Address == t.Billing)),
+
+            ["ComplexProjection"] = Seed(
+                tickets => tickets.OrderBy(t => t.Id).Select(t => new OptionalRow<int, Address>(t.Id, t.Billing!))),
+
+            ["ComplexDistinct"] = Seed(tickets => tickets.Select(t => new Row<Address>(t.Address)).Distinct()),
+
+            ["OwnedWhere"] = Seed(tickets => tickets.Where(t => t.Caller != null && (int?)t.Caller.Visit!.Day == 1)),
+
+            ["OwnedProjection"] = Seed(tickets => tickets.Select(t => new OptionalRow<int, Caller>(t.Id, t.Caller!))),
+
+            ["OwnedCollection"] = Seed(
+                tickets => tickets.Where(t => t.Notes.Any(n => n.IsPinned))
+                    .Select(t => new Row<int, int>(t.Id, t.Notes.Sum(n => n.Size)))),
+
+            ["OwnedSelectMany"] = Seed(
+                tickets => tickets.SelectMany(t => t.Notes, (t, n) => new Row<Ticket, Note>(t, n))
+                    .GroupBy(r => r.A.Channel).Select(g => new Row<Channel, int>(g.Key, g.Max(r => r.B.Size)))),
+
+            ["HierarchyValues"] = Seed(tickets => Tables.All<Asset>().Select(a => new Row<int, int?>(a.Id, (int?)a.Place!.Lat)))
         };
 
     private static Expression<Func<IQueryable<Ticket>, IQueryable>> WhereSetContains(IReadOnlySet<int> ids)
@@ -166,7 +190,7 @@ public static class Seeds
         {
             1 => typeof(Row<>),
             // An entity from a subquery can be missing.
-            2 when HelpDesk.IsEntity(values[1].Type) && (values[1] is MethodCallExpression || Expressions.IsOptional(values[1]))
+            2 when HelpDesk.HasMembers(values[1].Type) && (values[1] is MethodCallExpression || Expressions.IsOptional(values[1]))
                 => typeof(OptionalRow<,>),
             2 => typeof(Row<,>),
             3 => typeof(Row<,,>),

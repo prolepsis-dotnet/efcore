@@ -40,6 +40,9 @@ public sealed class ExecutorTests : IDisposable
                     "Issue40074" => Outcome.NotTranslated,
                     // Its issue is only partly fixed. There is still an error when the collection is empty.
                     "DefaultIfEmptyValues" => Outcome.Throws,
+                    // Fixed after 11.0.1.
+                    "GroupByDistinctJoinedEntity" or "SumOverOuterColumn" or "GroupBySumOverOuterColumn" => Outcome.Wrong,
+                    "SumOverOuterGroup" => Outcome.SqlError,
                     _ => Outcome.Ok
                 },
                 executor.Run(new Variant(seed.Key, [], seed.Value.Body, seed.Value.Parameters[0])).Outcome));

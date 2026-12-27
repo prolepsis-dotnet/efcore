@@ -51,7 +51,7 @@ public class CSharpPrinterTests
     [Fact]
     public void Unknown_expression_is_refused()
         => Assert.Contains(
-            "TypeIs", Assert.Throws<NotSupportedException>(() => Print(tickets => tickets.Where(t => (object)t is Order))).Message);
+            "LeftShift", Assert.Throws<NotSupportedException>(() => Print(tickets => tickets.Where(t => t.Id << 1 == 2))).Message);
 
     [Fact]
     public void Enum_constant_becomes_an_enum_variable()
