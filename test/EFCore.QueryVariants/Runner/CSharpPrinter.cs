@@ -78,6 +78,8 @@ public static class CSharpPrinter
                     return ($"{Print(cast.Operand, Relational)} as {TypeName(cast.Type)}", Relational);
                 case TypeBinaryExpression { NodeType: ExpressionType.TypeIs } test:
                     return ($"{Print(test.Expression, Relational)} is {TypeName(test.TypeOperand)}", Relational);
+                case BinaryExpression { NodeType: ExpressionType.ArrayIndex } item:
+                    return ($"{Print(item.Left, Primary)}[{Print(item.Right)}]", Primary);
                 case BinaryExpression binary:
                     return PrintBinary(binary);
                 case ConditionalExpression conditional:
@@ -90,6 +92,10 @@ public static class CSharpPrinter
                     return ($"db.{HelpDesk.GetSetName(method.GetGenericArguments()[0])}", Primary);
                 case MethodCallExpression { Method: { DeclaringType: var type, Name: var name } } call when type == typeof(Values):
                     return ($"EF.{(name == nameof(Values.AsConstant) ? "Constant" : "Parameter")}({Print(call.Arguments[0])})", Primary);
+                case MethodCallExpression { Method.Name: "get_Item", Object: { } list } item:
+                    return ($"{Print(list, Primary)}[{Print(item.Arguments[0])}]", Primary);
+                case UnaryExpression { NodeType: ExpressionType.ArrayLength } length:
+                    return ($"{Print(length.Operand, Primary)}.Length", Primary);
                 case MethodCallExpression { Object: { } instance } call:
                     return (Call(instance, call.Method, call.Arguments), Primary);
                 case MethodCallExpression { Method: var method } call
@@ -197,6 +203,8 @@ public static class CSharpPrinter
                 int i => i.ToString(CultureInfo.InvariantCulture),
                 double d => d.ToString("R", CultureInfo.InvariantCulture) + "d",
                 Type type => $"typeof({type.Name})",
+                System.Collections.IList list and not System.Array => $"new {TypeName(value.GetType())} {{ {string.Join(", ", list.Cast<object?>().Select(Literal))} }}",
+                System.Array array => $"new {TypeName(value.GetType().GetElementType()!)}[] {{ {string.Join(", ", array.Cast<object?>().Select(Literal))} }}",
                 _ when HelpDesk.IsComplex(value.GetType()) =>
                     $"new {value.GetType().Name} {{ {string.Join(", ", value.GetType().GetProperties().Select(p => $"{p.Name} = {Literal(p.GetValue(value))}"))} }}",
                 _ => throw new NotSupportedException($"Can't write a value of type {value.GetType()} as C#.")
@@ -235,6 +243,8 @@ public static class CSharpPrinter
                 : type == typeof(bool) ? "bool"
                 : type == typeof(double) ? "double"
                 : type == typeof(string) ? "string"
-                : type.Name;
+                : type.IsGenericType
+                    ? $"{type.Name[..type.Name.IndexOf('`')]}<{string.Join(", ", type.GetGenericArguments().Select(TypeName))}>"
+                    : type.Name;
     }
 }

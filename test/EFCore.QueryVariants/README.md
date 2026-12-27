@@ -112,6 +112,10 @@ in tables of their own. The hierarchies have some too.
 In memory, two complex values are equal when their content is. A value that is missing is null, as is anything that is read through it. A query
 that returns an owned value can't track it, so it runs without tracking, and is printed with `AsNoTracking()`.
 
+`Runner/JsonTypes.cs` has the complex and owned types in JSON columns, with complex and owned collections, and there are primitive collections.
+Values are read by position too (`t.Codes[1]`): where there is no item, that is null. The items of a JSON collection have an order, which the
+results keep.
+
 ## What isn't generated
 
 Some things differ between C# and EF Core by design:
@@ -141,8 +145,7 @@ match. Make them narrow: a wide one hides other bugs. A known issue never hides 
 
 ## What it can't find
 
-- Bugs in operators that it doesn't generate, such as set operations and `Include`, and in mappings that the model lacks, such as
-  JSON columns.
+- Bugs in operators that it doesn't generate, such as set operations and `Include`.
 - Bugs in what "What isn't generated" lists.
 - Bugs in both EF Core and LINQ to Objects, and slow SQL.
 - Bugs that need data that `Runner/Data.cs` doesn't have.

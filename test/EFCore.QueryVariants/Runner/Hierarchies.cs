@@ -22,6 +22,7 @@ public class Asset
 
 public class Device : Asset
 {
+    public List<int> Ports { get; set; } = [];
     public int Memory { get; set; }
     public string? Serial { get; set; }
 }
@@ -56,6 +57,7 @@ public class Party
 
 public class Person : Party
 {
+    public List<string> Hobbies { get; set; } = [];
     public int Age { get; set; }
     public string? Nickname { get; set; }
     public int? EmployerId { get; set; }

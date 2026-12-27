@@ -62,6 +62,12 @@ public class Expressions(Random random)
     /// <summary>A mapped scalar, maybe through references. It is nullable when a reference on the way to it is optional.</summary>
     public Expression Scalar(Expression root, params Type[] types)
     {
+        if (OneIn(8)
+            && InCollection(root).Where(s => types.Length == 0 || types.Contains(s.Type)).ToList() is [_, ..] items)
+        {
+            return Pick<Expression>(items);
+        }
+
         var values = Scalars(root).Where(s => types.Length == 0 || types.Contains(s.Type)).ToList();
         // The values of the element itself are few among all that can be reached from it, and many bugs need them.
         var own = values.Where(IsOwn).ToList();
@@ -81,11 +87,59 @@ public class Expressions(Random random)
     }
 
     public static IEnumerable<Expression> Scalars(Expression root)
-        => RowValues(root).Concat(
+        => IsScalar(root.Type) ? [root] : RowValues(root).Concat(
             References(root, isOptional: false, depth: 2).SelectMany(
                 r => Members(r.Path)
                     .Where(p => IsScalar(p.PropertyType) && p.Name != nameof(Order.Hidden))
                     .Select(p => r.IsOptional ? MakeNullable(Expression.Property(r.Path, p)) : Expression.Property(r.Path, p))));
+
+    /// <summary>Numbers of items, and values of the first items, of the collections that are stored in JSON.</summary>
+    private IEnumerable<Expression> InCollection(Expression root)
+    {
+        if (IsScalar(root.Type))
+        {
+            yield break;
+        }
+
+        foreach (var (path, isOptional) in References(root, isOptional: false, depth: 1))
+        {
+            foreach (var property in Members(path).Where(p => IsJsonCollection(p.PropertyType)))
+            {
+                var collection = Expression.Property(path, property);
+                Expression count = property.PropertyType.IsArray
+                    ? Expression.ArrayLength(collection)
+                    : Expression.Property(collection, "Count");
+                // Through a reference that is missing, C# has no collection.
+                yield return isOptional ? MakeNullable(count) : count;
+
+                var index = Expression.Constant(OneIn(3) ? 1 : 0);
+                Expression item = property.PropertyType.IsArray
+                    ? Expression.ArrayIndex(collection, index)
+                    : Expression.Call(collection, "get_Item", [], index);
+                if (IsScalar(item.Type))
+                {
+                    yield return MakeNullable(item);
+                }
+                else
+                {
+                    foreach (var value in item.Type.GetProperties().Where(p => IsScalar(p.PropertyType)))
+                    {
+                        yield return MakeNullable(Expression.Property(item, value));
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>A collection that is stored in a column, so its items have an order.</summary>
+    public static bool IsJsonCollection(Type type)
+        => IsCollection(type)
+            && (type.IsArray ? type.GetElementType()! : type.GetGenericArguments()[0]) is var element
+            && !HelpDesk.IsEntity(element)
+            && element != typeof(Note);
+
+    public static bool IsCollection(Type type)
+        => type.IsArray || type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>);
 
     /// <summary>
     ///     The properties of a path. For a cast to a derived type, only those that the type itself declares: EF Core reads the others without
@@ -137,7 +191,7 @@ public class Expressions(Random random)
         {
             2 when depth > 0 => Expression.Condition(Bool(root, depth - 1), SimpleInt(), Expression.Constant(random.Next(3))),
             3 => Call("Count", [Element(collection!)], collection!),
-            4 => Call("Sum", collection!, x => ToInt(Scalar(x, typeof(int)))),
+            4 when HasNumbers(collection!) => Call("Sum", collection!, x => ToInt(Scalar(x, typeof(int), typeof(int?)))),
             5 when depth > 0 => Call("Count", collection!, x => Bool(x, depth - 1)),
             _ => SimpleInt()
         };
@@ -148,9 +202,15 @@ public class Expressions(Random random)
 
     public Expression NullableInt(Expression root)
         => OneIn(6) ? Subquery(root, typeof(int?))
-            : Collection(root) is { } collection && OneIn(3)
-            ? Call(Pick("Max", "Min"), collection, x => MakeNullable(Scalar(x, typeof(int))))
+            : Collection(root) is { } collection && HasNumbers(collection) && OneIn(3)
+            ? Call(Pick("Max", "Min"), collection, x => MakeNullable(Scalar(x, typeof(int), typeof(int?))))
             : MakeNullable(Scalar(root, typeof(int), typeof(int?)));
+
+    private static bool HasNumbers(Expression collection)
+    {
+        var item = Expression.Parameter(Element(collection));
+        return Scalars(item).Any(s => s.Type == typeof(int) || s.Type == typeof(int?));
+    }
 
     // ---- Predicates ----
 
@@ -186,6 +246,20 @@ public class Expressions(Random random)
             case 4 when collection != null:
                 return Call("Any", [Element(collection)], collection);
             case 5 or 6 when collection != null && depth > 0:
+                if (IsScalar(Element(collection)) && OneIn(2))
+                {
+                    var type = Nullable.GetUnderlyingType(Element(collection)) ?? Element(collection);
+                    var outer = Scalars(root)
+                        .Where(s => (Nullable.GetUnderlyingType(s.Type) ?? s.Type) == type && s.Type != typeof(Channel)).ToList();
+                    if (outer.Count > 0)
+                    {
+                        var value = Pick(outer);
+                        return OneIn(2) && value.Type == Element(collection)
+                            ? Call("Contains", [value.Type], collection, value)
+                            : Call(Pick("Any", "All"), collection, x => AreEqual(x, value));
+                    }
+                }
+
                 return Call(Pick("Any", "All"), collection, x => Bool(x, depth - 1));
             case 7:
                 return Compare(Int(root, depth));
@@ -234,12 +308,14 @@ public class Expressions(Random random)
         // Owned values are compared by the key of their owner, which C# can't do.
         var references = References(root, isOptional: false, depth: 2).Select(r => r.Path)
             .Where(p => p is not UnaryExpression && !HelpDesk.IsOwned(p.Type)).ToList();
-        var complex = references.Where(p => HelpDesk.IsComplex(p.Type)).ToList();
+        var complex = references.Where(p => p.Type == typeof(Address) || p.Type == typeof(Geo) || p.Type == typeof(Profile)).ToList();
         if (complex.Count > 0 && OneIn(3))
         {
             // With a value from a variable, which EF Core has to take apart.
             var value = Pick(complex);
-            object? other = value.Type == typeof(Geo)
+            object? other = value.Type == typeof(Profile)
+                ? OneIn(4) ? null : Data.CreateProfile(random.Next(8))
+                : value.Type == typeof(Geo)
                 ? OneIn(4) ? null : new Geo { Lat = random.Next(3), Lon = OneIn(2) ? null : random.Next(2) }
                 : OneIn(4) ? null : new Address
                 {
@@ -678,6 +754,7 @@ public class Expressions(Random random)
                 => path.Type.IsSubclassOf(operand.Type) || IsOptional(operand),
             MemberExpression { Expression: { } instance, Member: PropertyInfo property }
                 => HelpDesk.HasMembers(property.PropertyType) && (IsOptional(property) || IsOptional(instance)),
+            MethodCallExpression { Method.Name: "get_Item" } or BinaryExpression { NodeType: ExpressionType.ArrayIndex } => true,
             _ => false
         };
 
@@ -691,7 +768,7 @@ public class Expressions(Random random)
     {
         var collections = References(root, isOptional: false, depth: 1).SelectMany(
             r => Members(r.Path)
-                .Where(p => p.PropertyType.IsGenericType && p.PropertyType.GetGenericTypeDefinition() == typeof(List<>))
+                .Where(p => IsCollection(p.PropertyType))
                 .Select(p => (Expression)Expression.Property(r.Path, p))).ToList();
         if (collections.Count == 0)
         {
@@ -712,7 +789,7 @@ public class Expressions(Random random)
         => Expression.Constant(Value(type), type);
 
     public static Type Element(Expression sequence)
-        => !typeof(IEnumerable).IsAssignableFrom(sequence.Type) ? throw new ArgumentException($"{sequence} has no elements.")
+        => sequence.Type == typeof(string) || !typeof(IEnumerable).IsAssignableFrom(sequence.Type) ? throw new ArgumentException($"{sequence} has no elements.")
             : sequence.Type.IsArray ? sequence.Type.GetElementType()! : sequence.Type.GetGenericArguments()[^1];
 
     private static Expression Call(string method, Type[] types, params Expression[] arguments)

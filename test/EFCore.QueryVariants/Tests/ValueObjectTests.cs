@@ -51,7 +51,7 @@ public class ValueObjectTests
     }
 
     [Theory,
-     InlineData("ComplexWhere", @"\.Billing == p\d"), InlineData("ComplexEquality", @"\.Address == "),
+     InlineData("ComplexWhere", @"\.(Billing|Address|Draft|Profile)(\.\w+)? [!=]= p\d"), InlineData("ComplexEquality", @"\.Address == "),
      InlineData("ComplexProjection", @"new \{ A = .*, B = [\w.]+\.(Billing|Address)(\.Geo)? \}"),
      InlineData("OwnedWhere", @"\.Caller(\.Visit)? [!=]= null"), InlineData("OwnedProjection", @"AsNoTracking\(\)"),
      InlineData("OwnedCollection", @"\.Notes\.(Any|All|Count|Sum)\("), InlineData("OwnedSelectMany", @"SelectMany\([^,]*\.Offices"),

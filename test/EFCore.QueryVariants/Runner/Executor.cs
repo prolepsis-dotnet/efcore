@@ -80,6 +80,12 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
         catch (Exception exception)
         {
             var inner = Innermost(exception);
+            // Where a filter hides required rows, a value that can't be missing can be.
+            if (!isChecked && kind == ModelKind.RequiredFiltered && IsMissingValue(inner))
+            {
+                return line with { Outcome = Outcome.Unchecked, Result = inner.Message, Sql = sql };
+            }
+
             return line with { Outcome = Classify(inner), Error = Describe(inner), Sql = sql };
         }
     }
@@ -115,6 +121,10 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
             && (keys == null || expectedKeys == null || keys.SequenceEqual(expectedKeys))
                 ? Outcome.Ok
                 : Outcome.Wrong;
+
+    private static bool IsMissingValue(Exception exception)
+        => exception.Message.StartsWith("Nullable object must have a value", StringComparison.Ordinal)
+            || exception.Message.StartsWith("Cannot read the Value property of a Nullable object", StringComparison.Ordinal);
 
     private static Outcome Classify(Exception exception)
         => exception switch
@@ -194,6 +204,7 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
             null => "null",
             string s => $"\"{s}\"",
             double d => Math.Round(d, 6).ToString("R", CultureInfo.InvariantCulture),
+            IEnumerable list when !Expressions.IsGrouping(GetGrouping(list)) => FormatList(list, data),
             IRow row => "{" + string.Join(", ", row.Values.Select(v => Format(v, data))) + "}",
             IEnumerable group when Expressions.IsGrouping(GetGrouping(group)) => FormatGroup(group, data),
             _ when HelpDesk.IsEntity(value.GetType()) => FormatEntity(value, data),
@@ -230,12 +241,19 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
         => Expressions.IsScalar(property.PropertyType)
             || HelpDesk.IsOwned(property.PropertyType)
             || HelpDesk.IsComplex(property.PropertyType)
-            || property.PropertyType is { IsGenericType: true } list && HelpDesk.IsOwned(list.GetGenericArguments()[0]);
+            || Expressions.IsJsonCollection(property.PropertyType)
+            || property.PropertyType == typeof(List<Note>);
 
     private static string FormatContent(object? value)
-        => value is IEnumerable values and not string
-            ? $"[{string.Join(' ', values.Cast<object?>().Select(FormatContent).Order(StringComparer.Ordinal))}]"
-            : Format(value);
+        => value is IEnumerable values and not string ? FormatList(values, null) : Format(value);
+
+    // Entities and notes come from tables, in any order. Other items come from JSON, which keeps theirs.
+    private static string FormatList(IEnumerable list, Graph? data)
+    {
+        var items = list.Cast<object?>().ToList();
+        var texts = items.Select(v => Format(v, data));
+        return $"[{string.Join(' ', items.Any(v => v is Note || v != null && HelpDesk.IsEntity(v.GetType())) ? texts.Order(StringComparer.Ordinal) : texts)}]";
+    }
 
     private static string FormatValue(object value)
         => "{" + string.Join(

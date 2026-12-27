@@ -66,6 +66,23 @@ public class Ticket
     public Stamp Stamp { get; set; } = new();
 
     public List<Note> Notes { get; set; } = [];
+
+    /// <summary>A required complex type in a JSON column.</summary>
+    public Profile Profile { get; set; } = new();
+
+    /// <summary>An optional complex type in a JSON column.</summary>
+    public Profile? Draft { get; set; }
+
+    /// <summary>An optional owned type in a JSON column.</summary>
+    public Meta? Meta { get; set; }
+
+    /// <summary>An owned collection in a JSON column.</summary>
+    public List<Alert> Alerts { get; set; } = [];
+
+    // Primitive collections.
+    public List<int> Codes { get; set; } = [];
+    public string[] Words { get; set; } = [];
+    public List<int?> Gaps { get; set; } = [];
 }
 
 public class Order
@@ -197,8 +214,10 @@ public class HelpDesk(ModelKind kind, Action<DbContextOptionsBuilder> configure)
     public DbSet<Transfer> Transfers
         => Set<Transfer>();
 
-    private static readonly Type[] ComplexTypes = [typeof(Address), typeof(Geo)];
-    private static readonly Type[] OwnedTypes = [typeof(Caller), typeof(Visit), typeof(Stamp), typeof(Note)];
+    private static readonly Type[] ComplexTypes = [typeof(Address), typeof(Geo), typeof(Profile), typeof(Spot), typeof(Entry)];
+
+    private static readonly Type[] OwnedTypes
+        = [typeof(Caller), typeof(Visit), typeof(Stamp), typeof(Note), typeof(Meta), typeof(Tag), typeof(Alert)];
 
     public static bool IsComplex(Type type)
         => ComplexTypes.Contains(type);
@@ -250,6 +269,28 @@ public class HelpDesk(ModelKind kind, Action<DbContextOptionsBuilder> configure)
                 b.OwnsOne(t => t.Stamp);
                 b.Navigation(t => t.Stamp).IsRequired();
                 b.OwnsMany(t => t.Notes, n => n.Property(x => x.Id).ValueGeneratedNever());
+                b.ComplexProperty(
+                    t => t.Profile, p =>
+                    {
+                        p.ToJson();
+                        p.ComplexProperty(x => x.Origin);
+                        p.ComplexCollection(x => x.Entries);
+                    });
+                b.ComplexProperty(
+                    t => t.Draft, p =>
+                    {
+                        p.ToJson();
+                        p.ComplexProperty(x => x.Origin);
+                        p.ComplexCollection(x => x.Entries);
+                    });
+                b.OwnsOne(
+                    t => t.Meta, m =>
+                    {
+                        m.ToJson();
+                        m.OwnsOne(x => x.Main);
+                        m.OwnsMany(x => x.Tags);
+                    });
+                b.OwnsMany(t => t.Alerts, a => a.ToJson());
             });
         modelBuilder.Entity<Asset>().ComplexProperty(a => a.Place);
         modelBuilder.Entity<Licence>().OwnsOne(l => l.Terms);

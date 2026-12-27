@@ -12,7 +12,8 @@ namespace Microsoft.EntityFrameworkCore.QueryVariants;
 internal static class Tracking
 {
     public static bool IsNeeded(Expression query)
-        => HasOwned(Expressions.Element(query));
+        => HasOwned(Expressions.Element(query)) || query is MethodCallExpression { Arguments: [var source, ..], Method: var method }
+            && method.DeclaringType != typeof(Tables) && IsNeeded(source);
 
     /// <summary>The table that the query starts with.</summary>
     public static Expression GetSource(Expression query)

@@ -164,6 +164,9 @@ public class GeneratorTests
             => expression switch
             {
                 { Type: var type } when Nullable.GetUnderlyingType(type) != null || !type.IsValueType => true,
+                // An array that is there has a length.
+                UnaryExpression { NodeType: ExpressionType.ArrayLength, Operand: MemberExpression array }
+                    => array.Expression is MemberExpression owner && IsOptional(owner),
                 UnaryExpression unary => CanBeNull(unary.Operand),
                 ConditionalExpression conditional => CanBeNull(conditional.IfTrue) || CanBeNull(conditional.IfFalse),
                 MemberExpression { Expression: MemberExpression parent } => IsOptional(parent),

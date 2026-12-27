@@ -8,7 +8,7 @@ namespace Microsoft.EntityFrameworkCore.QueryVariants;
 public class TableTests
 {
     private static readonly IReadOnlyList<string> Generated
-        = Generator.Generate("GroupByCountOverNavigation", 1000).Select(v => CSharpPrinter.Print(v.Body)).ToList();
+        = Generator.Generate("GroupByCountOverNavigation", 3000).Select(v => CSharpPrinter.Print(v.Body)).ToList();
 
     [Fact]
     public void Subquery_on_another_table()

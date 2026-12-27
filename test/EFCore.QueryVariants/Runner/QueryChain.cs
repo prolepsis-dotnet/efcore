@@ -266,6 +266,11 @@ public class QueryChain
             }
 
             var chain = new QueryChain(root, source, steps);
+            if (chain.Steps.Select((s, i) => (s, i)).Any(p => p.s.Method is "Distinct" or "GroupBy" && HasCollection(chain.ElementTypes[p.i])))
+            {
+                return null;
+            }
+
             // OfType of a type that the elements can't have would be empty, and no query does that on purpose.
             if (chain.Steps.Select((s, i) => (s, i)).Any(p => p.s.Method == "OfType" && !p.s.TypeArgument!.IsSubclassOf(chain.ElementTypes[p.i])))
             {
@@ -281,6 +286,10 @@ public class QueryChain
             return null;
         }
     }
+
+    private static bool HasCollection(Type type)
+        => typeof(IRow).IsAssignableFrom(type)
+            && type.GetGenericArguments().Any(t => Expressions.IsCollection(t) || HasCollection(t));
 
     /// <summary>
     ///     The values that together identify an element before step <paramref name="index" />. Paging needs an ordering on all values of one of
@@ -406,8 +415,22 @@ public class QueryChain
             return Expression.Lambda(new Retyper(lambda.Parameters[0], parameter).Visit(lambda.Body), parameter);
         }
 
+        // A new join can have made the old row a part of the new one. It is read from there then.
         protected override Expression VisitParameter(ParameterExpression node)
-            => node == oldParameter ? newParameter : node;
+        {
+            if (node != oldParameter)
+            {
+                return node;
+            }
+
+            Expression value = newParameter;
+            while (value.Type != node.Type && typeof(IRow).IsAssignableFrom(node.Type) && typeof(IRow).IsAssignableFrom(value.Type))
+            {
+                value = Expression.Property(value, "A");
+            }
+
+            return value.Type == node.Type ? value : newParameter;
+        }
 
         // A new join can have made a row of what was an entity. The entity is its outer element then.
         private Expression Entity(Expression visited, Type type)
@@ -441,6 +464,14 @@ public class QueryChain
             {
                 // A composite key became a simple one.
                 return instance;
+            }
+
+            if (HelpDesk.HasMembers(node.Expression.Type)
+                && !typeof(IRow).IsAssignableFrom(instance.Type)
+                && !node.Expression.Type.IsAssignableFrom(instance.Type))
+            {
+                // For example the length of a comment, where there is a string now, which has a length too.
+                throw new ArgumentException("The member is read from something of another type now.");
             }
 
             while (instance.Type.GetProperty(node.Member.Name) == null && typeof(IRow).IsAssignableFrom(instance.Type))
@@ -522,6 +553,7 @@ public class QueryChain
     private sealed class OptionalReadFinder : ExpressionVisitor
     {
         private bool _found;
+        private Expression? _cast;
 
         public static bool FindsAny(IEnumerable<Step> steps)
         {
@@ -535,10 +567,15 @@ public class QueryChain
         }
 
         private static bool IsOptionalRead(Expression node)
-            => node is MemberExpression { Expression: { } instance }
-                && node.Type.IsValueType
+            => node.Type.IsValueType
                 && Nullable.GetUnderlyingType(node.Type) == null
-                && Expressions.IsOptional(instance);
+                && node switch
+                {
+                    MemberExpression { Expression: { } instance } => Expressions.IsOptional(instance),
+                    UnaryExpression { NodeType: ExpressionType.ArrayLength, Operand: MemberExpression { Expression: { } owner } }
+                        => Expressions.IsOptional(owner),
+                    _ => Expressions.IsOptional(node)
+                };
 
         // Goes on with what the value is read from.
         private Expression Skip(Expression node)
@@ -549,7 +586,17 @@ public class QueryChain
                 value = convert.Operand;
             }
 
-            Visit(IsOptionalRead(value) ? ((MemberExpression)value).Expression : value);
+            if (IsOptionalRead(value) && value is MemberExpression member)
+            {
+                Visit(member.Expression);
+            }
+            else
+            {
+                // A value that is read in another way is allowed when it is cast, so only its parts are looked at.
+                _cast = value;
+                Visit(value);
+            }
+
             return node;
         }
 
@@ -590,6 +637,17 @@ public class QueryChain
             Skip(node.Left);
             Skip(node.Right);
             return node;
+        }
+
+        public override Expression? Visit(Expression? node)
+        {
+            // An item by its position, or the number of items of an array, can be missing too.
+            _found |= node is MethodCallExpression { Method.Name: "get_Item" }
+                    or BinaryExpression { NodeType: ExpressionType.ArrayIndex }
+                    or UnaryExpression { NodeType: ExpressionType.ArrayLength }
+                && node != _cast
+                && IsOptionalRead(node);
+            return base.Visit(node);
         }
 
         protected override Expression VisitMethodCall(MethodCallExpression node)

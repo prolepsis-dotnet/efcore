@@ -28,9 +28,12 @@ public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
         var instance = Visit(node.Expression);
         var isNull = Expression.Equal(instance, Expression.Constant(null, instance.Type));
         Expression value = Expression.MakeMemberAccess(instance, node.Member);
-        if (IsList(node.Type))
+        if (Expressions.IsCollection(node.Type))
         {
-            return Expression.Condition(isNull, Expression.New(node.Type), value);
+            var empty = node.Type.IsArray
+                ? (Expression)Expression.NewArrayBounds(node.Type.GetElementType()!, Expression.Constant(0))
+                : Expression.New(node.Type);
+            return Expression.Condition(isNull, empty, value);
         }
 
         var lifted = Lift(node.Type);
@@ -52,6 +55,11 @@ public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
             // Two complex values are equal when their content is, but the == of their classes compares references.
             var equals = Expression.Call(typeof(object), nameof(Equals), null, left, right);
             return node.NodeType == ExpressionType.Equal ? equals : Expression.Not(equals);
+        }
+
+        if (node.NodeType == ExpressionType.ArrayIndex)
+        {
+            return ItemAt(left, right);
         }
 
         if (node.NodeType == ExpressionType.Coalesce)
@@ -128,6 +136,11 @@ public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
         if (node.Method.DeclaringType == typeof(Values))
         {
             return Visit(node.Arguments[0]);
+        }
+
+        if (node is { Method.Name: "get_Item", Object: { } list })
+        {
+            return ItemAt(Visit(list), Visit(node.Arguments[0]));
         }
 
         if (node.Method.DeclaringType == typeof(Tables))
@@ -212,8 +225,14 @@ public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
         => query is MethodCallExpression call
             && (call.Method.DeclaringType == typeof(Tables) || call.Method.DeclaringType == typeof(Queryable) && IsOnTable(call.Arguments[0]));
 
-    private static bool IsList(Type type)
-        => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>);
+    // Where there is no item at a position, SQL has no value.
+    private Expression ItemAt(Expression list, Expression index)
+    {
+        var element = Expressions.Element(list);
+        var lifted = Lift(element);
+        var source = lifted == element ? list : Expression.Call(typeof(Enumerable), nameof(Enumerable.Cast), [lifted], list);
+        return Expression.Call(typeof(Enumerable), nameof(Enumerable.ElementAtOrDefault), [lifted], source, index);
+    }
 
     private static bool IsNullable(Type type)
         => Nullable.GetUnderlyingType(type) != null;

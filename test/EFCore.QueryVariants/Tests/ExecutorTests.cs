@@ -43,6 +43,7 @@ public sealed class ExecutorTests : IDisposable
                     // Fixed after 11.0.1.
                     "GroupByDistinctJoinedEntity" or "SumOverOuterColumn" or "GroupBySumOverOuterColumn" => Outcome.Wrong,
                     "SumOverOuterGroup" => Outcome.SqlError,
+                    "JsonComplexCollection" => Outcome.NotTranslated,
                     _ => Outcome.Ok
                 },
                 executor.Run(new Variant(seed.Key, [], seed.Value.Body, seed.Value.Parameters[0])).Outcome));

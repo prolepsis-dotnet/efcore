@@ -167,6 +167,28 @@ public static class Seeds
                 tickets => tickets.SelectMany(t => t.Notes, (t, n) => new Row<Ticket, Note>(t, n))
                     .GroupBy(r => r.A.Channel).Select(g => new Row<Channel, int>(g.Key, g.Max(r => r.B.Size)))),
 
+            // JSON columns and primitive collections.
+            ["JsonComplex"] = Seed(tickets => tickets.Where(t => t.Profile.Size > 1 && t.Profile.Theme == "a")),
+
+            ["JsonComplexProjection"] = Seed(
+                tickets => tickets.OrderBy(t => t.Id).Select(t => new OptionalRow<int, Profile>(t.Id, t.Draft!))),
+
+            ["JsonComplexCollection"] = Seed(
+                tickets => tickets.SelectMany(t => t.Profile.Entries, (t, e) => new Row<Ticket, Entry>(t, e))
+                    .Where(r => r.B.Value > 0).Select(r => new Row<int, int>(r.A.Id, r.B.Value))),
+
+            ["JsonOwned"] = Seed(
+                tickets => tickets.Where(t => t.Meta != null && t.Meta.Tags.Any(x => x.Weight > 0))
+                    .Select(t => new Row<int, int>(t.Id, t.Alerts.Count(a => a.Severity > 0)))),
+
+            ["PrimitiveCollection"] = Seed(
+                tickets => tickets.Where(t => t.Codes.Contains(t.Priority)).Select(t => new Row<int, int>(t.Id, t.Codes.Sum(c => c)))),
+
+            ["PrimitiveIndex"] = Seed(
+                tickets => tickets.Where(t => (int?)t.Codes[0] == 1).Select(t => new Row<int, int?>(t.Id, (int?)t.Profile.Marks[1]))),
+
+            ["CollectionProjection"] = Seed(tickets => tickets.Select(t => new Row<int, List<int>>(t.Id, t.Codes))),
+
             ["HierarchyValues"] = Seed(tickets => Tables.All<Asset>().Select(a => new Row<int, int?>(a.Id, (int?)a.Place!.Lat)))
         };
 

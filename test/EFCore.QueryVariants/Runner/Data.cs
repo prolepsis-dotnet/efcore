@@ -144,6 +144,25 @@ public static class Data
                         },
                     Stamp = new Stamp { By = 1 + i % 3, Reason = i % 4 == 0 ? null : "a" },
                     Notes = CreateNotes(i * 10, i % 4 == 3 ? 2 : i % 3),
+                    Profile = CreateProfile(i),
+                    Draft = (i % 3) switch { 0 => null, 1 => CreateProfile(i), _ => CreateProfile(i + 4) },
+                    Meta = i % 4 == 1
+                        ? null
+                        : new Meta
+                        {
+                            Version = i % 3, Source = i % 2 == 0 ? null : "a",
+                            Main = i % 3 == 0 ? null : new Tag { Name = "a", Weight = i % 4 },
+                            Tags = Enumerable.Range(0, i % 3).Select(n => new Tag { Name = n == 0 ? "a" : "b", Weight = (i + n) % 4 }).ToList(),
+                            Numbers = Enumerable.Range(i % 2, i % 4).ToList()
+                        },
+                    Alerts = Enumerable.Range(0, i % 3).Select(
+                        n => new Alert
+                        {
+                            Severity = (i + n) % 3, Text = n == 0 ? null : "b", Codes = Enumerable.Range(0, n + i % 2).ToList()
+                        }).ToList(),
+                    Codes = Enumerable.Range(0, i % 4).Select(n => (i + n) % 4).ToList(),
+                    Words = new[] { "a", "b", "a" }.Take(i % 4).ToArray(),
+                    Gaps = new int?[] { i % 2 == 0 ? null : i % 3, 1, null }.Take(i % 4).ToList(),
                     Comments = Enumerable.Range(0, i % 4).Select(
                         n =>
                         {
@@ -245,6 +264,20 @@ public static class Data
         }
     }
 
+    public static Profile CreateProfile(int i)
+        => new()
+        {
+            Theme = i % 2 == 0 ? "a" : "b",
+            Size = i % 4,
+            Level = i % 3 == 0 ? null : i % 2,
+            Marks = Enumerable.Range(0, i % 3).Select(n => (i + n) % 4).ToList(),
+            Words = i % 4 == 0 ? [] : new[] { "a", "b" }.Take(1 + i % 2).ToArray(),
+            Origin = i % 5 == 0 ? null : new Spot { X = i % 3, Y = i % 2 == 0 ? null : 1 },
+            Entries = Enumerable.Range(0, i % 3 == 2 ? 3 : i % 3)
+                .Select(n => new Entry { Key = n == 0 ? "a" : "b", Value = (i + n) % 4, Extra = (i + n) % 3 == 0 ? null : n })
+                .ToList()
+        };
+
     private static Address CreateAddress(int i)
         => new()
         {
@@ -289,6 +322,7 @@ public static class Data
             if (party is Person resident)
             {
                 resident.Home = party.Id % 4 == 0 ? null : CreateAddress(party.Id);
+                resident.Hobbies = new[] { "a", "b" }.Take(party.Id % 3).ToList();
             }
             else if (party is Company firm)
             {
@@ -331,6 +365,10 @@ public static class Data
             asset.OwnerId = asset.Id % 4 == 0 ? null : 1 + asset.Id % 3;
             asset.Owner = agents.SingleOrDefault(a => a.Id == asset.OwnerId);
             asset.Place = asset.Id % 3 == 0 ? null : CreateGeo(asset.Id);
+            if (asset is Device device)
+            {
+                device.Ports = Enumerable.Range(asset.Id % 2, asset.Id % 3).ToList();
+            }
             if (asset is Licence licence)
             {
                 licence.Vendor = companies.SingleOrDefault(c => c.Id == licence.VendorId);
