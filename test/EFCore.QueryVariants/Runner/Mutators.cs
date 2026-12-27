@@ -29,7 +29,11 @@ public static class Mutators
         new("reproject", AddProjection),
         new("join", AddJoin),
         new("optional", ChangeJoin),
-        new("oftype", AddOfType)
+        new("oftype", AddOfType),
+        new("setop", AddSetOperation),
+        new("include", AddInclude),
+        new("split", AddSplitQuery),
+        new("collection", AddCollection)
     ];
 
     private static QueryChain? AddWhere(QueryChain chain, Expressions expressions)
@@ -134,6 +138,81 @@ public static class Mutators
 
         var index = expressions.Pick(places);
         return chain.Insert(index, new Step("OfType", [], expressions.Pick(HelpDesk.GetDerivedTypes(chain.ElementTypes[index]))));
+    }
+
+    /// <summary>Combines the query up to some place with a variant of it.</summary>
+    private static QueryChain? AddSetOperation(QueryChain chain, Expressions expressions)
+    {
+        var index = PickIndex(chain, expressions);
+        var type = chain.ElementTypes[index];
+        if (Expressions.IsGrouping(type) || chain.Steps.Count(s => s.IsSetOperation) >= 2 || chain.First(index) is not { } other)
+        {
+            return null;
+        }
+
+        // Another condition on the other side, and sometimes paging.
+        if (Expressions.Supports(type))
+        {
+            var element = expressions.Parameter(type);
+            other = other.Add(new Step("Where", [Expression.Lambda(expressions.Bool(element, 1), element)]));
+        }
+
+        if (other != null && expressions.OneIn(4))
+        {
+            var element = expressions.Parameter(type);
+            if (HelpDesk.IsEntity(type) && type.GetProperty("Id") != null)
+            {
+                other = other.Add(
+                    new Step("OrderBy", [Expression.Lambda(Expression.Property(element, "Id"), element)]),
+                    new Step(expressions.Pick("Skip", "Take"), [Expression.Constant(expressions.Pick(1, 2, 9))]));
+            }
+        }
+
+        return other == null
+            ? null
+            : chain.Insert(index, new Step(expressions.Pick("Union", "Concat", "Except", "Intersect"), [other.ToExpression()]));
+    }
+
+    /// <summary>Loads a navigation of the entities at some place, and sometimes more from there.</summary>
+    private static QueryChain? AddInclude(QueryChain chain, Expressions expressions)
+    {
+        var places = Enumerable.Range(0, chain.ElementTypes.Count).Where(i => HelpDesk.IsEntity(chain.ElementTypes[i])).ToList();
+        if (places.Count == 0 || chain.Steps.Count(s => s.IsInclude) >= 4)
+        {
+            return null;
+        }
+
+        var index = expressions.Pick(places);
+        var steps = expressions.Include(chain.ElementTypes[index]);
+        return steps.Count == 0 ? null : chain.Insert(index, steps);
+    }
+
+    private static QueryChain? AddSplitQuery(QueryChain chain, Expressions expressions)
+        => chain.Steps.Any(s => s.Method == "AsSplitQuery")
+            ? null
+            : chain.Insert(expressions.OneIn(2) ? 0 : chain.Steps.Count, new Step("AsSplitQuery", []));
+
+    /// <summary>Projects a collection, next to what is projected already.</summary>
+    private static QueryChain? AddCollection(QueryChain chain, Expressions expressions)
+    {
+        var type = chain.ElementTypes[^1];
+        if (!Expressions.HasEntities(type))
+        {
+            return null;
+        }
+
+        var element = expressions.Parameter(type);
+        if (expressions.ProjectedCollection(element) is not { } collection)
+        {
+            return null;
+        }
+
+        if (FindProjection(chain, out var index, out var parameter, out var values) && index == chain.Steps.Count - 1)
+        {
+            return null;
+        }
+
+        return chain.Add(new Step("Select", [Expression.Lambda(Seeds.NewRow([expressions.Scalar(element), collection]), element)]));
     }
 
     private static QueryChain? AddJoin(QueryChain chain, Expressions expressions)

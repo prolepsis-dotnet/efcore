@@ -21,6 +21,7 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
     {
         var line = new RunLine(variant.Id, variant.Mutations.ToArray(), CSharpPrinter.Print(variant.Body), Outcome.Ok);
         var orderings = FindOrderings(variant.Body);
+        var includes = Includes.Find(variant.Body);
         var isChecked = kind != ModelKind.RequiredFiltered || !UsesHiddenAgents(variant.Body);
 
         List<string> expectedRows = [];
@@ -30,7 +31,8 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
             try
             {
                 var expected = ExecuteInMemory(variant.Body, variant.Root, _graph);
-                expectedRows = expected.Select(e => Format(e)).ToList();
+                var loaded = new LoadedFormatter(includes, variant.Root, _graph);
+                expectedRows = expected.Select(e => Format(e, null, loaded)).ToList();
                 expectedKeys = GetKeys(expected, orderings, variant.Root);
             }
             catch (Exception)
@@ -63,7 +65,8 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
         try
         {
             var actual = Execute(set.Provider, query);
-            var rows = actual.Select(a => Format(a, _graph)).ToList();
+            var actualLoaded = new LoadedFormatter(includes, variant.Root, null);
+            var rows = actual.Select(a => Format(a, _graph, actualLoaded)).ToList();
             line = line with { Sql = sql ?? sqlError };
             if (!isChecked)
             {
@@ -132,6 +135,7 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
             SqlException or SqliteException => Outcome.SqlError,
             InvalidOperationException e when e.Message.Contains("could not be translated")
                 || e.Message.Contains("Translation of")
+                || e.Message.Contains("Unable to translate")
                 || e.Message.Contains("requires the SQL APPLY operation")
                 => Outcome.NotTranslated,
             _ => Outcome.Throws
@@ -198,25 +202,29 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
 
     /// <param name="value">A row of a result, or a part of one.</param>
     /// <param name="data">For a result of the database: entities are compared with these, and a value that differs is written.</param>
-    internal static string Format(object? value, Graph? data = null)
+    /// <param name="loaded">What the query includes, to write with the entities.</param>
+    /// <param name="path">Where the value is in its row.</param>
+    internal static string Format(object? value, Graph? data = null, LoadedFormatter? loaded = null, string path = "")
         => value switch
         {
             null => "null",
             string s => $"\"{s}\"",
             double d => Math.Round(d, 6).ToString("R", CultureInfo.InvariantCulture),
             IEnumerable list when !Expressions.IsGrouping(GetGrouping(list)) => FormatList(list, data),
-            IRow row => "{" + string.Join(", ", row.Values.Select(v => Format(v, data))) + "}",
-            IEnumerable group when Expressions.IsGrouping(GetGrouping(group)) => FormatGroup(group, data),
-            _ when HelpDesk.IsEntity(value.GetType()) => FormatEntity(value, data),
+            IRow row => "{" + string.Join(
+                ", ", row.Values.Select((v, i) => Format(v, data, loaded, (path == "" ? "" : path + ".") + "ABCD"[i]))) + "}",
+            IEnumerable group when Expressions.IsGrouping(GetGrouping(group)) => FormatGroup(group, data, loaded, path),
+            _ when HelpDesk.IsEntity(value.GetType()) => FormatEntity(value, data)
+                + (loaded?.Loaded(path, value, e => FormatEntity(e, data)) ?? ""),
             _ when HelpDesk.HasMembers(value.GetType()) => FormatValue(value),
             IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
             _ => value.ToString()!
         };
 
     // The elements have no order, but the test for a wrong order must see the group as a whole.
-    private static string FormatGroup(IEnumerable group, Graph? data)
+    private static string FormatGroup(IEnumerable group, Graph? data, LoadedFormatter? loaded, string path)
         => Format(GetGrouping(group).GetProperty("Key")!.GetValue(group), data)
-            + $": [{string.Join(' ', group.Cast<object?>().Select(v => Format(v, data)).Order(StringComparer.Ordinal))}]";
+            + $": [{string.Join(' ', group.Cast<object?>().Select(v => Format(v, data, loaded, (path == "" ? "" : path + ".") + "[]")).Order(StringComparer.Ordinal))}]";
 
     // Only the type and the id, except when a value isn't the one that was saved.
     private static string FormatEntity(object entity, Graph? data)

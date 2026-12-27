@@ -178,16 +178,46 @@ public static class Seeds
                     .Where(r => r.B.Value > 0).Select(r => new Row<int, int>(r.A.Id, r.B.Value))),
 
             ["JsonOwned"] = Seed(
-                tickets => tickets.Where(t => t.Meta != null && t.Meta.Tags.Any(x => x.Weight > 0))
-                    .Select(t => new Row<int, int>(t.Id, t.Alerts.Count(a => a.Severity > 0)))),
+                tickets => tickets.Where(t => t.Agent.Meta != null && t.Agent.Meta.Tags.Any(x => x.Weight > 0))
+                    .Select(t => new Row<int, int>(t.Id, t.Agent.Alerts.Count(a => a.Severity > 0)))),
 
             ["PrimitiveCollection"] = Seed(
                 tickets => tickets.Where(t => t.Codes.Contains(t.Priority)).Select(t => new Row<int, int>(t.Id, t.Codes.Sum(c => c)))),
 
             ["PrimitiveIndex"] = Seed(
-                tickets => tickets.Where(t => (int?)t.Codes[0] == 1).Select(t => new Row<int, int?>(t.Id, (int?)t.Profile.Marks[1]))),
+                tickets => tickets.Where(t => (int?)t.Profile.Marks[0] == 1).Select(t => new Row<int, int?>(t.Id, (int?)t.Draft!.Marks[1]))),
+
+            ["JsonOwnedProjection"] = Seed(tickets => tickets.Select(t => new Row<int, List<Alert>>(t.Id, t.Agent.Alerts))),
 
             ["CollectionProjection"] = Seed(tickets => tickets.Select(t => new Row<int, List<int>>(t.Id, t.Codes))),
+
+            // Set operations, loading and split queries.
+            ["Union"] = Seed(tickets => tickets.Where(t => t.Priority > 1).Union(Tables.All<Ticket>().Where(t => t.IsOpen))),
+
+            ["ConcatRows"] = Seed(
+                tickets => tickets.Where(t => t.IsOpen).Select(t => new Row<Channel, int?>(t.Channel, t.Score))
+                    .Concat(Tables.All<Ticket>().Where(t => t.Priority > 2).Select(t => new Row<Channel, int?>(t.Channel, t.Score)))),
+
+            ["ExceptPaged"] = Seed(
+                tickets => tickets.Where(t => t.Priority > 0).Except(Tables.All<Ticket>().OrderBy(t => t.Id).Take(3))
+                    .OrderBy(t => t.Id).Skip(1).Take(4)),
+
+            ["IntersectAssets"] = Seed(
+                tickets => Tables.All<Asset>().Where(a => a.Cost > 0).Intersect(Tables.All<Asset>().Where(a => a.Label != null))),
+
+            ["Include"] = Seed(tickets => tickets.Where(t => t.Priority > 0).Include(t => t.Comments).ThenInclude(c => c.Author)),
+
+            ["IncludeFiltered"] = Seed(
+                tickets => tickets.Include(t => t.Comments.Where(c => c.Length > 2).OrderByDescending(c => c.Id).Take(2))
+                    .Include(t => t.Order).ThenInclude(o => o!.Lines).OrderBy(t => t.Id).Skip(1).Take(5).AsSplitQuery()),
+
+            ["IncludeHierarchy"] = Seed(
+                tickets => tickets.Where(t => t.IsOpen).Include(t => t.Asset).Include(t => t.Customer)
+                    .ThenInclude(c => ((Person)c).Employer).Include(t => t.Payments)),
+
+            ["SplitProjection"] = Seed(
+                tickets => tickets.Where(t => t.Priority > 0).OrderBy(t => t.Id).Take(6)
+                    .Select(t => new Row<int, List<Comment>>(t.Id, t.Comments.OrderBy(c => c.Id).ToList())).AsSplitQuery()),
 
             ["HierarchyValues"] = Seed(tickets => Tables.All<Asset>().Select(a => new Row<int, int?>(a.Id, (int?)a.Place!.Lat)))
         };

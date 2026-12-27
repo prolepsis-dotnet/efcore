@@ -48,7 +48,7 @@ public static class SingleBuild
         var requests = (from name in seeds
                         from database in databases
                         from model in models
-                        select new RunRequest(name, model, database, count, Path.Combine(folder, $"{seed}-{database}-{model}.jsonl"))).ToList();
+                        select new RunRequest(name, model, database, count, Path.Combine(folder, $"{name}-{database}-{model}.jsonl"))).ToList();
 
         Console.WriteLine($"Running {count} variants for {seeds.Count} starting queries, {requests.Count} runs...");
         var process = new RunnerProcess();

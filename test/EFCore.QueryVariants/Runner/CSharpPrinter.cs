@@ -99,7 +99,8 @@ public static class CSharpPrinter
                 case MethodCallExpression { Object: { } instance } call:
                     return (Call(instance, call.Method, call.Arguments), Primary);
                 case MethodCallExpression { Method: var method } call
-                    when method.DeclaringType == typeof(Queryable) || method.DeclaringType == typeof(Enumerable):
+                    when method.DeclaringType == typeof(Queryable) || method.DeclaringType == typeof(Enumerable)
+                        || Includes.IsInclude(method) || Includes.IsSplitQuery(method):
                     return (Call(call.Arguments[0], method, call.Arguments.Skip(1)), Primary);
                 default:
                     throw new NotSupportedException($"Can't write a {node.NodeType} expression as C#: {node}");
@@ -107,9 +108,15 @@ public static class CSharpPrinter
         }
 
         private string Call(Expression instance, MethodInfo method, IEnumerable<Expression> arguments)
-            => $"{Print(instance, Primary)}.{method.Name}"
+            // Without the type, C# can't tell the two methods apart when the lambda fits both.
+            => method.Name == nameof(EntityFrameworkQueryableExtensions.ThenInclude)
+                ? $"{Print(instance, Primary)}.{method.Name}({Typed(Expected.Unquote(arguments.Single()))})"
+                : $"{Print(instance, Primary)}.{method.Name}"
                 + (method.Name == "OfType" ? $"<{method.GetGenericArguments()[0].Name}>" : "")
                 + $"({string.Join(", ", arguments.Select(a => Print(a)))})";
+
+        private string Typed(LambdaExpression lambda)
+            => $"({TypeName(lambda.Parameters[0].Type)} {lambda.Parameters[0].Name}) => {Print(lambda.Body)}";
 
         private (string, int) PrintBinary(BinaryExpression node)
         {

@@ -12,7 +12,7 @@ public class JsonTests
      InlineData("JsonComplex", @"\.Profile\.(Theme|Size|Level)\b"), InlineData("JsonComplex", @"\.(Marks|Entries|Words)\b"),
      InlineData("JsonOwned", @"\.Meta\.(Tags|Numbers|Version|Source|Main)\b"), InlineData("JsonOwned", @"\.Alerts\b"),
      InlineData("PrimitiveCollection", @"\.Codes\.(Contains|Any|All|Count|Sum|Max|Min)\b"),
-     InlineData("PrimitiveIndex", @"\.(Codes|Gaps|Marks)\[\d\]"), InlineData("PrimitiveCollection", @"SelectMany\([^,]*\.(Codes|Gaps|Words)\b"),
+     InlineData("PrimitiveIndex", @"\.Marks\[\d\]"), InlineData("PrimitiveCollection", @"SelectMany\([^,]*\.(Codes|Gaps|Words)\b"),
      InlineData("JsonComplexProjection", @"\.Draft\b")]
     public void Json_is_generated(string seed, string pattern)
     {

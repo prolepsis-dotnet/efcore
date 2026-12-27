@@ -82,6 +82,22 @@ public static class Data
             new Agent { Id = 3, Name = "cat", Level = 2, Skills = [Skill(3, 3, 2)] }
         };
 
+        foreach (var agent in agents)
+        {
+            var i = agent.Id;
+            agent.Meta = i == 2
+                ? null
+                : new Meta
+                {
+                    Version = i % 3, Source = i % 2 == 0 ? null : "a",
+                    Main = i % 3 == 0 ? null : new Tag { Name = "a", Weight = i % 4 },
+                    Tags = Enumerable.Range(0, i % 3).Select(n => new Tag { Name = n == 0 ? "a" : "b", Weight = (i + n) % 4 }).ToList(),
+                    Numbers = Enumerable.Range(i % 2, i).ToList()
+                };
+            agent.Alerts = Enumerable.Range(0, i - 1).Select(
+                n => new Alert { Severity = (i + n) % 3, Text = n == 0 ? null : "b", Codes = Enumerable.Range(0, n + i % 2).ToList() }).ToList();
+        }
+
         var (parties, people, companies) = CreateParties();
         var assets = CreateAssets(agents, companies);
         var laptops = assets.OfType<Laptop>().ToList();
@@ -146,20 +162,6 @@ public static class Data
                     Notes = CreateNotes(i * 10, i % 4 == 3 ? 2 : i % 3),
                     Profile = CreateProfile(i),
                     Draft = (i % 3) switch { 0 => null, 1 => CreateProfile(i), _ => CreateProfile(i + 4) },
-                    Meta = i % 4 == 1
-                        ? null
-                        : new Meta
-                        {
-                            Version = i % 3, Source = i % 2 == 0 ? null : "a",
-                            Main = i % 3 == 0 ? null : new Tag { Name = "a", Weight = i % 4 },
-                            Tags = Enumerable.Range(0, i % 3).Select(n => new Tag { Name = n == 0 ? "a" : "b", Weight = (i + n) % 4 }).ToList(),
-                            Numbers = Enumerable.Range(i % 2, i % 4).ToList()
-                        },
-                    Alerts = Enumerable.Range(0, i % 3).Select(
-                        n => new Alert
-                        {
-                            Severity = (i + n) % 3, Text = n == 0 ? null : "b", Codes = Enumerable.Range(0, n + i % 2).ToList()
-                        }).ToList(),
                     Codes = Enumerable.Range(0, i % 4).Select(n => (i + n) % 4).ToList(),
                     Words = new[] { "a", "b", "a" }.Take(i % 4).ToArray(),
                     Gaps = new int?[] { i % 2 == 0 ? null : i % 3, 1, null }.Take(i % 4).ToList(),
@@ -270,7 +272,8 @@ public static class Data
             Theme = i % 2 == 0 ? "a" : "b",
             Size = i % 4,
             Level = i % 3 == 0 ? null : i % 2,
-            Marks = Enumerable.Range(0, i % 3).Select(n => (i + n) % 4).ToList(),
+            // At least two, so that the first two can be read by position.
+            Marks = Enumerable.Range(0, 2 + i % 2).Select(n => (i + n) % 4).ToList(),
             Words = i % 4 == 0 ? [] : new[] { "a", "b" }.Take(1 + i % 2).ToArray(),
             Origin = i % 5 == 0 ? null : new Spot { X = i % 3, Y = i % 2 == 0 ? null : 1 },
             Entries = Enumerable.Range(0, i % 3 == 2 ? 3 : i % 3)

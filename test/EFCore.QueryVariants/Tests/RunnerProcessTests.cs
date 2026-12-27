@@ -15,7 +15,8 @@ public class RunnerProcessTests(BuildsFixture fixture) : IClassFixture<BuildsFix
         Assert.Equal(variants.Select(v => v.Id), lines.Select(l => l.Id));
         Assert.Equal((Outcome.Throws, "The process crashed"), (lines[7].Outcome, lines[7].Error));
         Assert.Equal(CSharpPrinter.Print(variants[7].Body), lines[7].CSharp);
-        Assert.All(lines.Where((_, i) => i != 7), l => Assert.Equal(Outcome.Ok, l.Outcome));
+        // Some variants can't be translated, which is an outcome like any other.
+        Assert.All(lines.Where((_, i) => i != 7), l => Assert.True(l.Outcome is Outcome.Ok or Outcome.NotTranslated, l.Error));
     }
 
     [Fact]
@@ -33,7 +34,7 @@ public class RunnerProcessTests(BuildsFixture fixture) : IClassFixture<BuildsFix
         var lines = Assert.Single(await process.RunSlowAgainAsync([(build, request, first)]));
 
         Assert.Equal(variants.Select(v => v.Id), lines.Select(l => l.Id));
-        Assert.All(lines, l => Assert.Equal((Outcome.Ok, null), (l.Outcome, l.Error)));
+        Assert.All(lines, l => Assert.True(l.Outcome is Outcome.Ok or Outcome.NotTranslated, l.Error));
     }
 
     [Fact]

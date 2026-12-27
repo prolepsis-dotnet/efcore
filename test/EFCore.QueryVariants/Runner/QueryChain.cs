@@ -19,6 +19,13 @@ public record Step(string Method, IReadOnlyList<Expression> Arguments, Type? Typ
     public bool IsOrdering
         => Method is "OrderBy" or "OrderByDescending" or "ThenBy" or "ThenByDescending";
 
+    /// <summary>The argument is the other query.</summary>
+    public bool IsSetOperation
+        => Method is "Union" or "Concat" or "Except" or "Intersect";
+
+    public bool IsInclude
+        => Method is "Include" or "ThenInclude";
+
     /// <summary>The arguments are the inner source, and the keys of the outer and the inner element.</summary>
     public bool IsKeyJoin
         => Method is "Join" or "LeftJoin" or "GroupJoin";
@@ -56,7 +63,7 @@ public class QueryChain
     private static readonly string[] SupportedMethods =
     [
         "Where", "Select", "GroupBy", "OrderBy", "OrderByDescending", "ThenBy", "ThenByDescending", "Skip", "Take", "Distinct", "SelectMany",
-        "Join", "LeftJoin", "GroupJoin", "OfType"
+        "Join", "LeftJoin", "GroupJoin", "OfType", "Union", "Concat", "Except", "Intersect", "Include", "ThenInclude", "AsSplitQuery"
     ];
 
     private QueryChain(ParameterExpression root, Expression source, IReadOnlyList<Step> steps)
@@ -92,7 +99,7 @@ public class QueryChain
         while (body is not ParameterExpression && body is not MethodCallExpression { Method.Name: nameof(Tables.All) })
         {
             if (body is not MethodCallExpression { Method: var method } call
-                || method.DeclaringType != typeof(Queryable)
+                || method.DeclaringType != typeof(Queryable) && !Includes.IsInclude(method) && !Includes.IsSplitQuery(method)
                 || !SupportedMethods.Contains(method.Name))
             {
                 throw Refuse(body);
@@ -167,6 +174,18 @@ public class QueryChain
                 continue;
             }
 
+            if (step.IsInclude)
+            {
+                query = AddInclude(query, step, type);
+                continue;
+            }
+
+            if (step.Method == "AsSplitQuery")
+            {
+                query = Expression.Call(typeof(RelationalQueryableExtensions), step.Method, [type], query);
+                continue;
+            }
+
             Type[] types = step.Method is "Select" or "GroupBy" || step.IsOrdering ? [type, step.Lambda!.ReturnType]
                 : step.TypeArgument is { } argument ? [argument]
                 : [type];
@@ -174,6 +193,30 @@ public class QueryChain
         }
 
         return query;
+    }
+
+    private static Expression AddInclude(Expression query, Step step, Type type)
+    {
+        var lambda = step.Lambda!;
+        var property = lambda.ReturnType;
+        var extensions = typeof(EntityFrameworkQueryableExtensions);
+        if (step.Method == "Include")
+        {
+            return Expression.Call(extensions, step.Method, [type, property], query, lambda);
+        }
+
+        // There are two methods with this name: after a reference, and after a collection.
+        var previous = query.Type.GetGenericArguments()[1];
+        var isCollection = previous.IsGenericType && typeof(IEnumerable<>).MakeGenericType(previous.GetGenericArguments()[0]).IsAssignableFrom(previous)
+            && lambda.Parameters[0].Type == previous.GetGenericArguments()[0];
+        var method = extensions.GetMethods()
+            .Where(m => m.Name == step.Method)
+            .Single(
+                m => m.GetParameters()[0].ParameterType.GetGenericArguments()[1] is { IsGenericType: true } second
+                    ? isCollection && second.GetGenericTypeDefinition() == typeof(IEnumerable<>)
+                    : !isCollection);
+        var element = isCollection ? previous.GetGenericArguments()[0] : previous;
+        return Expression.Call(method.MakeGenericMethod(type, element, property), query, lambda);
     }
 
     private static Expression AddJoin(Expression query, Step step, Type type, Type inner)
@@ -255,7 +298,14 @@ public class QueryChain
             for (var i = 0; i < steps.Count; i++)
             {
                 var outer = steps[i].IsKeyJoin ? 1 : 0;
-                if (steps[i].Arguments.ElementAtOrDefault(outer) is LambdaExpression lambda && lambda.Parameters[0].Type != type)
+                if (!IsAllowed(steps, i, type))
+                {
+                    return null;
+                }
+
+                if (steps[i].Method != "ThenInclude"
+                    && steps[i].Arguments.ElementAtOrDefault(outer) is LambdaExpression lambda
+                    && lambda.Parameters[0].Type != type)
                 {
                     var arguments = steps[i].Arguments.ToList();
                     arguments[outer] = Retyper.Retype(lambda, type);
@@ -267,6 +317,12 @@ public class QueryChain
 
             var chain = new QueryChain(root, source, steps);
             if (chain.Steps.Select((s, i) => (s, i)).Any(p => p.s.Method is "Distinct" or "GroupBy" && HasCollection(chain.ElementTypes[p.i])))
+            {
+                return null;
+            }
+
+            // A new projection can have made the key of an ordering something that has no order.
+            if (chain.Steps.Any(s => s.IsOrdering && !Expressions.IsScalar(s.Lambda!.Body.Type)))
             {
                 return null;
             }
@@ -290,6 +346,43 @@ public class QueryChain
     private static bool HasCollection(Type type)
         => typeof(IRow).IsAssignableFrom(type)
             && type.GetGenericArguments().Any(t => Expressions.IsCollection(t) || HasCollection(t));
+
+    // What C# allows but EF Core doesn't, by design.
+    private static bool IsAllowed(List<Step> steps, int index, Type type)
+    {
+        var step = steps[index];
+        if (step.IsInclude)
+        {
+            // Only entities have navigations to load, and a second include of one can't have another filter.
+            return HelpDesk.IsEntity(type)
+                && (step.Method == "Include" || index > 0 && steps[index - 1].IsInclude)
+                && steps.Where(s => s.Method == "Include").Select(s => IncludeNode.GetMember(s.Lambda!.Body).Member.Name)
+                    .GroupBy(n => n).All(g => g.Count() == 1);
+        }
+
+        // A collection that is part of a row can't be compared. And a set operation on entities with owned values in JSON fails in EF Core,
+        // as does one on the result of another with complex values. Concat loses rows that are on both sides when a collection is loaded with
+        // them, so entities with an owned or included collection are not concatenated.
+        return !step.IsSetOperation
+            || !HasCollection(type)
+            && !HasOwnedJson(type)
+            && (!HasEntities(type) || !steps.Take(index).Any(s => s.IsSetOperation))
+            && (step.Method != "Concat" || !HasOwnedCollection(type) && !steps.Take(index).Any(s => s.IsInclude));
+
+        static bool HasEntities(Type type)
+            => typeof(IRow).IsAssignableFrom(type) ? type.GetGenericArguments().Any(HasEntities) : HelpDesk.HasMembers(type);
+
+        static bool HasOwnedCollection(Type type)
+            => typeof(IRow).IsAssignableFrom(type)
+                ? type.GetGenericArguments().Any(HasOwnedCollection)
+                : HelpDesk.IsEntity(type)
+                && type.GetProperties().Any(p => Expressions.IsCollection(p.PropertyType) && p.PropertyType.GetGenericArguments().Any(HelpDesk.IsOwned));
+
+        static bool HasOwnedJson(Type type)
+            => typeof(IRow).IsAssignableFrom(type)
+                ? type.GetGenericArguments().Any(HasOwnedJson)
+                : HelpDesk.IsEntity(type) && type.GetProperties().Any(p => p.PropertyType == typeof(Meta));
+    }
 
     /// <summary>
     ///     The values that together identify an element before step <paramref name="index" />. Paging needs an ordering on all values of one of
@@ -327,6 +420,11 @@ public class QueryChain
                     return null;
                 case "Distinct":
                     isOrdered = false;
+                    break;
+                case "Union" or "Concat" or "Except" or "Intersect":
+                    // Rows with the same key can come from the two sides with other values. Rows of a table can't.
+                    isOrdered = false;
+                    keys = HelpDesk.IsEntity(ElementTypes[Steps.TakeWhile(s => s != step).Count()]) ? keys : [];
                     break;
                 case "GroupBy":
                     isOrdered = false;

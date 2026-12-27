@@ -73,12 +73,6 @@ public class Ticket
     /// <summary>An optional complex type in a JSON column.</summary>
     public Profile? Draft { get; set; }
 
-    /// <summary>An optional owned type in a JSON column.</summary>
-    public Meta? Meta { get; set; }
-
-    /// <summary>An owned collection in a JSON column.</summary>
-    public List<Alert> Alerts { get; set; } = [];
-
     // Primitive collections.
     public List<int> Codes { get; set; } = [];
     public string[] Words { get; set; } = [];
@@ -117,6 +111,14 @@ public class Agent
     public int Level { get; set; }
     public List<Skill> Skills { get; set; } = [];
     public List<Asset> Assets { get; set; } = [];
+
+    // Owned types in JSON columns are here, and not on tickets, because EF Core can't combine entities that have them as sets.
+
+    /// <summary>An optional owned type in a JSON column.</summary>
+    public Meta? Meta { get; set; }
+
+    /// <summary>An owned collection in a JSON column.</summary>
+    public List<Alert> Alerts { get; set; } = [];
 }
 
 public class Skill
@@ -283,6 +285,10 @@ public class HelpDesk(ModelKind kind, Action<DbContextOptionsBuilder> configure)
                         p.ComplexProperty(x => x.Origin);
                         p.ComplexCollection(x => x.Entries);
                     });
+            });
+        modelBuilder.Entity<Agent>(
+            b =>
+            {
                 b.OwnsOne(
                     t => t.Meta, m =>
                     {

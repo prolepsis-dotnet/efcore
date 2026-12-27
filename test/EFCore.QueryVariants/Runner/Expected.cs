@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore.Query;
 
 namespace Microsoft.EntityFrameworkCore.QueryVariants;
 
@@ -143,6 +144,12 @@ public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
             return ItemAt(Visit(list), Visit(node.Arguments[0]));
         }
 
+        if (Includes.IsInclude(node.Method) || Includes.IsSplitQuery(node.Method))
+        {
+            // The objects in memory have everything loaded. What should be loaded is written from the include itself.
+            return Visit(node.Arguments[0]);
+        }
+
         if (node.Method.DeclaringType == typeof(Tables))
         {
             var type = node.Method.GetGenericArguments()[0];
@@ -223,7 +230,9 @@ public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
 
     private static bool IsOnTable(Expression query)
         => query is MethodCallExpression call
-            && (call.Method.DeclaringType == typeof(Tables) || call.Method.DeclaringType == typeof(Queryable) && IsOnTable(call.Arguments[0]));
+            && (call.Method.DeclaringType == typeof(Tables)
+                || (call.Method.DeclaringType == typeof(Queryable) || Includes.IsInclude(call.Method) || Includes.IsSplitQuery(call.Method))
+                && IsOnTable(call.Arguments[0]));
 
     // Where there is no item at a position, SQL has no value.
     private Expression ItemAt(Expression list, Expression index)
@@ -241,7 +250,9 @@ public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
         => type.IsValueType && !IsNullable(type) ? typeof(Nullable<>).MakeGenericType(type) : type;
 
     private static Expression Coerce(Expression expression, Type type)
-        => type.IsAssignableFrom(expression.Type) && type.IsValueType == expression.Type.IsValueType
+        // The query after an Include is stripped is only a query.
+        => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IIncludableQueryable<,>)
+            || type.IsAssignableFrom(expression.Type) && type.IsValueType == expression.Type.IsValueType
             ? expression
             : Nullable.GetUnderlyingType(expression.Type) == type
                 ? Expression.Call(expression, nameof(Nullable<>.GetValueOrDefault), null)

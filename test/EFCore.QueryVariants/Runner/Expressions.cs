@@ -109,8 +109,17 @@ public class Expressions(Random random)
                 Expression count = property.PropertyType.IsArray
                     ? Expression.ArrayLength(collection)
                     : Expression.Property(collection, "Count");
-                // Through a reference that is missing, C# has no collection.
-                yield return isOptional ? MakeNullable(count) : count;
+                // Of a collection that is missing, SQL has no number of items. C# can't be asked, and EF Core gives 0 for a collection of rows.
+                if (!isOptional)
+                {
+                    yield return count;
+                }
+
+                // Only a collection that every row has two items of: past the end of a list, C# throws and SQL gives null.
+                if (property.Name != nameof(Profile.Marks))
+                {
+                    continue;
+                }
 
                 var index = Expression.Constant(OneIn(3) ? 1 : 0);
                 Expression item = property.PropertyType.IsArray
@@ -184,6 +193,11 @@ public class Expressions(Random random)
         if (depth > 0 && OneIn(6))
         {
             return Subquery(root, typeof(int));
+        }
+
+        if (depth > 0 && OneIn(12) && SetOfCollections(root) is { } set)
+        {
+            return set;
         }
 
         var collection = Collection(root);
@@ -653,6 +667,133 @@ public class Expressions(Random random)
         return new Step("SelectMany", [Expression.Lambda(OneIn(2) ? DefaultIfEmpty(collection) : collection, element)]);
     }
 
+    // ---- Loading ----
+
+    /// <summary>An Include, maybe followed by ThenInclude. Empty when the type has no navigations.</summary>
+    public IReadOnlyList<Step> Include(Type type)
+    {
+        var steps = new List<Step>();
+        var visited = new HashSet<Type> { Root(type) };
+        for (var method = "Include"; steps.Count < 3; method = "ThenInclude")
+        {
+            var navigations = Navigations(Parameter(type)).Where(n => !visited.Contains(Root(Target(n.Member.Type)))).ToList();
+            if (navigations.Count == 0)
+            {
+                break;
+            }
+
+            var (member, parameter) = Pick(navigations);
+            var body = (Expression)member;
+            if (Target(member.Type) is var target && target != member.Type && OneIn(3))
+            {
+                // A filtered include.
+                if (OneIn(2))
+                {
+                    body = Call("Where", body, x => Bool(x, 1));
+                }
+
+                if (OneIn(2))
+                {
+                    body = Call(Pick("OrderBy", "OrderByDescending"), body, x => Expression.Property(x, "Id"));
+                    if (OneIn(2))
+                    {
+                        body = Expression.Call(typeof(Enumerable), Pick("Skip", "Take"), [target], body, Expression.Constant(Pick(1, 2)));
+                    }
+                }
+            }
+
+            var lambda = Expression.Lambda(body, parameter);
+            steps.Add(new Step(method, [lambda]));
+            type = Target(member.Type);
+            visited.Add(Root(type));
+            if (OneIn(2))
+            {
+                break;
+            }
+        }
+
+        return steps;
+
+        static Type Target(Type navigation)
+            => navigation.IsGenericType ? navigation.GetGenericArguments()[0] : navigation;
+
+        static Type Root(Type entity)
+            => entity.BaseType is { } parent && HelpDesk.IsEntity(parent) ? Root(parent) : entity;
+    }
+
+    // The navigations of an entity, those of derived types through a cast.
+    private static IEnumerable<(MemberExpression Member, ParameterExpression Parameter)> Navigations(ParameterExpression element)
+    {
+        var instances = HelpDesk.GetDerivedTypes(element.Type).Select(t => (Expression)Expression.Convert(element, t)).Prepend(element);
+        return from instance in instances
+               from property in instance.Type.GetProperties()
+               where instance == element || property.DeclaringType == instance.Type
+               let target = property.PropertyType.IsGenericType ? property.PropertyType.GetGenericArguments()[0] : property.PropertyType
+               where HelpDesk.IsEntity(target)
+               select (Expression.Property(instance, property), element);
+    }
+
+    /// <summary>A collection to project, or null when the element has none.</summary>
+    public Expression? ProjectedCollection(Expression root)
+    {
+        if (Collection(root) is not { } collection)
+        {
+            return null;
+        }
+
+        var type = Element(collection);
+        if (OneIn(3))
+        {
+            collection = Call("Where", collection, x => Bool(x, 1));
+        }
+
+        if (type.GetProperty("Id") != null && OneIn(3))
+        {
+            collection = Call(Pick("OrderBy", "OrderByDescending"), collection, x => Expression.Property(x, "Id"));
+            if (OneIn(2))
+            {
+                collection = Expression.Call(
+                    typeof(Enumerable), Pick("Skip", "Take"), [type], collection, Expression.Constant(Pick(1, 2)));
+            }
+        }
+
+        if (!IsScalar(type) && OneIn(3))
+        {
+            collection = Call("Select", collection, x => Scalar(x));
+        }
+
+        return Expression.Call(typeof(Enumerable), "ToList", [Element(collection)], collection);
+    }
+
+    /// <summary>The count of two collections put together as sets.</summary>
+    private Expression? SetOfCollections(Expression root)
+    {
+        if (Collection(root) is not { } collection)
+        {
+            return null;
+        }
+
+        var operation = Pick("Union", "Concat", "Except", "Intersect");
+        var first = Call("Where", collection, x => Bool(x, 1));
+        var second = OneIn(2) ? Call("Where", collection, x => Bool(x, 1)) : collection;
+        if (OneIn(2) && !IsScalar(Element(collection)) && Scalars(Parameter(Element(collection))).Any())
+        {
+            // Of values, where duplicates count.
+            var item = Parameter(Element(collection));
+            var value = Expression.Lambda(Scalar(item), item);
+            Types(out var types, value);
+            first = Expression.Call(typeof(Enumerable), "Select", types, first, value);
+            second = Expression.Call(typeof(Enumerable), "Select", types, second, value);
+        }
+
+        var type = Element(first);
+        var set = Expression.Call(typeof(Enumerable), operation, [type], first, second);
+        return Expression.Call(typeof(Enumerable), "Count", [type], set);
+
+        static void Types(out Type[] types, LambdaExpression lambda)
+            => types = [lambda.Parameters[0].Type, lambda.ReturnType];
+    }
+
     public static Expression DefaultIfEmpty(Expression source)
         => Call("DefaultIfEmpty", [Element(source)], source);
 
@@ -768,7 +909,7 @@ public class Expressions(Random random)
     {
         var collections = References(root, isOptional: false, depth: 1).SelectMany(
             r => Members(r.Path)
-                .Where(p => IsCollection(p.PropertyType))
+                .Where(p => IsCollection(p.PropertyType) && !(r.IsOptional && IsJsonCollection(p.PropertyType)))
                 .Select(p => (Expression)Expression.Property(r.Path, p))).ToList();
         if (collections.Count == 0)
         {
@@ -803,7 +944,7 @@ public class Expressions(Random random)
     {
         var parameter = Parameter(Element(source));
         var lambda = Expression.Lambda(body(parameter), parameter);
-        Type[] types = method is "Select" or "OrderBy" || method is "Max" or "Min" && source.Type.IsAssignableTo(typeof(IQueryable)) ? [parameter.Type, lambda.ReturnType] : [parameter.Type];
+        Type[] types = method is "Select" or "OrderBy" or "OrderByDescending" || method is "Max" or "Min" && source.Type.IsAssignableTo(typeof(IQueryable)) ? [parameter.Type, lambda.ReturnType] : [parameter.Type];
         return Expression.Call(GetOperators(source), method, types, source, lambda);
     }
 }

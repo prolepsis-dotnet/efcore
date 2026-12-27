@@ -79,7 +79,7 @@ design when there is no order.
 A query starts with `tickets`, or with another table: `Tables.All<Asset>()`.
 
 These operators can be used: `Where`, `Select`, `GroupBy`, `OrderBy`, `ThenBy`, `Skip`, `Take`, `Distinct`, `SelectMany`, `Join`, `LeftJoin`,
-`GroupJoin` and `OfType`. Inside them, there can be more. A projection must create a `Row`, which the report shows as an anonymous type.
+`GroupJoin`, `OfType`, `Union`, `Concat`, `Except`, `Intersect`, `Include`, `ThenInclude` and `AsSplitQuery`. Inside them, there can be more. A projection must create a `Row`, which the report shows as an anonymous type.
 
 - Write `Tables.All<Order>()` for `db.Orders`.
 - The result of a join is always a row with the outer and the inner element, such as `(t, a) => new Row<Ticket, Agent>(t, a)`. For a left join, use
@@ -116,6 +116,11 @@ that returns an owned value can't track it, so it runs without tracking, and is 
 Values are read by position too (`t.Codes[1]`): where there is no item, that is null. The items of a JSON collection have an order, which the
 results keep.
 
+An `Include` is judged by what is loaded, which the report writes in angle brackets after the entity, such as
+`Ticket#7<Comments=[Comment#12<Author=Agent#1>]>`. In memory, everything is there, and the filters, orderings and paging of the include are
+applied to it. Only an ordered include has to keep its order. A query with an include runs without tracking, so that nothing is filled from
+entities that are tracked for another reason.
+
 ## What isn't generated
 
 Some things differ between C# and EF Core by design:
@@ -123,6 +128,11 @@ Some things differ between C# and EF Core by design:
 - A cast `(T)x` of an entity of another type throws in C#. In memory, the tool reads it like `x as T`, and no query projects a cast.
 - Columns are never shared between sibling types.
 - Owned values are never compared with each other: EF Core compares the keys of their owners.
+- An item is read by position only from `Profile.Marks`, which always has two or more. Past the end of a list C# throws, and SQL gives null,
+  also inside `!` and `??`, where EF Core takes the item to be there.
+- A JSON collection of something that is missing isn't counted or searched. SQL has no number of items for it, while EF Core gives 0 for a
+  collection of rows.
+- Set operations on rows that hold a collection, and two includes of one navigation with different filters. EF Core refuses both.
 
 Some fail on the build for which this was written, and would bury everything else. Generate them again when they are fixed:
 
@@ -130,6 +140,10 @@ Some fail on the build for which this was written, and would bury everything els
   declares is read for every `Dog` when the cast is to a subclass. So casts are never compared with null, and only members that the cast type
   itself declares are read through one.
 - In a TPT hierarchy, `x.Reference.GetType() == typeof(Root)` finds nothing when `Root` isn't abstract.
+- `Union` and the other set operations fail on entities with an owned type in a JSON column, so they aren't generated for agents.
+- A set operation on the result of another one fails on entities with complex values, so there is only one per query for those.
+- `Concat` of entities that have an owned reference and collection loses rows that are on both sides. So entities with an owned or included
+  collection aren't concatenated.
 
 ## Add a known issue
 
@@ -145,7 +159,9 @@ match. Make them narrow: a wide one hides other bugs. A known issue never hides 
 
 ## What it can't find
 
-- Bugs in operators that it doesn't generate, such as set operations and `Include`.
+- Bugs in operators that it doesn't generate, such as `Reverse`, `Last`, `ElementAt`, `Zip`, the operators with a key selector
+  (`DistinctBy`, `UnionBy`, `MaxBy`) and everything that writes (`ExecuteUpdate`, `ExecuteDelete`).
+- Bugs that need split queries to run while the data changes, or more rows than the few that there are.
 - Bugs in what "What isn't generated" lists.
 - Bugs in both EF Core and LINQ to Objects, and slow SQL.
 - Bugs that need data that `Runner/Data.cs` doesn't have.
