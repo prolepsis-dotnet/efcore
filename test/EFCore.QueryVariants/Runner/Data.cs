@@ -2,20 +2,47 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.Collections;
+using System.Collections.Concurrent;
 
 namespace Microsoft.EntityFrameworkCore.QueryVariants;
 
 /// <summary>The visible rows of each table, as objects that refer to each other.</summary>
 public class Graph(IReadOnlyDictionary<Type, IList> tables)
 {
+    private readonly ConcurrentDictionary<Type, IList> _derived = new();
+
     public List<Ticket> Tickets
         => All<Ticket>();
 
     public List<T> All<T>()
-        => (List<T>)tables[typeof(T)];
+        => (List<T>)All(typeof(T));
 
+    /// <summary>The rows of a table. For a derived type, those of its hierarchy that have that type.</summary>
     public IList All(Type type)
-        => tables[type];
+        => tables.TryGetValue(type, out var rows)
+            ? rows
+            : _derived.GetOrAdd(
+                type, t =>
+                {
+                    var list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(t))!;
+                    foreach (var row in All(t.BaseType!))
+                    {
+                        if (t.IsInstanceOfType(row))
+                        {
+                            list.Add(row);
+                        }
+                    }
+
+                    return list;
+                });
+
+    /// <summary>The tables of all entity types, without those of derived types, which are a part of them.</summary>
+    public IEnumerable<IList> RootTables
+        => tables.Values;
+
+    /// <summary>The entity of this type with this id, or null.</summary>
+    public object? Get(Type type, int id)
+        => All(type).Cast<object>().SingleOrDefault(e => GetId(e) == id);
 
     /// <summary>
     ///     Returns the same entity from the graph, or a row with the same entities from the graph. Those that come from a database don't have
@@ -25,11 +52,11 @@ public class Graph(IReadOnlyDictionary<Type, IList> tables)
         => item switch
         {
             IRow row => Activator.CreateInstance(row.GetType(), row.Values.Select(Find).ToArray()),
-            not null when HelpDesk.IsEntity(item.GetType()) => All(item.GetType()).Cast<object>().Single(e => GetId(e) == GetId(item)),
+            not null when HelpDesk.IsEntity(item.GetType()) => Get(item.GetType(), GetId(item)) ?? item,
             _ => item
         };
 
-    private static int GetId(object entity)
+    public static int GetId(object entity)
         => (int)entity.GetType().GetProperty("Id")!.GetValue(entity)!;
 }
 
@@ -40,6 +67,7 @@ public class Graph(IReadOnlyDictionary<Type, IList> tables)
 public static class Data
 {
     public const int HiddenQuantity = 9;
+    public const int HiddenAmount = 15;
 
     /// <summary>
     ///     What a query should see. For <see cref="ModelKind.Filtered" />, a reference to a hidden row is null and hidden children are missing.
@@ -53,6 +81,11 @@ public static class Data
             new Agent { Id = 2, Name = "bob", Level = 3 },
             new Agent { Id = 3, Name = "cat", Level = 2, Skills = [Skill(3, 3, 2)] }
         };
+
+        var (parties, people, companies) = CreateParties();
+        var assets = CreateAssets(agents, companies);
+        var laptops = assets.OfType<Laptop>().ToList();
+        var paymentId = 1;
 
         var lineId = 1;
         var orders = Enumerable.Range(1, 7).Select(
@@ -74,6 +107,10 @@ public static class Data
             i =>
             {
                 int? orderId = i % 2 == 1 ? 1 + i / 2 : i == 8 ? 2 : null;
+                int? assetId = i % 5 == 0 ? null : 1 + i % 10;
+                int? loanerId = i % 3 == 0 ? laptops[i / 3 % laptops.Count].Id : null;
+                var customerId = 1 + i % parties.Length;
+                int? contactId = i % 4 == 0 ? null : people[i % people.Count].Id;
                 return new Ticket
                 {
                     Id = i,
@@ -87,6 +124,15 @@ public static class Data
                     Order = orders.SingleOrDefault(o => o.Id == orderId),
                     AgentId = 1 + i % 3,
                     Agent = agents[i % 3],
+                    AssetId = assetId,
+                    Asset = assets.SingleOrDefault(a => a.Id == assetId),
+                    LoanerId = loanerId,
+                    Loaner = laptops.SingleOrDefault(a => a.Id == loanerId),
+                    CustomerId = customerId,
+                    Customer = parties.Single(p => p.Id == customerId),
+                    ContactId = contactId,
+                    Contact = people.SingleOrDefault(p => p.Id == contactId),
+                    Payments = Enumerable.Range(0, i % 3 == 2 ? 3 : i % 3).Select(n => Payment(i, n)).ToList(),
                     Comments = Enumerable.Range(0, i % 4).Select(
                         n =>
                         {
@@ -104,6 +150,11 @@ public static class Data
                 };
             }).ToList();
 
+        foreach (var agent in agents)
+        {
+            agent.Assets = assets.Where(a => a.OwnerId == agent.Id).ToList();
+        }
+
         // The tables, before a filter changes a navigation: a row can be visible when the row that refers to it is hidden.
         var tables = new Dictionary<Type, IList>
         {
@@ -113,7 +164,10 @@ public static class Data
             [typeof(Line)] = orders.SelectMany(o => o.Lines).Where(l => kind != ModelKind.Filtered || l.Quantity != HiddenQuantity).ToList(),
             [typeof(Agent)] = agents.Where(a => kind != ModelKind.RequiredFiltered || a.Level != 3).ToList(),
             [typeof(Skill)] = agents.SelectMany(a => a.Skills).ToList(),
-            [typeof(Comment)] = tickets.SelectMany(t => t.Comments).Where(c => kind != ModelKind.Filtered || !c.Hidden).ToList()
+            [typeof(Comment)] = tickets.SelectMany(t => t.Comments).Where(c => kind != ModelKind.Filtered || !c.Hidden).ToList(),
+            [typeof(Asset)] = assets.Where(a => kind != ModelKind.Filtered || !a.Retired).ToList(),
+            [typeof(Party)] = parties.ToList(),
+            [typeof(Payment)] = tickets.SelectMany(t => t.Payments).Where(p => kind != ModelKind.Filtered || p.Amount != HiddenAmount).ToList()
         };
 
         if (kind == ModelKind.Filtered)
@@ -126,6 +180,26 @@ public static class Data
                     ticket.Order = null;
                 }
 
+                ticket.Payments.RemoveAll(p => p.Amount == HiddenAmount);
+                if (ticket.Asset is { Retired: true })
+                {
+                    ticket.Asset = null;
+                }
+
+                if (ticket.Loaner is { Retired: true })
+                {
+                    ticket.Loaner = null;
+                }
+            }
+
+            foreach (var agent in agents)
+            {
+                agent.Assets.RemoveAll(a => a.Retired);
+            }
+
+            foreach (var company in companies)
+            {
+                company.Licences.RemoveAll(l => l.Retired);
             }
 
             foreach (var order in orders)
@@ -138,6 +212,90 @@ public static class Data
 
         static Skill Skill(int id, int agentId, int rank)
             => new() { Id = id, AgentId = agentId, Rank = rank };
+
+        Payment Payment(int ticketId, int n)
+        {
+            var id = paymentId++;
+            var amount = (ticketId + n) % 4 * 5;
+            var note = n == 0 ? null : "a";
+            int? payerId = ticketId % 4 == 0 ? null : 1 + (ticketId + n) % parties.Length;
+            return (ticketId + n) % 2 == 0
+                ? new Card
+                {
+                    Id = id, TicketId = ticketId, Amount = amount, Note = note, Last = n,
+                    Fee = (ticketId + n) % 3 == 0 ? null : ticketId % 3
+                }
+                : new Transfer
+                {
+                    Id = id, TicketId = ticketId, Amount = amount, Note = note, Reference = ticketId % 3 == 0 ? null : "b",
+                    PayerId = payerId, Payer = parties.SingleOrDefault(p => p.Id == payerId)
+                };
+        }
+    }
+
+    private static (Party[] All, List<Person> People, List<Company> Companies) CreateParties()
+    {
+        var parties = new Party[]
+        {
+            new() { Id = 1 },
+            new Person { Id = 2, Age = 1, Nickname = "a", EmployerId = 3 },
+            new Company { Id = 3, Employees = 2 },
+            new Person { Id = 4, Age = 2, EmployerId = 3 },
+            new Company { Id = 5, Employees = 1 },
+            new Person { Id = 6, Age = 3, Nickname = "b" },
+            new Company { Id = 7, Employees = 0 },
+            new() { Id = 8 },
+            new Person { Id = 9, Age = 1, EmployerId = 5 }
+        };
+
+        foreach (var party in parties)
+        {
+            party.Name = party.Id % 3 == 0 ? "a" : party.Id % 3 == 1 ? "b" : "bob";
+            party.Rating = party.Id % 4;
+        }
+
+        var people = parties.OfType<Person>().ToList();
+        var companies = parties.OfType<Company>().ToList();
+        foreach (var person in people)
+        {
+            person.Employer = companies.SingleOrDefault(c => c.Id == person.EmployerId);
+            person.Employer?.Staff.Add(person);
+        }
+
+        return (parties, people, companies);
+    }
+
+    private static List<Asset> CreateAssets(Agent[] agents, List<Company> companies)
+    {
+        var assets = new List<Asset>
+        {
+            new Device { Id = 1, Memory = 1, Serial = "a" },
+            new Laptop { Id = 2, Memory = 2, Battery = 1, IsDocked = true },
+            new Licence { Id = 3, Seats = 1, VendorId = 3 },
+            new Laptop { Id = 4, Memory = 0, Serial = "a", Battery = 2 },
+            new() { Id = 5 },
+            new Licence { Id = 6, Seats = 2, Expires = 1 },
+            new Device { Id = 7, Memory = 1, Serial = "b" },
+            new Laptop { Id = 8, Memory = 1, Battery = 0, IsDocked = true },
+            new Licence { Id = 9, Seats = 3, Expires = 2, VendorId = 3 },
+            new Licence { Id = 10, Seats = 1, Expires = 3, VendorId = 5 }
+        };
+
+        foreach (var asset in assets)
+        {
+            asset.Cost = 10 * (asset.Id % 4);
+            asset.Label = asset.Id % 3 == 0 ? null : asset.Id % 2 == 0 ? "a" : "b";
+            asset.Retired = asset.Id is 4 or 9;
+            asset.OwnerId = asset.Id % 4 == 0 ? null : 1 + asset.Id % 3;
+            asset.Owner = agents.SingleOrDefault(a => a.Id == asset.OwnerId);
+            if (asset is Licence licence)
+            {
+                licence.Vendor = companies.SingleOrDefault(c => c.Id == licence.VendorId);
+                licence.Vendor?.Licences.Add(licence);
+            }
+        }
+
+        return assets;
     }
 
     /// <summary>Creates the database and inserts all rows, including those that a filter hides.</summary>
@@ -145,7 +303,8 @@ public static class Data
     {
         db.Database.EnsureCreated();
         db.ChangeTracker.AutoDetectChangesEnabled = false;
-        db.AddRange(Graph(ModelKind.Plain).Tickets);
+        // Not all of them can be reached from the tickets.
+        db.AddRange(Graph(ModelKind.Plain).RootTables.SelectMany(t => t.Cast<object>()));
         db.SaveChanges();
     }
 }

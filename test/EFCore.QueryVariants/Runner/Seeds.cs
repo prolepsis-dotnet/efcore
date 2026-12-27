@@ -111,7 +111,39 @@ public static class Seeds
                     .Select(r => new Row<int, int?, int?>(r.A.Id, (int?)r.B!.Length, r.B!.AuthorId))),
 
             // https://redirect.github.com/dotnet/efcore/issues/37081
-            ["ReadOnlyListContains"] = WhereSetContains(new HashSet<int> { 1, 2 })
+            ["ReadOnlyListContains"] = WhereSetContains(new HashSet<int> { 1, 2 }),
+
+            // Hierarchies.
+            ["TphCast"] = Seed(
+                tickets => tickets.Where(t => t.Asset is Device)
+                    .Select(t => new Row<int, int?>(t.Id, (int?)((Device)t.Asset!).Memory))),
+
+            ["TphTable"] = Seed(
+                tickets => Tables.All<Asset>().OfType<Device>().Where(d => d.Cost > 0).OrderBy(d => d.Id)
+                    .Select(d => new Row<int, string?>(d.Id, d.Serial))),
+
+            ["TphEntities"] = Seed(
+                tickets => tickets.OrderBy(t => t.Id).Select(t => new OptionalRow<int, Asset>(t.Id, t.Asset!))),
+
+            ["TptNavigation"] = Seed(
+                tickets => tickets.Select(t => new Row<int, string?>(t.Id, (t.Customer as Person)!.Nickname))),
+
+            ["TptEntities"] = Seed(tickets => Tables.All<Party>().Where(a => a.Rating > 1)),
+
+            ["TpcCollection"] = Seed(
+                tickets => tickets.Select(t => new Row<int, int>(t.Id, t.Payments.OfType<Card>().Count()))),
+
+            ["TpcGroupByType"] = Seed(
+                tickets => Tables.All<Payment>().GroupBy(a => a is Card)
+                    .Select(g => new Row<bool, int>(g.Key, g.Sum(a => a.Amount)))),
+
+            ["JoinDerived"] = Seed(
+                tickets => tickets.Join(Tables.All<Licence>(), t => t.AssetId, l => (int?)l.Id, (t, l) => new Row<Ticket, Licence>(t, l))
+                    .Select(r => new Row<int, int?>(r.A.Id, (int?)r.B.Vendor!.Employees))),
+
+            ["DerivedCollection"] = Seed(
+                tickets => tickets.SelectMany(t => (t.Customer as Company)!.Staff, (t, a) => new Row<Ticket, Person>(t, a))
+                    .Select(r => new Row<int, int>(r.A.Id, r.B.Age)))
         };
 
     private static Expression<Func<IQueryable<Ticket>, IQueryable>> WhereSetContains(IReadOnlySet<int> ids)
@@ -134,7 +166,8 @@ public static class Seeds
         {
             1 => typeof(Row<>),
             // An entity from a subquery can be missing.
-            2 when values[1] is MethodCallExpression && HelpDesk.IsEntity(values[1].Type) => typeof(OptionalRow<,>),
+            2 when HelpDesk.IsEntity(values[1].Type) && (values[1] is MethodCallExpression || Expressions.IsOptional(values[1]))
+                => typeof(OptionalRow<,>),
             2 => typeof(Row<,>),
             3 => typeof(Row<,,>),
             4 => typeof(Row<,,,>),

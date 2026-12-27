@@ -76,8 +76,10 @@ model lacks something that the bug needs, extend the model and its rows in `Runn
 Cast values that are read through an optional reference: `(int?)t.Order!.Total` in a projection or a key. Without the cast, EF Core fails by
 design when there is no order.
 
-These operators can be used: `Where`, `Select`, `GroupBy`, `OrderBy`, `ThenBy`, `Skip`, `Take`, `Distinct`, `SelectMany`, `Join`, `LeftJoin` and
-`GroupJoin`. Inside them, there can be more. A projection must create a `Row`, which the report shows as an anonymous type.
+A query starts with `tickets`, or with another table: `Tables.All<Asset>()`.
+
+These operators can be used: `Where`, `Select`, `GroupBy`, `OrderBy`, `ThenBy`, `Skip`, `Take`, `Distinct`, `SelectMany`, `Join`, `LeftJoin`,
+`GroupJoin` and `OfType`. Inside them, there can be more. A projection must create a `Row`, which the report shows as an anonymous type.
 
 - Write `Tables.All<Order>()` for `db.Orders`.
 - The result of a join is always a row with the outer and the inner element, such as `(t, a) => new Row<Ticket, Agent>(t, a)`. For a left join, use
@@ -92,6 +94,31 @@ New ways to change a query go in `Runner/Mutators.cs`. Three rules keep false al
 - Never compare a value that can be null with `<` or `>`, and never order-compare strings. C# and SQL disagree about those.
 - `Skip`, `Take` and `FirstOrDefault` need an ordering on a unique value. After a join, that is the ids of both sides together.
 - Expression trees must be the ones that the C# compiler creates. Some bugs depend on it.
+
+## The model
+
+`Runner/Model.cs` has tickets with orders, lines, regions, agents and comments, and `Runner/Hierarchies.cs` has one hierarchy for each way to
+map them, with references and collections to and from derived types:
+
+| Mapping | Types |
+|---|---|
+| TPH | `Asset`, `Device : Asset`, `Laptop : Device`, `Licence : Asset` |
+| TPT | `Party`, `Person : Party`, `Company : Party` |
+| TPC | `Payment` (abstract), `Card : Payment`, `Transfer : Payment` |
+
+## What isn't generated
+
+Some things differ between C# and EF Core by design:
+
+- A cast `(T)x` of an entity of another type throws in C#. In memory, the tool reads it like `x as T`, and no query projects a cast.
+- Columns are never shared between sibling types.
+
+Some fail on the build for which this was written, and would bury everything else. Generate them again when they are fixed:
+
+- A cast or `as` to a derived type doesn't look at the type of the entity: `x as Dog != null` is true for every `x`, and a member that `Dog`
+  declares is read for every `Dog` when the cast is to a subclass. So casts are never compared with null, and only members that the cast type
+  itself declares are read through one.
+- In a TPT hierarchy, `x.Reference.GetType() == typeof(Root)` finds nothing when `Root` isn't abstract.
 
 ## Add a known issue
 
@@ -108,7 +135,8 @@ match. Make them narrow: a wide one hides other bugs. A known issue never hides 
 ## What it can't find
 
 - Bugs in operators that it doesn't generate, such as set operations and `Include`, and in mappings that the model lacks, such as
-  inheritance, owned types and JSON columns.
+  owned types and JSON columns.
+- Bugs in what "What isn't generated" lists.
 - Bugs in both EF Core and LINQ to Objects, and slow SQL.
 - Bugs that need data that `Runner/Data.cs` doesn't have.
 

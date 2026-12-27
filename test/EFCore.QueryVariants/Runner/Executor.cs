@@ -29,8 +29,8 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
         {
             try
             {
-                var expected = Execute(_graph.Tickets.AsQueryable().Provider, new Expected(variant.Root, _graph).Visit(variant.Body));
-                expectedRows = expected.Select(Format).ToList();
+                var expected = ExecuteInMemory(variant.Body, variant.Root, _graph);
+                expectedRows = expected.Select(e => Format(e)).ToList();
                 expectedKeys = GetKeys(expected, orderings, variant.Root);
             }
             catch (Exception)
@@ -58,7 +58,7 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
         try
         {
             var actual = Execute(set.Provider, query);
-            var rows = actual.Select(Format).ToList();
+            var rows = actual.Select(a => Format(a, _graph)).ToList();
             line = line with { Sql = sql ?? sqlError };
             if (!isChecked)
             {
@@ -158,6 +158,14 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
         return items.Select(_graph.Find).Select(item => string.Join("|", selectors.Select(s => Format(s.DynamicInvoke(item))))).ToList();
     }
 
+    /// <summary>Runs the query on the objects of the graph.</summary>
+    internal static List<object?> ExecuteInMemory(Expression query, ParameterExpression root, Graph graph)
+    {
+        // A query on another table than the tickets has no provider in memory, so the whole of it is compiled.
+        var result = Expression.Lambda(new Expected(root, graph).Visit(query)).Compile().DynamicInvoke();
+        return ((IEnumerable)result!).Cast<object?>().ToList();
+    }
+
     private static List<object?> Execute(IQueryProvider provider, Expression query)
     {
         // Not with Cast, because that becomes part of the query.
@@ -173,23 +181,42 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
     private static string Join(List<string> rows, bool isOrdered)
         => string.Join(" ", isOrdered ? rows : rows.Order(StringComparer.Ordinal));
 
-    internal static string Format(object? value)
+    /// <param name="value">A row of a result, or a part of one.</param>
+    /// <param name="data">For a result of the database: entities are compared with these, and a value that differs is written.</param>
+    internal static string Format(object? value, Graph? data = null)
         => value switch
         {
             null => "null",
             string s => $"\"{s}\"",
             double d => Math.Round(d, 6).ToString("R", CultureInfo.InvariantCulture),
-            IRow row => "{" + string.Join(", ", row.Values.Select(Format)) + "}",
-            IEnumerable group when Expressions.IsGrouping(GetGrouping(group)) => FormatGroup(group),
-            _ when HelpDesk.IsEntity(value.GetType()) => $"{value.GetType().Name}#{value.GetType().GetProperty("Id")!.GetValue(value)}",
+            IRow row => "{" + string.Join(", ", row.Values.Select(v => Format(v, data))) + "}",
+            IEnumerable group when Expressions.IsGrouping(GetGrouping(group)) => FormatGroup(group, data),
+            _ when HelpDesk.IsEntity(value.GetType()) => FormatEntity(value, data),
             IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
             _ => value.ToString()!
         };
 
     // The elements have no order, but the test for a wrong order must see the group as a whole.
-    private static string FormatGroup(IEnumerable group)
-        => Format(GetGrouping(group).GetProperty("Key")!.GetValue(group))
-            + $": [{string.Join(' ', group.Cast<object?>().Select(Format).Order(StringComparer.Ordinal))}]";
+    private static string FormatGroup(IEnumerable group, Graph? data)
+        => Format(GetGrouping(group).GetProperty("Key")!.GetValue(group), data)
+            + $": [{string.Join(' ', group.Cast<object?>().Select(v => Format(v, data)).Order(StringComparer.Ordinal))}]";
+
+    // Only the type and the id, except when a value isn't the one that was saved.
+    private static string FormatEntity(object entity, Graph? data)
+    {
+        var type = entity.GetType();
+        var id = Graph.GetId(entity);
+        var name = $"{type.Name}#{id}";
+        if (data?.Get(type, id) is not { } saved || saved == entity)
+        {
+            return name;
+        }
+
+        var differences = type.GetProperties().Where(p => Expressions.IsScalar(p.PropertyType))
+            .Where(p => !Equals(p.GetValue(entity), p.GetValue(saved)))
+            .Select(p => $"{p.Name}={Format(p.GetValue(entity))}").ToList();
+        return differences.Count == 0 ? name : $"{name}({string.Join(", ", differences)})";
+    }
 
     private static Type GetGrouping(IEnumerable group)
         => group.GetType().GetInterfaces().FirstOrDefault(Expressions.IsGrouping) ?? typeof(object);

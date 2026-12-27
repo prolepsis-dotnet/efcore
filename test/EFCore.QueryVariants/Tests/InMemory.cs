@@ -8,5 +8,5 @@ namespace Microsoft.EntityFrameworkCore.QueryVariants;
 internal static class InMemory
 {
     public static List<object?> Run(Expression body, ParameterExpression root, Graph graph)
-        => graph.Tickets.AsQueryable().Provider.CreateQuery(new Expected(root, graph).Visit(body)).Cast<object?>().ToList();
+        => Executor.ExecuteInMemory(body, root, graph);
 }

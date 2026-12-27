@@ -25,6 +25,7 @@ public static class CSharpPrinter
     {
         private const int Primary = 20;
         private const int Unary = 19;
+        private const int Relational = 9;
         private const int Lowest = 0;
 
         private readonly Dictionary<(object Instance, MemberInfo Member), string> _variables = [];
@@ -68,6 +69,10 @@ public static class CSharpPrinter
                     return PrintNode(convert.Operand);
                 case UnaryExpression { NodeType: ExpressionType.Convert } convert:
                     return ($"({TypeName(convert.Type)}){Print(convert.Operand, Unary)}", Unary);
+                case UnaryExpression { NodeType: ExpressionType.TypeAs } cast:
+                    return ($"{Print(cast.Operand, Relational)} as {TypeName(cast.Type)}", Relational);
+                case TypeBinaryExpression { NodeType: ExpressionType.TypeIs } test:
+                    return ($"{Print(test.Expression, Relational)} is {TypeName(test.TypeOperand)}", Relational);
                 case BinaryExpression binary:
                     return PrintBinary(binary);
                 case ConditionalExpression conditional:
@@ -77,7 +82,7 @@ public static class CSharpPrinter
                 case NewArrayExpression { NodeType: ExpressionType.NewArrayInit } array:
                     return (Array(array.Type.GetElementType()!, array.Expressions.Select(e => Print(WithoutConversion(e)))), Primary);
                 case MethodCallExpression { Method: { DeclaringType: var type } method } when type == typeof(Tables):
-                    return ($"db.{method.GetGenericArguments()[0].Name}s", Primary);
+                    return ($"db.{HelpDesk.GetSetName(method.GetGenericArguments()[0])}", Primary);
                 case MethodCallExpression { Method: { DeclaringType: var type, Name: var name } } call when type == typeof(Values):
                     return ($"EF.{(name == nameof(Values.AsConstant) ? "Constant" : "Parameter")}({Print(call.Arguments[0])})", Primary);
                 case MethodCallExpression { Object: { } instance } call:
@@ -91,7 +96,9 @@ public static class CSharpPrinter
         }
 
         private string Call(Expression instance, MethodInfo method, IEnumerable<Expression> arguments)
-            => $"{Print(instance, Primary)}.{method.Name}({string.Join(", ", arguments.Select(a => Print(a)))})";
+            => $"{Print(instance, Primary)}.{method.Name}"
+                + (method.Name == "OfType" ? $"<{method.GetGenericArguments()[0].Name}>" : "")
+                + $"({string.Join(", ", arguments.Select(a => Print(a)))})";
 
         private (string, int) PrintBinary(BinaryExpression node)
         {
@@ -184,6 +191,7 @@ public static class CSharpPrinter
                 Enum e => Enum.IsDefined(e.GetType(), e) ? $"{e.GetType().Name}.{e}" : $"({e.GetType().Name}){e:D}",
                 int i => i.ToString(CultureInfo.InvariantCulture),
                 double d => d.ToString("R", CultureInfo.InvariantCulture) + "d",
+                Type type => $"typeof({type.Name})",
                 _ => throw new NotSupportedException($"Can't write a value of type {value.GetType()} as C#.")
             };
 

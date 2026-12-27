@@ -28,7 +28,8 @@ public static class Mutators
         new("aggregate", ChangeAggregate),
         new("reproject", AddProjection),
         new("join", AddJoin),
-        new("optional", ChangeJoin)
+        new("optional", ChangeJoin),
+        new("oftype", AddOfType)
     ];
 
     private static QueryChain? AddWhere(QueryChain chain, Expressions expressions)
@@ -119,6 +120,20 @@ public static class Mutators
         return ReplaceNode(
             chain, expressions, (node, _) => finder.CanReplace(node) && node is not ConstantExpression { Value: Enum },
             (node, _) => expressions.Mark(node));
+    }
+
+    /// <summary>Takes only the elements of a derived type.</summary>
+    private static QueryChain? AddOfType(QueryChain chain, Expressions expressions)
+    {
+        var places = Enumerable.Range(0, chain.ElementTypes.Count)
+            .Where(i => HelpDesk.GetDerivedTypes(chain.ElementTypes[i]).Count > 0).ToList();
+        if (places.Count == 0)
+        {
+            return null;
+        }
+
+        var index = expressions.Pick(places);
+        return chain.Insert(index, new Step("OfType", [], expressions.Pick(HelpDesk.GetDerivedTypes(chain.ElementTypes[index]))));
     }
 
     private static QueryChain? AddJoin(QueryChain chain, Expressions expressions)
@@ -282,17 +297,21 @@ public static class Mutators
             members.RemoveAt(0);
         }
 
+        // A row has four values at most, but the rows inside of it can have more.
+        members = members.Take(4).ToList();
+
         return members.Count == 0 ? null : chain.Add(new Step("Select", [Expression.Lambda(Seeds.NewRow(members), element)]));
     }
 
     private static Expression NewValue(ParameterExpression element, Expressions expressions)
         => Expressions.IsGrouping(element.Type) ? expressions.Aggregate(element)
             : !Expressions.HasEntities(element.Type) ? expressions.Scalar(element)
-            : expressions.Pick(0, 1, 2, 3) switch
+            : expressions.Pick(0, 1, 2, 3, 4) switch
             {
                 0 => expressions.Int(element, 1),
                 1 => expressions.NullableInt(element),
                 2 => expressions.Bool(element, 1),
+                3 => expressions.Entity(element),
                 _ => expressions.Scalar(element)
             };
 

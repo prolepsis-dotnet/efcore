@@ -9,7 +9,7 @@
   {
     "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/77",
     "Error": "^$",
-    "CSharp": "\\.SelectMany\\((\\w+) => db\\.\\w+\\.Where\\(\\w+ => ([^{}]*&& )?\\(*(\\(\\w+\\?\\)[\\w.()?]+|\\w+(\\.\\w+)*\\.(Score|Title|OrderId|Discount|RegionId|AuthorId|Name)) == (\\(\\w+\\?\\)[\\w.()?]+|\\w+(\\.\\w+)*\\.(Score|Title|OrderId|Discount|RegionId|AuthorId|Name))",
+    "CSharp": "\\.SelectMany\\((\\w+) => db\\.\\w+\\.Where\\(\\w+ => ([^{}]*&& )?\\(*(\\(\\w+\\?\\)([\\w.()?]| as )+|\\w+(\\.\\w+)*\\.(Score|Title|OrderId|Discount|RegionId|AuthorId|Name)) == (\\(\\w+\\?\\)([\\w.()?]| as )+|\\w+(\\.\\w+)*\\.(Score|Title|OrderId|Discount|RegionId|AuthorId|Name))",
     "Sql": "JOIN [^\\n]* ON (?![^\\n]* IS NULL)|\\n\\s*\\) AS \\S+ ON (?![^\\n]* IS NULL)",
     "Database": null,
     "WorksOnEF10": false
@@ -46,7 +46,7 @@
   {
     "Issue": "https://redirect.github.com/dotnet/efcore/issues/24263",
     "Error": "^$|Value cannot be null|could not be translated",
-    "CSharp": "\\.Distinct\\(\\).*\\.Select\\((\\w+) => .*\\b\\1(\\.[AB])+\\.(Order|Agent|Author|Region|Ticket|Comments|Lines|Skills)\\b",
+    "CSharp": "\\.Distinct\\(\\).*\\.Select\\((\\w+) => .*\\b\\1(\\.[AB])+\\.(Order|Agent|Author|Region|Ticket|Comments|Lines|Skills|Asset|Loaner|Customer|Contact|Payments|Assets|Owner|Vendor|Employer|Staff|Licences|Payer)\\b",
     "Sql": null,
     "Database": null,
     "WorksOnEF10": false

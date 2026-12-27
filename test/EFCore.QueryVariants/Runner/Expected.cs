@@ -19,8 +19,8 @@ public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
 
     protected override Expression VisitMember(MemberExpression node)
     {
-        if (node.Expression is null or ParameterExpression
-            || !HelpDesk.IsEntity(node.Expression.Type))
+        // A parameter can be null too: the missing side of a left join, projected and then used in a lambda.
+        if (node.Expression is null || !HelpDesk.IsEntity(node.Expression.Type))
         {
             return base.VisitMember(node);
         }
@@ -87,8 +87,15 @@ public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
         }
 
         var operand = Visit(node.Operand);
+        if (node.NodeType == ExpressionType.Convert && HelpDesk.IsEntity(node.Operand.Type) && node.Type.IsSubclassOf(node.Operand.Type))
+        {
+            // In SQL, a cast to another type of the hierarchy gives no value. In C#, it throws.
+            return Expression.TypeAs(operand, node.Type);
+        }
+
         return node.NodeType switch
         {
+            ExpressionType.TypeAs => Expression.TypeAs(operand, node.Type),
             ExpressionType.Not when node.Type == typeof(bool) => Expression.Not(Coerce(operand, typeof(bool))),
             ExpressionType.Convert => Expression.Convert(operand, IsNullable(operand.Type) ? Lift(node.Type) : node.Type),
             _ => Expression.MakeUnary(node.NodeType, operand, operand.Type)

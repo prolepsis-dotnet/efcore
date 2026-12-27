@@ -39,7 +39,11 @@ public class Expressions(Random random)
     public ParameterExpression Parameter(Type type)
         => Expression.Parameter(
             type,
-            (typeof(IRow).IsAssignableFrom(type) ? "r" : IsGrouping(type) ? "g" : type.Name[..1].ToLowerInvariant()) + ++_names);
+            (typeof(IRow).IsAssignableFrom(type) ? "r" : IsGrouping(type) ? "g" : GetName(type)) + ++_names);
+
+    /// <summary>A start for the name of a parameter. The names of variables start with "p", so those of parameters don't.</summary>
+    public static string GetName(Type type)
+        => type.Name[..1].ToLowerInvariant() is var first && first == "p" ? type.Name[..2].ToLowerInvariant() : first;
 
     public static bool IsGrouping(Type type)
         => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IGrouping<,>);
@@ -50,20 +54,59 @@ public class Expressions(Random random)
 
     /// <summary>Whether the element is an entity, or a row that a join made.</summary>
     public static bool HasEntities(Type type)
-        => HelpDesk.IsEntity(type) || typeof(IRow).IsAssignableFrom(type) && HasEntities(type.GetProperty("A")!.PropertyType);
+        => HelpDesk.IsEntity(type)
+            || typeof(IRow).IsAssignableFrom(type) && type.GetProperties().Any(p => p.Name != nameof(IRow.Values) && HasEntities(p.PropertyType));
 
     // ---- Values ----
 
     /// <summary>A mapped scalar, maybe through references. It is nullable when a reference on the way to it is optional.</summary>
     public Expression Scalar(Expression root, params Type[] types)
-        => Pick(Scalars(root).Where(s => types.Length == 0 || types.Contains(s.Type)).ToList());
+    {
+        var values = Scalars(root).Where(s => types.Length == 0 || types.Contains(s.Type)).ToList();
+        // The values of the element itself are few among all that can be reached from it, and many bugs need them.
+        var own = values.Where(IsOwn).ToList();
+        return WriteCasts(Pick(own.Count > 0 && OneIn(2) ? own : values));
+
+        static bool IsOwn(Expression value)
+        {
+            var member = (value is UnaryExpression unary ? unary.Operand : value) as MemberExpression;
+            var instance = member?.Expression;
+            while (instance is MemberExpression { Expression: { } row } && typeof(IRow).IsAssignableFrom(row.Type))
+            {
+                instance = row;
+            }
+
+            return instance is ParameterExpression;
+        }
+    }
 
     public static IEnumerable<Expression> Scalars(Expression root)
         => RowValues(root).Concat(
             References(root, isOptional: false, depth: 2).SelectMany(
-                r => r.Path.Type.GetProperties()
+                r => Members(r.Path)
                     .Where(p => IsScalar(p.PropertyType) && p.Name != nameof(Order.Hidden))
                     .Select(p => r.IsOptional ? MakeNullable(Expression.Property(r.Path, p)) : Expression.Property(r.Path, p))));
+
+    /// <summary>
+    ///     The properties of a path. For a cast to a derived type, only those that the type itself declares: EF Core reads the others without
+    ///     looking at the type.
+    /// </summary>
+    private static IEnumerable<PropertyInfo> Members(Expression path)
+        => path.Type.GetProperties()
+            .Where(
+                p => path is not UnaryExpression { NodeType: ExpressionType.TypeAs } || p.DeclaringType == path.Type);
+
+    // The paths have "x as T". C# can also write (T)x.
+    private Expression WriteCasts(Expression expression)
+        => OneIn(2) ? new CastWriter().Visit(expression) : expression;
+
+    private sealed class CastWriter : ExpressionVisitor
+    {
+        protected override Expression VisitUnary(UnaryExpression node)
+            => node.NodeType == ExpressionType.TypeAs
+                ? Expression.Convert(Visit(node.Operand), node.Type)
+                : base.VisitUnary(node);
+    }
 
     // The values in a row, and in the rows inside of it.
     private static IEnumerable<Expression> RowValues(Expression root)
@@ -71,6 +114,10 @@ public class Expressions(Random random)
             ? root.Type.GetProperties().Select(p => Expression.Property(root, p))
                 .SelectMany(p => IsScalar(p.Type) ? [p] : RowValues(p))
             : [];
+
+    /// <summary>An entity that can be reached from the element, which can be missing.</summary>
+    public Expression Entity(Expression root)
+        => WriteCasts(Pick(References(root, isOptional: false, depth: 2).Select(r => r.Path).Where(p => p is not UnaryExpression).ToList()));
 
     public Expression Int(Expression root, int depth)
     {
@@ -119,12 +166,17 @@ public class Expressions(Random random)
         }
 
         var collection = Collection(root);
-        switch (random.Next(11))
+        switch (random.Next(13))
         {
-            case 3 when References(root, isOptional: false, depth: 2).Where(r => r.IsOptional).Select(r => r.Path).ToList() is [_, ..] optional:
-                var reference = Pick<Expression>(optional);
+            case 3 when References(root, isOptional: false, depth: 2).Where(r => r.IsOptional && r.Path is not UnaryExpression)
+                .Select(r => r.Path).ToList() is [_, ..] optional:
+                var reference = WriteCasts(Pick<Expression>(optional));
                 return Expression.MakeBinary(
                     Pick(ExpressionType.Equal, ExpressionType.NotEqual), reference, Expression.Constant(null, reference.Type));
+            case 11 when TypeTest(root) is { } typeTest:
+                return typeTest;
+            case 12 when CompareReferences(root) is { } comparison:
+                return comparison;
             case 4 when collection != null:
                 return Call("Any", [Element(collection)], collection);
             case 5 or 6 when collection != null && depth > 0:
@@ -142,6 +194,49 @@ public class Expressions(Random random)
             default:
                 return Compare(Scalar(root));
         }
+    }
+
+    /// <summary>Asks for the type of an entity that is in a hierarchy. Returns null when there is no such entity.</summary>
+    public Expression? TypeTest(Expression root)
+    {
+        var references = References(root, isOptional: false, depth: 2)
+            .Where(r => r.Path is not UnaryExpression && HelpDesk.GetDerivedTypes(r.Path.Type).Count > 0).ToList();
+        if (references.Count == 0)
+        {
+            return null;
+        }
+
+        var (path, isOptional) = Pick(references);
+        var type = Pick(HelpDesk.GetDerivedTypes(path.Type));
+        switch (random.Next(2))
+        {
+            // On an entity that is missing, C# would fail.
+            case 0 when !isOptional && !path.Type.IsAbstract:
+                // In a TPT hierarchy, EF Core doesn't find the entities whose exact type is the root.
+                var exact = Pick<Type>([.. HelpDesk.GetDerivedTypes(path.Type), .. path.Type == typeof(Party) ? [] : new[] { path.Type }]);
+                return Expression.MakeBinary(
+                    Pick(ExpressionType.Equal, ExpressionType.NotEqual),
+                    Expression.Call(path, typeof(object).GetMethod(nameof(GetType))!),
+                    Expression.Constant(exact, typeof(Type)));
+            default:
+                return Expression.TypeIs(path, type);
+        }
+    }
+
+    private Expression? CompareReferences(Expression root)
+    {
+        var references = References(root, isOptional: false, depth: 2).Select(r => r.Path).Where(p => p is not UnaryExpression).ToList();
+        var pairs = (from first in references
+                     from second in references
+                     where first != second && first.Type.IsAssignableFrom(second.Type)
+                     select (first, second)).ToList();
+        if (pairs.Count == 0)
+        {
+            return null;
+        }
+
+        var (left, right) = Pick(pairs);
+        return Expression.MakeBinary(Pick(ExpressionType.Equal, ExpressionType.NotEqual), left, right);
     }
 
     /// <summary>Compares a value with constants or variables, in one of the ways that C# has for it.</summary>
@@ -522,7 +617,7 @@ public class Expressions(Random random)
 
         if (depth > 0 || isRow)
         {
-            foreach (var property in root.Type.GetProperties()
+            foreach (var property in Members(root)
                          .Where(p => HelpDesk.IsEntity(p.PropertyType) || isRow && typeof(IRow).IsAssignableFrom(p.PropertyType)))
             {
                 foreach (var nested in References(
@@ -532,13 +627,33 @@ public class Expressions(Random random)
                 }
             }
         }
+
+        if (!isRow && root is not UnaryExpression)
+        {
+            foreach (var derived in HelpDesk.GetDerivedTypes(root.Type))
+            {
+                foreach (var nested in References(Expression.TypeAs(root, derived), isOptional: true, depth))
+                {
+                    yield return nested;
+                }
+            }
+        }
     }
 
-    /// <summary>Whether an entity can be missing: the inner side of a left join, an optional reference, or anything that is read from one.</summary>
+    /// <summary>
+    ///     Whether an entity can be missing: the inner side of a left join, an optional reference, a cast to a derived type, or anything that
+    ///     is read from one.
+    /// </summary>
     public static bool IsOptional(Expression path)
-        => path is MemberExpression { Expression: { } instance, Member: PropertyInfo property }
-            && HelpDesk.IsEntity(property.PropertyType)
-            && (IsOptional(property) || IsOptional(instance));
+        => path switch
+        {
+            UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.TypeAs, Operand: var operand }
+                when HelpDesk.IsEntity(path.Type) && HelpDesk.IsEntity(operand.Type)
+                => path.Type.IsSubclassOf(operand.Type) || IsOptional(operand),
+            MemberExpression { Expression: { } instance, Member: PropertyInfo property }
+                => HelpDesk.IsEntity(property.PropertyType) && (IsOptional(property) || IsOptional(instance)),
+            _ => false
+        };
 
     private static bool IsOptional(PropertyInfo property)
         => property.DeclaringType is { IsGenericType: true } type
@@ -549,10 +664,17 @@ public class Expressions(Random random)
     private Expression? Collection(Expression root)
     {
         var collections = References(root, isOptional: false, depth: 1).SelectMany(
-            r => r.Path.Type.GetProperties()
+            r => Members(r.Path)
                 .Where(p => p.PropertyType.IsGenericType && p.PropertyType.GetGenericTypeDefinition() == typeof(List<>))
                 .Select(p => (Expression)Expression.Property(r.Path, p))).ToList();
-        return collections.Count == 0 ? null : Pick(collections);
+        if (collections.Count == 0)
+        {
+            return null;
+        }
+
+        var collection = WriteCasts(Pick(collections));
+        var derived = HelpDesk.GetDerivedTypes(Element(collection));
+        return derived.Count > 0 && OneIn(4) ? Call("OfType", [Pick(derived)], collection) : collection;
     }
 
     private object Value(Type type)

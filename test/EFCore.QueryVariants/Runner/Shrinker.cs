@@ -223,6 +223,11 @@ public static class Shrinker
                 }
             }
 
+            if (node.Method.Name == "OfType" && node.Method.DeclaringType == typeof(Enumerable))
+            {
+                Found.Add((node, node.Arguments[0]));
+            }
+
             return base.VisitMethodCall(node);
         }
     }
