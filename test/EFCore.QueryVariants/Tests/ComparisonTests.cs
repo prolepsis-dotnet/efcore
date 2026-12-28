@@ -298,7 +298,7 @@ public class ComparisonTests
             "https://github.com/prolepsis-dotnet/efcore/issues/203",
             Find(
                 "db.Tickets.Join(db.Comments, t => t.Id, c => c.TicketId, (t, c) => new { A = t, B = c }).Distinct().Select(r => new { A = r.A.Order.RegionId ?? -1 })",
-                "SELECT DISTINCT", "sqlite"));
+                "SELECT DISTINCT", "sqlite", results: "{2} {-1}\n{-1} {-1}"));
         Assert.Equal(
             "https://redirect.github.com/dotnet/efcore/issues/30915",
             Find(
@@ -410,21 +410,32 @@ public class ComparisonTests
         // The bugs that the newer ingredients found: for each, a query that shows it, and one that is close but fails for another reason.
         Is("203", "db.Tickets.Select(t => new { A = t, B = 1 }).Distinct().Select(r => (int?)r.A.Contact.Employer.Id).Select(x => new { A = x })",
             null, "db.Tickets.Select(t => new { A = t, B = t.Comments.Select(c => c.Length).Distinct().Count() }).Select(r => (int?)r.A.Order.Total)", null,
-            sql: "SELECT DISTINCT");
+            sql: "SELECT DISTINCT", results: "{1}\n{null}");
         Is("203", "db.Tickets.Select(t => new { A = t, B = 1 }).Where(r => p0.Contains(r.B)).Distinct().Select(r => r.A.Caller.Phone)",
             "NullReferenceException: Object reference not set to an instance of an object.",
             "db.Tickets.Select(t => t.Comments.Distinct()).Select(r => r.A.Caller.Phone)", null);
         Is("203", "db.Tickets.Select(t => new { A = t, B = 1 }).Union(db.Tickets.Select(t => new { A = t, B = 1 })).Select(r => new { A = r.A.Comments.Count() })",
-            null, "db.Tickets.Union(db.Tickets).Select(t => new { A = t.Comments.Count() })", null, sql: "SELECT 1\nUNION\nSELECT 2");
+            null, "db.Tickets.Union(db.Tickets).Select(t => new { A = t.Comments.Count() })", null, sql: "SELECT 1\nUNION\nSELECT 2", results: "{1}\n{0}");
         const string distinct = "db.Tickets.Select(t => new { A = t, B = 1 }).Distinct()";
         Is("203", $"{distinct}.Select(r => new {{ A = r.A.Id, B = r.A.Labels.Count() }})", null,
-            $"{distinct}.Select(r => new {{ A = r.A.Id, B = r.A.Codes.Count }})", null, sql: "SELECT DISTINCT");
+            $"{distinct}.Select(r => new {{ A = r.A.Id, B = r.A.Codes.Count }})", null, sql: "SELECT DISTINCT", results: "{1, 2} {2, 0}\n{1, 0} {2, 0}");
         Is("203", $"{distinct}.Select(r => r.A).Select(x => (int?)x.Order.Total)", null, $"{distinct}.Select(r => r.A).Select(x => x.Priority)", null,
-            sql: "SELECT DISTINCT");
+            sql: "SELECT DISTINCT", results: "1 2\nnull null");
         // The navigation is of what is joined after the Distinct.
         Is("203", $"{distinct}.Select(r => (int?)r.A.Order.Total)", null,
             $"{distinct}.Join(db.Licences, r => r.B, l => l.Id, (r, l) => new {{ A = r, B = l }}).Select(r => new {{ A = r.B.Vendor }})", null,
-            sql: "SELECT DISTINCT");
+            sql: "SELECT DISTINCT", results: "1\nnull");
+        // The value next to the navigation is wrong, or a row is missing.
+        const string count = $"{distinct}.Select(r => new {{ A = r.A.Priority, B = r.A.Labels.Count() }})";
+        Assert.EndsWith("/203", Find(count, "SELECT DISTINCT", "sqlite", results: "{1, 2} {2, 3}\n{1, 0} {2, 0}"));
+        Assert.Null(Find(count, "SELECT DISTINCT", "sqlite", results: "{1, 2} {2, 3}\n{7, 2} {2, 3}"));
+        Assert.Null(Find(count, "SELECT DISTINCT", "sqlite", results: "{1, 2} {2, 3}\n{1, 0}"));
+        // What it chooses when the navigation is empty can be anything.
+        Assert.EndsWith(
+            "/203",
+            Find(
+                $"{distinct}.Select(r => new {{ A = r.A.Id, B = r.A.Labels.Any() ? r.A.Priority : 2 }})", "SELECT DISTINCT", "sqlite",
+                results: "{1, 3}\n{1, 2}"));
         const string nullReference = "NullReferenceException: Object reference not set to an instance of an object.";
         const string rows = "db.Tickets.Join(db.Licences, t => t.AssetId, l => (int?)l.Id, (t, l) => new { A = t, B = l })";
         foreach (var operation in (string[])["Union", "Concat", "Except", "Intersect"])
@@ -455,7 +466,8 @@ public class ComparisonTests
         Assert.EndsWith("/401", Find(typeTest, "SELECT 1", "sqlite", rightWithIs: "GetType"));
         Assert.Null(Find(typeTest, "SELECT 1", "sqlite"));
         Is("402", "db.Tickets.Where(t => new int?[] { t.Score, t.OrderId }.Contains(t.AssetId))", "SqlException: Incorrect syntax near ')'.",
-            "db.Tickets.Where(t => p0.Contains(t.Id))", "SqlException: Incorrect syntax near ')'.", "sqlserver", "WHERE [t].[AssetId] IN ()");
+            "db.Tickets.Where(t => p0.Contains(t.Id))", "SqlException: Incorrect syntax near ')'.", "sqlserver", "WHERE [t].[AssetId] IN ()",
+            otherSql: "SELECT 1");
         Is("187", "var p0 = Enumerable.Range(0, 2500);\ndb.Tickets.Join(p0, t => t.Id, i => i, (t, i) => new { A = t, B = i })",
             "SqlException: Invalid column name '_ord'.", "db.Tickets.Join(db.Orders, t => t.Id, o => o.Id, (t, o) => new { A = t, B = o })",
             "SqlException: Invalid column name '_ord'.", "sqlserver");
@@ -473,11 +485,27 @@ public class ComparisonTests
         Is("406", "db.Tickets.Select(t => new { A = t.Id, B = (int?)t.Draft.Marks[1] }).Distinct().OrderBy(r => r.B)", nullData,
             "db.Tickets.Select(t => new { A = t.Id, B = (int?)t.Draft.Marks[1] }).Distinct()", nullData);
         const string max = "SqliteException: SQLite Error 1: 'misuse of aggregate function max()'.";
-        Is("408", "db.Tickets.Where(t => new int[] { t.Priority }.Max() > 0)", max, "db.Tickets.Where(t => new int[] { t.Priority, 1 }.Max() > 0)", max);
+        const string maxOfOne = "SELECT max(\"t\".\"Priority\")\nFROM \"Tickets\" AS \"t\"";
+        Is("408", "db.Tickets.Where(t => new int[] { t.Priority }.Max() > 0)", max, "db.Tickets.Where(t => new int[] { t.Priority, 1 }.Max() > 0)", max,
+            sql: maxOfOne, otherSql: "SELECT 1\nWHERE max(\"t\".\"Priority\", 1) > 0");
+        Is("408", "db.Tickets.OrderBy(t => new int[] { t.Priority }.Max())", max.Replace(" function max()", ": max()"),
+            "db.Tickets.OrderBy(t => t.Comments.Max(c => c.Length))", max.Replace(" function max()", ": MAX()"), sql: maxOfOne);
         const string single = "db.Tickets.Select(t => new { A = t.Id, B = new int[] { t.Priority }.Max() })";
-        Assert.EndsWith("/408", Find(single, "SELECT 1", "sqlite", results: "{1, 2} {2, 2}\n{2, 2}"));
+        Assert.EndsWith("/408", Find(single, maxOfOne, "sqlite", results: "{1, 2} {2, 2}\n{2, 2}"));
+        Assert.EndsWith("/408", Find(single, maxOfOne, "sqlite", results: "{1, {X=1, Y={Z=2}}} {2, null}\n{2, {X=1, Y={Z=2}}}"));
+        Assert.EndsWith("/408", Find(single, maxOfOne, "sqlite", results: "\n{null, null}"));
         // Not one row for the whole table.
-        Assert.Null(Find(single, "SELECT 1", "sqlite", results: "{1, 2} {2, 2}\n{1, 0} {2, 2}"));
+        Assert.Null(Find(single, maxOfOne, "sqlite", results: "{1, 2} {2, 2}\n{1, 0} {2, 2}"));
+        Assert.Null(Find(single, maxOfOne, "sqlite", results: "{1, 1}\n{1, 7}"));
+        Assert.Null(Find(single, maxOfOne, "sqlite", results: "{1, {X=1}}\n{1, {X=7}}"));
+        Assert.Null(Find(single, maxOfOne, "sqlite", results: "{1, 2} {2, 2}\n"));
+        // SQL with two arguments has no aggregate.
+        Assert.Null(Find(single, "SELECT max(COALESCE(\"t\".\"Score\", 1), 2)\nFROM \"Tickets\" AS \"t\"", "sqlite", results: "{1, 2} {2, 2}\n{2, 2}"));
+        // The aggregate is over the rows of a subquery, so all rows are there.
+        const string nested = "SELECT \"t\".\"Id\", COALESCE((\n    SELECT max(\"c\".\"Length\")\n    FROM \"Comments\" AS \"c\"), 0)\nFROM \"Tickets\" AS \"t\"";
+        Assert.EndsWith("/408", Find(single, nested, "sqlite", results: "{1, 2} {2, 2}\n{1, 2} {2, 9}"));
+        Assert.Null(Find(single, nested, "sqlite", results: "{1, 2} {2, 2} {3, 1}\n{1, 2} {2, 9}"));
+        Assert.Null(Find(single, nested.Replace("max(", "MAX("), "sqlite", results: "{1, 2} {2, 2}\n{1, 2} {2, 9}"));
         const string unbound = "SqliteException: SQLite Error 1: 'no such column: c0.Employees'.";
         Is("409", "db.Tickets.Where(t => new int[] { (int?)t.Customer.Employer.Employees ?? -1 }.Any())", unbound,
             "db.Tickets.Where(t => new int[] { t.Priority }.Any() && (int?)t.Customer.Employer.Employees == 1)", unbound, worksOnEF10: true);
@@ -513,6 +541,8 @@ public class ComparisonTests
             "/412", Find(pairs, ownedJoin, "sqlserver", results: pair + "{Party#1, Ticket#2(Caller={Name=\"a\", Visit={Day=1, Purpose=null}})}"));
         // Something else is wrong, or the owned values are joined on the right key.
         Assert.Null(Find(pairs, ownedJoin, "sqlserver", results: pair + "{Party#1, Ticket#3}"));
+        Assert.Null(Find(pairs, ownedJoin, "sqlserver", results: "{Party#1, Ticket#2} " + pair + "{Party#1, Ticket#2(Caller=null)}"));
+        Assert.Null(Find(pairs, ownedJoin, "sqlserver", results: pair + "{Party#3, Ticket#2(Caller=null)}"));
         Assert.Null(Find(pairs, ownedJoin, "sqlserver", results: pair + "{Party#1, Ticket#2(Stamp={By=0, Reason=null}, Title=null)}"));
         Assert.Null(
             Find(pairs, ownedJoin.Replace("[u].[Id]", "[u].[Id0]"), "sqlserver", results: pair + "{Party#1, Ticket#2(Caller=null)}"));
@@ -522,6 +552,11 @@ public class ComparisonTests
         Assert.EndsWith("/180", Find($"{combined}.Select(t => new {{ A = t.Id, B = t.Billing }})", "SELECT 1", "sqlite", results: defaults));
         Assert.EndsWith(
             "/180", Find($"{combined}.OrderBy(t => t.Id).Select(t => t.Address.Geo)", "SELECT 1", "sqlite", results: "null\n{Lat=0, Lon=null}"));
+        // The count is wrong too, or a row is missing. What is expected can have an object that looks like a default one.
+        const string counted = $"{combined}.Select(t => new {{ A = t.Comments.Count(), B = t.Address.Geo }})";
+        Assert.Null(Find(counted, "SELECT 1", "sqlite", results: "{1, null} {2, {Lat=0, Lon=null}}\n{7, null} {2, {Lat=0, Lon=null}}"));
+        Assert.Null(Find(counted, "SELECT 1", "sqlite", results: "{1, null} {2, null}\n{7, {Lat=0, Lon=null}} {2, {Lat=0, Lon=null}}"));
+        Assert.Null(Find(counted, "SELECT 1", "sqlite", results: "{1, null} {2, null}\n{1, {Lat=0, Lon=null}}"));
         // Another value is wrong; only a member is read; and the value doesn't come from the set operation.
         Assert.Null(Find($"{combined}.Select(t => new {{ A = t.Id, B = t.Billing }})", "SELECT 1", "sqlite", results: "{1, null}\n{2, null}"));
         Assert.Null(Find($"{combined}.Select(t => new {{ A = t.Comments.Count(), B = t.Billing.City }})", "SELECT 1", "sqlite", results: defaults));
@@ -530,12 +565,33 @@ public class ComparisonTests
         const string concatSql = "SELECT 1\nUNION ALL\nSELECT 2\nLEFT JOIN [Tickets_Notes] AS [t0] ON [u].[Id] = [t0].[TicketId]";
         Assert.EndsWith("/255", Find("db.Tickets.Concat(db.Tickets)", concatSql, "sqlite", results: "Ticket#1 Ticket#1\nTicket#1"));
         Assert.EndsWith("/255", Find("db.Tickets.Concat(db.Tickets).Select(t => new { A = t.Id })", concatSql, "sqlite", results: "{1} {1} {2}\n{1} {2}"));
-        // No ticket is there twice.
+        Assert.EndsWith(
+            "/255",
+            Find("db.Tickets.Concat(db.Tickets).Select(r => new { A = r.B.Id, B = r.A.Id })", concatSql, "sqlite", results: "{1, 7} {2, 7}\n{1, 7}"));
+        // No ticket is there twice, or a ticket is missing altogether.
         Assert.Null(Find("db.Tickets.Concat(db.Tickets)", concatSql, "sqlite", results: "Ticket#1 Ticket#2\nTicket#1"));
+        Assert.Null(Find("db.Tickets.Concat(db.Tickets)", concatSql, "sqlite", results: "Ticket#1 Ticket#1\n"));
+        Assert.Null(Find("db.Tickets.Concat(db.Tickets)", concatSql, "sqlite", results: "Ticket#1 Ticket#1 Ticket#2 Ticket#2\nTicket#1"));
+        // There are no rows because of 257. With "is", the result is still wrong, because of 255.
+        const string noCompanies = "db.Tickets.Where(t => t.Customer as Company == null).Concat(db.Tickets.Where(t => t.Customer as Company == null))";
+        var noRows = concatSql.Replace("SELECT 1", "SELECT 1\n    WHERE 0").Replace("SELECT 2", "SELECT 2\n    WHERE 0 = 1");
+        Assert.EndsWith("/257", Find(noCompanies, noRows, "sqlite", results: "Ticket#1 Ticket#1\n"));
+        Assert.Null(Find(noCompanies, noRows, "sqlite", results: "Ticket#1 Ticket#1 Ticket#2\nTicket#2"));
+        Assert.Null(Find(noCompanies, concatSql, "sqlite", results: "Ticket#1 Ticket#1\n"));
+        Assert.Null(Find("db.Tickets.Concat(db.Tickets)", noRows, "sqlite", results: "Ticket#1 Ticket#1\n"));
         Assert.Null(Find("db.Companies.Concat(db.Companies)", concatSql, "sqlite", results: "Company#1 Company#1\nCompany#1"));
         Is("407", "db.Tickets.Join(db.Agents, t => t.AgentId, a => a.Id, (t, a) => new { A = t, B = a }).Except(db.Tickets.Join(db.Agents, t => t.AgentId, a => a.Id, (t, a) => new { A = t, B = a }))",
             nullReference, "db.Tickets.Union(db.Tickets).Where(x => db.Agents.Any(a => a.Id == x.Id))", nullReference);
         Is("407", "db.Agents.Union(db.Agents)", nullReference, "db.Tickets.Where(t => t.Agent.Level > 1).Concat(db.Tickets)", nullReference);
+        // The agent must still be in the rows of the set operation.
+        const string withAgent = "db.Tickets.Join(db.Agents, t => t.AgentId, a => a.Id, (t, a) => new { A = t, B = a })";
+        const string names = $"{withAgent}.Where(r => r.A.Id > (1)).Select(r => new {{ A = r.A.Id, B = r.B.Name }})";
+        const string agents = $"{withAgent}.Where(r => r.A.Id > (1)).Select(r => new {{ A = r.A.Id, B = r.B }})";
+        Is("407", $"{agents}.Union({agents})", nullReference, $"{names}.Union({names})", nullReference);
+        Is("407", "db.Tickets.Select(t => t.Agent).Union(db.Agents)", nullReference, "db.Tickets.Select(t => t.Agent.Name).Union(db.Agents.Select(a => a.Name))",
+            nullReference);
+        Is("407", "db.Tickets.Select(t => new { A = t.Id, B = t.Agent }).Distinct().Except(db.Tickets.Select(t => new { A = t.Id, B = t.Agent }))", nullReference,
+            "db.Agents.Select(a => new { A = a.Id }).Except(db.Agents.Select(a => new { A = a.Id }))", nullReference);
         Assert.EndsWith(
             "/255",
             Find(
@@ -555,10 +611,10 @@ public class ComparisonTests
 
         void Is(
             string number, string csharp, string? error, string other, string? otherError, string database = "sqlite", string sql = "SELECT 1",
-            bool worksOnEF10 = false)
+            bool worksOnEF10 = false, string results = "a\nb", string? otherSql = null)
         {
-            Assert.Equal(number, Find(csharp, sql, database, error, worksOnEF10: worksOnEF10)?.Split('/')[^1]);
-            Assert.Null(Find(other, database == "sqlserver" && number == "402" ? "SELECT 1" : sql, database, otherError, worksOnEF10: worksOnEF10));
+            Assert.Equal(number, Find(csharp, sql, database, error, worksOnEF10: worksOnEF10, results: results)?.Split('/')[^1]);
+            Assert.Null(Find(other, otherSql ?? sql, database, otherError, worksOnEF10: worksOnEF10, results: results));
         }
 
         // The results are the expected and the actual one, with a line break between them.

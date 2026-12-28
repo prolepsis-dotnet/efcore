@@ -176,6 +176,8 @@ match. Make them narrow: a wide one hides other bugs. A known issue never hides 
 - Ask what the bug needs, and require that. For a wrong result, the SQL often says more than the C#.
 - Add an example to `Shipped_known_issues_match_their_bugs`, and a similar query with another bug that must not match. If the bug shows on SQLite
   with the version that the tests use, add the query to `ShippedIssueTests` too, which runs it.
+- A query with two known bugs can match neither of their entries, because each one says that the rest of the result is right. It is reported then.
+  If that happens often, add an entry for both, such as the one for 257 that needs a `Concat`.
 - When the bug is fixed in every build that you compare, remove its entries.
 
 ## What it can't find
@@ -186,6 +188,11 @@ match. Make them narrow: a wide one hides other bugs. A known issue never hides 
 - What an `Include` loads when the entity is the inner side of a join, or is projected through a navigation of the entity with the include.
 - Bugs that need split queries to run while the data changes, or more rows than the few that there are.
 - Bugs in what "What isn't generated" lists.
+- A wrong order of the rows when EF Core 10 judges the result. The rows are sorted before they are compared then.
+- Another bug in a query that a known issue matches. Some entries only say what the query looks like, so any wrong result matches: 77, 30915,
+  39690, 39759, 40032, 40117, and 408 when its aggregate is in a subquery after `FROM` or in a set operation. An entry for an error can't always
+  say what the error is about either: 409 matches whatever column is missing in a query with such an array, because its name isn't always in the
+  array.
 - Bugs in both EF Core and LINQ to Objects, and slow SQL.
 - Bugs that need data that `Runner/Data.cs` doesn't have.
 
