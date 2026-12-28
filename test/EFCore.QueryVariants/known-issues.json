@@ -46,15 +46,15 @@
   {
     "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/203",
     "Error": "^$",
-    "CSharp": "\\}\\)(?:\\.(?:Where|OrderBy|OrderByDescending|ThenBy|ThenByDescending|Skip|Take|Distinct|AsSplitQuery|AsNoTracking)\\((?>[^()\\n]|\\((?<depth>)|\\)(?<-depth>))*(?(depth)(?!))\\))*\\.Distinct\\(\\).*\\.Select\\((?<row>\\w+) => .*\\b\\k<row>(?:\\.[AB])+\\.(?:Order|Agent|Author|Region|Ticket|Comments|Lines|Skills|Asset|Loaner|Customer|Contact|Payments|Assets|Owner|Vendor|Employer|Staff|Licences|Payer)\\b",
-    "Sql": "SELECT DISTINCT",
+    "CSharp": "\\}\\)(?:\\.(?:Where|OrderBy|OrderByDescending|ThenBy|ThenByDescending|Skip|Take|Distinct|AsSplitQuery|AsNoTracking)\\((?>[^()\\n]|\\((?<depth>)|\\)(?<-depth>))*(?(depth)(?!))\\))*\\.(?:Distinct\\(\\)|Union\\().*\\.Select\\((?<row>\\w+) => .*\\b\\k<row>(?:\\.[AB])+\\.(?:Order|Agent|Author|Region|Ticket|Comments|Lines|Skills|Asset|Loaner|Customer|Contact|Payments|Assets|Owner|Vendor|Employer|Staff|Licences|Payer)\\b",
+    "Sql": "SELECT DISTINCT|\\n *UNION\\r?\\n",
     "Database": null,
     "WorksOnEF10": false
   },
   {
     "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/203",
     "Error": "Object reference not set|Value cannot be null|could not be translated",
-    "CSharp": "\\}\\)(?:\\.(?:Where|OrderBy|OrderByDescending|ThenBy|ThenByDescending|Skip|Take|Distinct|AsSplitQuery|AsNoTracking)\\((?>[^()\\n]|\\((?<depth>)|\\)(?<-depth>))*(?(depth)(?!))\\))*\\.Distinct\\(\\).*\\.Select\\((?<row>\\w+) => .*\\b\\k<row>(?:\\.[AB])+\\.(?:Order|Agent|Author|Region|Ticket|Comments|Lines|Skills|Asset|Loaner|Customer|Contact|Payments|Assets|Owner|Vendor|Employer|Staff|Licences|Payer|Caller|Meta)\\b",
+    "CSharp": "\\}\\)(?:\\.(?:Where|OrderBy|OrderByDescending|ThenBy|ThenByDescending|Skip|Take|Distinct|AsSplitQuery|AsNoTracking)\\((?>[^()\\n]|\\((?<depth>)|\\)(?<-depth>))*(?(depth)(?!))\\))*\\.(?:Distinct\\(\\)|Union\\().*\\.Select\\((?<row>\\w+) => .*\\b\\k<row>(?:\\.[AB])+\\.(?:Order|Agent|Author|Region|Ticket|Comments|Lines|Skills|Asset|Loaner|Customer|Contact|Payments|Assets|Owner|Vendor|Employer|Staff|Licences|Payer|Caller|Meta)\\b",
     "Sql": null,
     "Database": null,
     "WorksOnEF10": false

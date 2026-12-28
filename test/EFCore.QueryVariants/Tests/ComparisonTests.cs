@@ -347,6 +347,8 @@ public class ComparisonTests
         Is("203", "db.Tickets.Select(t => new { A = t, B = 1 }).Where(r => p0.Contains(r.B)).Distinct().Select(r => r.A.Caller.Phone)",
             "NullReferenceException: Object reference not set to an instance of an object.",
             "db.Tickets.Select(t => t.Comments.Distinct()).Select(r => r.A.Caller.Phone)", null);
+        Is("203", "db.Tickets.Select(t => new { A = t, B = 1 }).Union(db.Tickets.Select(t => new { A = t, B = 1 })).Select(r => new { A = r.A.Comments.Count() })",
+            null, "db.Tickets.Union(db.Tickets).Select(t => new { A = t.Comments.Count() })", null, sql: "SELECT 1\nUNION\nSELECT 2");
         Is("257", "db.Tickets.Where(t => t.Asset as Device != null)", null, "db.Tickets.Where(t => (t.Asset as Licence).Vendor != null)", null);
         Is("257", "db.Tickets.Select(t => new { A = (Company)t.Customer == null })", null, "db.Tickets.Where(t => ((Company)t.Customer).Name == \"a\")", null);
         Is("401", "db.Tickets.Where(t => t.Customer.GetType() == typeof(Party))", null, "db.Parties.Where(a => a.GetType() == typeof(Party))", null);
