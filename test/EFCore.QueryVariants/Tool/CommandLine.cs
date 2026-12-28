@@ -10,7 +10,8 @@ internal static class CommandLine
 {
     /// <summary>Runs "dotnet" and returns its exit code with everything that it wrote.</summary>
     public static async Task<(int ExitCode, string Output)> RunDotnetAsync(
-        IEnumerable<string> arguments, string workingFolder, CancellationToken cancellationToken = default)
+        IEnumerable<string> arguments, string workingFolder, CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         var start = new ProcessStartInfo("dotnet", arguments)
         {
@@ -24,6 +25,11 @@ internal static class CommandLine
         foreach (var name in start.Environment.Keys.Where(k => k.StartsWith("MSBUILD", StringComparison.OrdinalIgnoreCase)).ToList())
         {
             start.Environment.Remove(name);
+        }
+
+        foreach (var (name, value) in environment ?? new Dictionary<string, string>())
+        {
+            start.Environment[name] = value;
         }
 
         using var process = new Process { StartInfo = start };

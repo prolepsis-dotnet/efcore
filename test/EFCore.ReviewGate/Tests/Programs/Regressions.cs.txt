@@ -1,0 +1,42 @@
+// Bugs of published versions, on SQLite: 11.0.1 broke or worsened some queries, and others were wrong all along.
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ReviewGate;
+
+using var connection = new SqliteConnection("DataSource=:memory:");
+connection.Open();
+using var db = new Db(connection);
+db.Database.EnsureCreated();
+db.Add(new Shop { Id = 1, Small = 2, Code = null, Badge = new Badge { Id = 1 } });
+db.Add(new Shop { Id = 2, Small = 9, Code = "a" });
+db.SaveChanges();
+
+Case.Run("pruned-join", new[] { 1 }, () => db.Shops.Join(db.Badges, s => s.Id, b => b.ShopId, (s, b) => s.Id).ToList());
+Case.Run("short-key", new[] { 1 },
+    () => db.Shops.Join(db.Shops, a => a.Small + 0, b => b.Id, (a, b) => a.Id).ToList());
+Case.Run("distinct-null", 2, () => db.Shops.GroupBy(s => 1).Select(g => g.Select(s => s.Code).Distinct().Count()).Single());
+Case.Run("plain", new[] { 1, 2 }, () => db.Shops.OrderBy(s => s.Id).Select(s => s.Id).ToList());
+
+public class Db(SqliteConnection connection) : DbContext
+{
+    public DbSet<Shop> Shops => Set<Shop>();
+    public DbSet<Badge> Badges => Set<Badge>();
+
+    protected override void OnConfiguring(DbContextOptionsBuilder options) => options.UseSqlite(connection);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.Entity<Shop>().Navigation(s => s.Badge).IsRequired();
+}
+
+public class Shop
+{
+    public int Id { get; set; }
+    public short Small { get; set; }
+    public string? Code { get; set; }
+    public Badge? Badge { get; set; }
+}
+
+public class Badge
+{
+    public int Id { get; set; }
+    public int ShopId { get; set; }
+}

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\EFCore.QueryVariants\Tool\CommandLine.cs" Link="CommandLine.cs" />
+    <Compile Include="..\..\EFCore.QueryVariants\Contracts\SqlServerInstance.cs" Link="SqlServerInstance.cs" />
+    <Using Include="Microsoft.EntityFrameworkCore.QueryVariants" />
+    <InternalsVisibleTo Include="EFCore.ReviewGate.Tests" />
+  </ItemGroup>
+</Project>

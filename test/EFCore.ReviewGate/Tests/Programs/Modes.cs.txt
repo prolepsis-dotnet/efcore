@@ -1,0 +1,51 @@
+using Microsoft.EntityFrameworkCore.ReviewGate;
+
+if (args.Contains("setup-fails"))
+{
+    FailDeep(30);
+}
+
+Console.WriteLine("The program can print what it likes.");
+Case.Run("right", 5, () => 5);
+Case.Run("right-decimal", 5m, () => 5.00m);
+Case.Run("right-rows", new[] { new { Id = 1, Name = "é" } }, () => new List<object> { new { Id = 1, Name = "é" } });
+Case.Run("right-tuple", (1, "a"), () => (1, "a"));
+Case.Run("wrong-tuple", (1, "a"), () => (1, "b"));
+Case.Run("right-task", 5, () => Task.FromResult(5));
+Case.Run("right-nan", double.NaN, () => double.NaN);
+Case.Run("right-load", "Microsoft.Data.Sqlite", () => System.Reflection.Assembly.Load(
+    "Microsoft.Data.Sqlite, Version=42.42.42.42, Culture=neutral, PublicKeyToken=adb9793829ddae60").GetName().Name);
+Case.Run("wrong", 5, () => 6);
+Case.Run("throws", 5, () => throw new InvalidOperationException("First line\nsecond line", new Exception("Inner")));
+Case.Run("throws-lazily", 5, () => Enumerable.Range(0, 3).Select(i => 1 / (i - 1)));
+Case.Look("unjudged", () => "seen");
+if (args.Contains("overflow"))
+{
+    Case.Run("overflow", 5, () => Down(0));
+}
+
+if (args.Contains("hang"))
+{
+    Case.Run("hang", 5, () =>
+    {
+        Thread.Sleep(Timeout.Infinite);
+        return 5;
+    });
+}
+
+if (args.Contains("bad-load"))
+{
+    Case.Run("bad-load", 5, () => System.Reflection.Assembly.Load("Missing, Version=1.0.0.0"));
+}
+
+if (args.Contains("twice"))
+{
+    Case.Run("right", 5, () => 5);
+}
+
+Case.Run("last", 5, () => 5);
+return args.Contains("bad-exit") ? 3 : 0;
+
+static int FailDeep(int depth) => depth == 0 ? throw new InvalidOperationException("No database here") : FailDeep(depth - 1) + 1;
+
+static int Down(int i) => Down(i + 1) + 1;
