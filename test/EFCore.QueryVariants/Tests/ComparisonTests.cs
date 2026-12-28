@@ -251,7 +251,7 @@ public class ComparisonTests
                 "SELECT COUNT(CASE WHEN [t].[Id] IN (SELECT [p0].[value] FROM OPENJSON(@p0)", "sqlserver",
                 "SqlException: Cannot perform an aggregate function on an expression containing an aggregate or a subquery."));
         Assert.Equal(
-            "https://redirect.github.com/dotnet/efcore/issues/24263",
+            "https://github.com/prolepsis-dotnet/efcore/issues/203",
             Find(
                 "db.Tickets.Join(db.Comments, t => t.Id, c => c.TicketId, (t, c) => new { A = t, B = c }).Distinct().Select(r => new { A = r.A.Order.RegionId ?? -1 })",
                 "SELECT DISTINCT", "sqlite"));
