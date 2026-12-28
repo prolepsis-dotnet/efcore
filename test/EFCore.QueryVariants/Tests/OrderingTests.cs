@@ -28,6 +28,12 @@ public class OrderingTests
         ["list that is projected again"] = tickets => tickets
             .Select(t => new Row<int, List<Comment>>(t.Id, t.Comments.OrderBy(c => c.Id).Where(c => c.Length > 0).ToList()))
             .Select(r => new Row<List<Comment>, int>(r.B, r.A)),
+        ["array"] = tickets => tickets.Select(t => new Row<int, Comment[]>(t.Id, t.Comments.OrderBy(c => c.Id).ToArray())),
+        ["list in a row in a row"] = tickets => tickets.Select(
+            t => new Row<int, Row<int, List<Comment>>>(t.Id, new Row<int, List<Comment>>(t.Priority, t.Comments.OrderBy(c => c.Id).ToList()))),
+        ["list that is taken out of a row in a row"] = tickets => tickets
+            .Select(t => new Row<int, Row<int, List<Comment>>>(t.Id, new Row<int, List<Comment>>(t.Priority, t.Comments.OrderBy(c => c.Id).ToList())))
+            .Select(r => new Row<List<Comment>, int>(r.B.B, r.A)),
         ["list of values"] = tickets => tickets.Select(t => new Row<int, List<int>>(t.Id, t.Comments.OrderBy(c => c.Id).Select(c => c.Id).ToList()))
     };
 

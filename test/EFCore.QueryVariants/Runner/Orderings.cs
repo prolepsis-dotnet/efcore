@@ -101,7 +101,7 @@ public static class Orderings
             {
                 foreach (var (name, value) in Places.GetValues(Expected.Unquote(call.Arguments[1])))
                 {
-                    if (value is MethodCallExpression { Method.Name: "ToList" } list && IsOrdered(list.Arguments[0]))
+                    if (value is MethodCallExpression { Method.Name: "ToList" or "ToArray" } list && IsOrdered(list.Arguments[0]))
                     {
                         lists[name] = true;
                     }

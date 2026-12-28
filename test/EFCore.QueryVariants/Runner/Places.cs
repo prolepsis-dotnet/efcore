@@ -50,11 +50,16 @@ public static class Places
         }
     }
 
-    /// <summary>The values that a projection creates, with their names. When it doesn't create a row, there is one, without a name.</summary>
+    /// <summary>The values that a projection creates, with their places. When it doesn't create a row, there is one, at "".</summary>
     public static IEnumerable<(string Name, Expression Value)> GetValues(LambdaExpression projection)
-        => projection.Body is NewExpression { Members: { } members } row
-            ? row.Arguments.Select((a, i) => (members[i].Name, a))
-            : [("", projection.Body)];
+    {
+        return Get("", projection.Body);
+
+        static IEnumerable<(string Name, Expression Value)> Get(string name, Expression value)
+            => value is NewExpression { Members: { } members } row
+                ? row.Arguments.SelectMany((a, i) => Get(Combine(name, members[i].Name), a))
+                : [(name, value)];
+    }
 
     private static string Combine(string first, string rest)
         => first == "" ? rest : rest == "" ? first : first + "." + rest;
