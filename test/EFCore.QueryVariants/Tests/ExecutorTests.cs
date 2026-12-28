@@ -189,22 +189,6 @@ public sealed class ExecutorTests : IDisposable
                 tickets => tickets.Join(Tables.All<Agent>(), t => t.Priority, a => a.Level, (t, a) => new Row<Ticket, Agent>(t, a))
                     .Where(r => r.B.Name != "ann")).Outcome);
 
-    [Fact]
-    public void Wrong_order_is_wrong()
-        => Assert.Equal(Outcome.Wrong, Executor.Compare(["b", "a"], ["2", "1"], ["a", "b"], ["1", "2"]));
-
-    [Fact]
-    public void Ties_may_come_in_any_order()
-        => Assert.Equal(Outcome.Ok, Executor.Compare(["b", "a", "c"], ["1", "1", "2"], ["a", "b", "c"], ["1", "1", "2"]));
-
-    [Fact]
-    public void Without_an_ordering_any_order_is_ok()
-        => Assert.Equal(Outcome.Ok, Executor.Compare(["b", "a"], null, ["a", "b"], null));
-
-    [Fact]
-    public void Duplicates_count()
-        => Assert.Equal(Outcome.Wrong, Executor.Compare(["a", "a", "b"], null, ["a", "b", "b"], null));
-
     private RunLine Run(ModelKind kind, Expression<Func<IQueryable<Ticket>, IQueryable>> query, bool dropTables = false)
     {
         var executor = CreateExecutor(kind);

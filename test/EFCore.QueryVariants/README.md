@@ -64,6 +64,8 @@ A query that takes longer than 10 seconds on SQL Server runs again on its own, w
 for at most 5 queries, after everything else is done. What is still too slow isn't judged, and it never counts as broken.
 
 What is a correct result? The tool runs the same query on objects in memory, where reading through a null reference gives null, as in SQL. The
+order of the rows is checked when the query orders them, also when `Where`, `Select`, `OfType`, paging, `Include` or `AsSplitQuery` follows, and
+so is the order of a list in a row that has an `OrderBy`. Rows with equal keys can come in any order. The
 exceptions are judged by EF Core 10 instead, and the summary says how many there are:
 
 - Queries on the `RequiredFiltered` model that use `Agent`. There, a filter hides some of the agents that tickets require.
@@ -168,6 +170,8 @@ match. Make them narrow: a wide one hides other bugs. A known issue never hides 
 
 - Bugs in operators that it doesn't generate, such as `Reverse`, `Last`, `ElementAt`, `Zip`, the operators with a key selector
   (`DistinctBy`, `UnionBy`, `MaxBy`) and everything that writes (`ExecuteUpdate`, `ExecuteDelete`).
+- A wrong order of the rows when a join, `GroupBy`, `Distinct` or a set operation follows the ordering, which EF Core doesn't promise to keep.
+- What an `Include` loads when the entity is the inner side of a join, or is projected through a navigation of the entity with the include.
 - Bugs that need split queries to run while the data changes, or more rows than the few that there are.
 - Bugs in what "What isn't generated" lists.
 - Bugs in both EF Core and LINQ to Objects, and slow SQL.

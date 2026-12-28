@@ -28,8 +28,7 @@ public sealed class IncludeNode(LambdaExpression lambda)
 }
 
 /// <summary>
-///     What the <c>Include</c> calls of a query load, by where the included entity is in a row of the result: "" for the row itself, "A.B" for
-///     a part of it, and "[]" for the elements of a group.
+///     What the <c>Include</c> calls of a query load, by where the included entity is in a row of the result. See <see cref="Places" />.
 /// </summary>
 public static class Includes
 {
@@ -83,54 +82,7 @@ public static class Includes
                 => child.Lambda.Parameters[0].Type.IsAssignableFrom(GetTarget(parent));
         }
 
-        if (method.DeclaringType != typeof(Queryable))
-        {
-            return includes;
-        }
-
-        switch (method.Name)
-        {
-            case "Join" or "SelectMany" or "LeftJoin":
-                return includes.ToDictionary(i => Combine("A", i.Key), i => i.Value);
-            case "GroupBy":
-                return includes.ToDictionary(i => Combine("[]", i.Key), i => i.Value);
-            case "GroupJoin":
-                return includes.ToDictionary(i => Combine("A", i.Key), i => i.Value);
-            case "Select":
-                var lambda = Expected.Unquote(arguments[1]);
-                var result = new Dictionary<string, List<IncludeNode>>();
-                var values = lambda.Body is NewExpression { Members: { } members } row
-                    ? row.Arguments.Select((a, i) => (Name: members[i].Name, Value: a))
-                    : [(Name: "", Value: lambda.Body)];
-                foreach (var (name, value) in values)
-                {
-                    if (GetPath(value, lambda.Parameters[0]) is not { } path)
-                    {
-                        continue;
-                    }
-
-                    foreach (var (key, nodes) in includes)
-                    {
-                        if (path == "" || key == path || key.StartsWith(path + ".", StringComparison.Ordinal))
-                        {
-                            result[Combine(name, key[path.Length..].TrimStart('.'))] = nodes;
-                        }
-                    }
-                }
-
-                return result;
-            default:
-                return includes;
-        }
-
-        static string Combine(string first, string rest)
-            => first == "" ? rest : rest == "" ? first : first + "." + rest;
-
-        static string? GetPath(Expression value, ParameterExpression element)
-            => value == element ? ""
-                : value is MemberExpression { Expression: { } instance, Member.Name: var name } && GetPath(instance, element) is { } path
-                    ? Combine(path, name)
-                    : null;
+        return Places.Move((MethodCallExpression)query, includes);
     }
 
     private static Type GetTarget(IncludeNode node)
@@ -148,21 +100,25 @@ public static class Includes
     }
 }
 
-/// <summary>Writes what was loaded into the entities of a result, or what should have been.</summary>
+/// <summary>What a result has besides its values: what was loaded into its entities, or should have been, and lists that have an order.</summary>
 public sealed class LoadedFormatter
 {
     private readonly IReadOnlyDictionary<string, List<IncludeNode>> _includes;
+    private readonly IReadOnlySet<string> _orderedLists;
     private readonly Dictionary<IncludeNode, Func<object, object?>> _expected = [];
 
     /// <param name="includes">What the query includes.</param>
+    /// <param name="orderedLists">Where the rows have a list that the query orders.</param>
     /// <param name="root">The parameter that stands for the tickets.</param>
     /// <param name="graph">
     ///     The objects in memory when the expected result is written: the filters and orderings of an include are applied to them. Null for a
     ///     result of the database, which has them applied already.
     /// </param>
-    public LoadedFormatter(IReadOnlyDictionary<string, List<IncludeNode>> includes, ParameterExpression root, Graph? graph)
+    public LoadedFormatter(
+        IReadOnlyDictionary<string, List<IncludeNode>> includes, IReadOnlySet<string> orderedLists, ParameterExpression root, Graph? graph)
     {
         _includes = includes;
+        _orderedLists = orderedLists;
         if (graph != null)
         {
             foreach (var node in includes.Values.SelectMany(Flatten))
@@ -177,8 +133,9 @@ public sealed class LoadedFormatter
             => nodes.SelectMany(n => Flatten(n.Children).Prepend(n));
     }
 
-    public bool IsEmpty
-        => _includes.Count == 0;
+    /// <summary>Whether the query orders the list that is at this place of a row.</summary>
+    public bool IsOrdered(string path)
+        => _orderedLists.Contains(path);
 
     /// <summary>What is loaded into an entity that is at this place of a row, or "" when nothing is.</summary>
     public string Loaded(string path, object entity, Func<object, string> format)
