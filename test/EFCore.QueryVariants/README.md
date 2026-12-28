@@ -41,7 +41,8 @@ a `failures.jsonl` with every failing query are in `artifacts/query-variants`.
 processors.
 
 Without a second build, `WorksOnEF10` in a known issue is ignored, so an entry can also hide a failure that only looks like its bug. A query
-that returns a result on a model with a filter on a required reference isn't judged ("NotJudged"), since nothing says what is right.
+that uses a required reference to rows that a filter hides isn't judged ("NotJudged") when it returns a result or finds a value missing, since
+nothing says what is right. With `--before` and `--after`, EF Core 10 says it, and a new exception is newly broken.
 
 ## Read the report
 

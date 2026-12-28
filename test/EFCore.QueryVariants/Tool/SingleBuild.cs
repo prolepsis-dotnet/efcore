@@ -117,12 +117,16 @@ public static class SingleBuild
     }
 
     internal static bool IsFailure(RunLine line)
-        => line.Outcome is Outcome.Wrong or Outcome.Throws or Outcome.SqlError && !ErrorText.IsTimeout(line.Error);
+        => line.Outcome is Outcome.Wrong or Outcome.Throws or Outcome.SqlError && !ErrorText.IsTimeout(line.Error) && !IsMissingBehindFilter(line);
+
+    // Where a filter hides required rows, a value that can't be missing can be, and the exception for that isn't a bug.
+    private static bool IsMissingBehindFilter(RunLine line)
+        => line is { Outcome: Outcome.Throws, ReadsHiddenRows: true } && ErrorText.IsMissingValue(line.Error);
 
     private static string Describe(Observed observed)
         => ErrorText.IsTimeout(observed.Line.Error) ? "TooSlow"
             : observed.KnownIssue != null ? "Known"
-            : observed.Line.Outcome == Outcome.Unchecked ? "NotJudged"
+            : observed.Line.Outcome == Outcome.Unchecked || IsMissingBehindFilter(observed.Line) ? "NotJudged"
             : observed.Line.Outcome.ToString();
 
     // A wrong result has no error, so what the queries have in common is how they were made.

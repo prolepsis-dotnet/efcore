@@ -42,6 +42,17 @@ public class ComparisonTests
     public void Without_ef_core_10_a_new_failure_is_still_newly_broken(Outcome after)
         => Assert.Equal(Category.NewlyBroken, Compare(Unchecked("a"), Line(after), Line(Outcome.NotTranslated)).Category);
 
+    // A missing value where a filter hides rows. It isn't judged with one build, but here the query worked before.
+    [Fact]
+    public void New_exception_behind_a_hidden_row_is_newly_broken()
+    {
+        var failure = Line(Outcome.Throws) with { Error = "InvalidOperationException: Nullable object must have a value.", ReadsHiddenRows = true };
+
+        var compared = Compare(Unchecked("a"), failure, failure);
+
+        Assert.Equal((Category.NewlyBroken, false), (compared.Category, compared.WorksOnEF10));
+    }
+
     [Fact]
     public void Without_ef_core_10_a_changed_result_is_newly_broken()
         => Assert.Equal(Category.NewlyBroken, Compare(Unchecked("a"), Unchecked("b"), Line(Outcome.NotTranslated)).Category);

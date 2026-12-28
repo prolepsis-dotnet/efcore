@@ -23,6 +23,7 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
         var includes = Includes.Find(variant.Body);
         var orderedLists = Orderings.FindLists(variant.Body);
         var isChecked = kind != ModelKind.RequiredFiltered || !UsesHiddenAgents(variant.Body);
+        line = line with { ReadsHiddenRows = !isChecked };
 
         List<string> expectedRows = [];
         List<string>? expectedKeys = null;
@@ -83,12 +84,6 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
         catch (Exception exception)
         {
             var inner = Innermost(exception);
-            // Where a filter hides required rows, a value that can't be missing can be.
-            if (!isChecked && kind == ModelKind.RequiredFiltered && IsMissingValue(inner))
-            {
-                return line with { Outcome = Outcome.Unchecked, Result = inner.Message, Sql = sql };
-            }
-
             return line with { Outcome = Classify(inner), Error = Describe(inner), Sql = sql };
         }
     }
@@ -145,10 +140,6 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
         static IEnumerable<string> Sorted(IReadOnlyList<string> rows, int start, int end)
             => rows.Skip(start).Take(end - start).Order(StringComparer.Ordinal);
     }
-
-    private static bool IsMissingValue(Exception exception)
-        => exception.Message.StartsWith("Nullable object must have a value", StringComparison.Ordinal)
-            || exception.Message.StartsWith("Cannot read the Value property of a Nullable object", StringComparison.Ordinal);
 
     private static Outcome Classify(Exception exception)
         => exception switch

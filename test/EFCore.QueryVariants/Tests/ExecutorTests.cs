@@ -189,6 +189,30 @@ public sealed class ExecutorTests : IDisposable
                 tickets => tickets.Join(Tables.All<Agent>(), t => t.Priority, a => a.Level, (t, a) => new Row<Ticket, Agent>(t, a))
                     .Where(r => r.B.Name != "ann")).Outcome);
 
+    // Nothing in memory says whether the exception is right, but it must stay one: compared with another build, it can be new.
+    [Fact]
+    public void Missing_value_behind_a_hidden_row_is_an_exception()
+    {
+        Expression<Func<IQueryable<Ticket>, IQueryable>> query = tickets
+            => tickets.SelectMany(
+                    t => t.Comments.Where(c => c.TicketId > 500).OrderBy(c => c.Id).Take(1).Select(c => c.Length).DefaultIfEmpty(),
+                    (t, i) => new Row<Ticket, int>(t, i))
+                .Select(r => new Row<int, Agent>(r.B, r.A.Agent));
+
+        using var filtered = new TestDatabase(ModelKind.RequiredFiltered);
+        using var plain = new TestDatabase();
+
+        var line = filtered.Run(query);
+        Assert.Equal((Outcome.Throws, true), (line.Outcome, line.ReadsHiddenRows));
+        Assert.True(ErrorText.IsMissingValue(line.Error));
+        Assert.False(SingleBuild.IsFailure(line));
+
+        // Without the filter, nothing excuses it.
+        line = plain.Run(query);
+        Assert.Equal((Outcome.Throws, false), (line.Outcome, line.ReadsHiddenRows));
+        Assert.True(SingleBuild.IsFailure(line));
+    }
+
     private RunLine Run(ModelKind kind, Expression<Func<IQueryable<Ticket>, IQueryable>> query, bool dropTables = false)
     {
         var executor = CreateExecutor(kind);
