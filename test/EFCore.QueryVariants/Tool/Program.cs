@@ -17,7 +17,7 @@ const string usage =
       --count N           Variants for each model and database. Default: 1000.
       --parallel N        How many runners run at a time.
       --sqlite-only       Don't use SQL Server.
-      --list-unsupported  List the queries that no build can translate.
+      --list-unsupported  List the queries that no build can translate. With --only, they are always listed.
       --fixing N          The number of the issue that the change fixes. If it is a known issue, its queries are reported like all others.
 
     Set QUERY_VARIANTS_SQLSERVER to a connection string to run on SQL Server too.
@@ -42,6 +42,11 @@ try
     if (only != null && (options.ContainsKey("--before") || options.ContainsKey("--after")))
     {
         throw new ArgumentException($"--only can't be used with --before or --after.\n\n{usage}");
+    }
+
+    if (only != null && options.ContainsKey("--list-unsupported"))
+    {
+        throw new ArgumentException("--list-unsupported can't be used with --only, which always lists the queries that can't be translated.");
     }
 
     var (beforeSource, afterSource) = only == null ? (Get("--before"), Get("--after")) : ("", "");

@@ -129,13 +129,15 @@ public static class SingleBuild
             : observed.Line.Outcome == Outcome.Unchecked || IsMissingBehindFilter(observed.Line) ? "NotJudged"
             : observed.Line.Outcome.ToString();
 
-    // A wrong result has no error, so what the queries have in common is how they were made.
+    // A wrong result has no error, so what the queries have in common is how they were made. Many bugs have the same error, such as a null
+    // reference, and only one query of a group is shown, so for errors the operators count too.
     internal static IReadOnlyList<ObservedGroup> Group(IEnumerable<Observed> failures)
         => failures
             .GroupBy(
                 o => (o.Database, o.Line.Outcome, Cause: o.Line.Outcome == Outcome.Wrong
                     ? $"{o.Seed}: {string.Join(", ", o.Line.Mutations.Distinct().Order(StringComparer.Ordinal))}"
-                    : ErrorText.Generalize(o.Line.Error)))
+                    : ErrorText.Generalize(o.Line.Error),
+                    Operators: o.Line.Outcome == Outcome.Wrong ? "" : Operators(o.Line.CSharp)))
             .OrderByDescending(g => g.Count()).ThenBy(g => g.Min(o => o.Line.CSharp.Length))
             .Select(g => new ObservedGroup(g.Key.Database, g.Key.Outcome, g.Key.Cause, g.ToList())).ToList();
 
@@ -152,11 +154,17 @@ public static class SingleBuild
                 })
             .OrderByDescending(g => g.Items.Count).ToList();
 
-    /// <summary>The names of the operators and members in a query, without the values and the names of parameters.</summary>
+    /// <summary>The names of the operators, members and types in a query, without the values and the names of parameters.</summary>
     internal static string Signature(string csharp)
-        => string.Join(' ', Regex.Matches(csharp.Split('\n')[^1], @"\.[A-Za-z]+\b|\b(db|is|as)\b|==|!=|&&|\|\||\?\?|!|<|>").Select(m => m.Value));
+        => string.Join(
+            ' ', Regex.Matches(csharp.Split('\n')[^1], @"\.[A-Za-z]+\b|\b(db|is|as)\b|\b[A-Z][a-z]\w*|==|!=|&&|\|\||\?\?|!|<|>").Select(m => m.Value));
 
-    private static string Write(
+    // The names of the operators in a query, each one once.
+    private static string Operators(string csharp)
+        => string.Join(
+            ' ', Regex.Matches(csharp.Split('\n')[^1], @"\.(\w+)[(<]").Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
+
+    internal static string Write(
         string source, IReadOnlyList<string> seeds, int count, IReadOnlyList<Observed> observed, IReadOnlyList<ObservedGroup> groups)
     {
         var text = new StringBuilder();
@@ -215,6 +223,19 @@ public static class SingleBuild
             foreach (var (issue, number) in known)
             {
                 Line($"- {issue}: {number}");
+            }
+
+            Line();
+        }
+
+        var slow = observed.Where(o => ErrorText.IsTimeout(o.Line.Error)).ToList();
+        if (slow.Count > 0)
+        {
+            Line("## Too slow to judge");
+            Line();
+            foreach (var query in slow)
+            {
+                Line($"- {query.Database}, {query.Model}, seed {query.Seed}, id `{query.Line.Id}`");
             }
 
             Line();

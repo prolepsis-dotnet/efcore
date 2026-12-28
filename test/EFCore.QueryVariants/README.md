@@ -34,8 +34,10 @@ dotnet run --project test/EFCore.QueryVariants/Tool -- --seed all --only . --cou
 
 To look for bugs that a build already has, `--only` runs that build against the query on objects in memory, with no second build. `--seed` can
 then be a list with commas, or `all`. Every wrong result and every exception is a failure, grouped and shrunk, unless it matches a known issue.
-Queries that can't be translated are listed by their error, apart from the failures. A query that fails in memory isn't judged. The report and
-a `failures.jsonl` with every failing query are in `artifacts/query-variants`.
+Errors are in one group when their text and the operators of their queries are the same. The report shows one query of each group, so look in
+`failures.jsonl`, which has every failing query, before you call a group one bug. Queries that can't be translated are listed by their error,
+apart from the failures, and so are the ones that were too slow. A query that fails in memory isn't judged. All files are in
+`artifacts/query-variants`.
 
 `--parallel N`, or the variable `QUERY_VARIANTS_PARALLEL`, limits how many runner processes run at a time. The default is a third of the
 processors.
