@@ -324,6 +324,22 @@ public class ComparisonTests
                 worksOnEF10: true));
         Assert.Null(Find("db.Tickets.GroupBy(t => t.Channel).Select(g => new { A = g.Count(t => db.Agents.Any()) })", "SELECT COUNT(*)", "sqlite"));
 
+        // Null join keys need a null on both sides. A required column of the joined row, or of the element itself, never is one.
+        const string joined = "INNER JOIN [Parties] AS [p] ON [t].[Score] = [p].[Employees]";
+        Assert.Null(
+            Find(
+                "db.Tickets.SelectMany(t1 => db.Companies.Where(c2 => (int?)c2.Employees == (int?)t1.Contact.Employer.Employees), (t1, c) => new { A = t1, B = c })",
+                joined, "sqlserver"));
+        Assert.Null(
+            Find("db.Tickets.SelectMany(t1 => db.People.Where(p2 => (int?)p2.Age == t1.Score), (t1, p) => new { A = t1, B = p })", joined, "sqlserver"));
+        Assert.Null(
+            Find("db.Tickets.SelectMany(t1 => db.Comments.Where(c2 => c2.AuthorId == (int?)t1.Id), (t1, c) => new { A = t1, B = c })", joined, "sqlserver"));
+        Assert.Null(
+            Find("db.Tickets.SelectMany(t1 => db.Companies.Where(c2 => c2.Name == t1.Title), (t1, c) => new { A = t1, B = c })", joined, "sqlserver"));
+        Assert.Equal(
+            "https://github.com/prolepsis-dotnet/efcore/issues/77",
+            Find("db.Tickets.SelectMany(t1 => db.Devices.Where(d2 => (int?)d2.Owner.Level == t1.Score), (t1, d) => new { A = t1, B = d })", joined, "sqlserver"));
+
         string? Find(string csharp, string sql, string database, string? error = null, string model = "Plain", bool worksOnEF10 = false)
         {
             var line = Line(error == null ? Outcome.Wrong : Outcome.SqlError) with { CSharp = csharp, Sql = sql, Error = error };
