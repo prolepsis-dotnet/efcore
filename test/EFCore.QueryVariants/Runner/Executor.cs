@@ -19,6 +19,19 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
 
     public RunLine Run(Variant variant)
     {
+        var line = RunOnce(variant);
+        return line.Outcome == Outcome.Wrong ? line with { RightWithIs = FindRightWithIs(variant) } : line;
+    }
+
+    private string? FindRightWithIs(Variant variant)
+        => TypeTestRewriter.Kinds
+            .Where(
+                kinds => TypeTestRewriter.Rewrite(variant.Body, kinds) is { } other
+                    && RunOnce(variant with { Body = other }).Outcome == Outcome.Ok)
+            .Select(kinds => string.Join(", ", kinds)).FirstOrDefault();
+
+    private RunLine RunOnce(Variant variant)
+    {
         var line = new RunLine(variant.Id, variant.Mutations.ToArray(), CSharpPrinter.Print(variant.Body), Outcome.Ok);
         var includes = Includes.Find(variant.Body);
         var orderedLists = Orderings.FindLists(variant.Body);
@@ -74,15 +87,11 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
                 return line with { Outcome = Outcome.Unchecked, Result = Join(rows, isOrdered: false) };
             }
 
-            var outcome = Compare(rows, expectedRows, expectedKeys);
             return line with
             {
-                Outcome = outcome,
+                Outcome = Compare(rows, expectedRows, expectedKeys),
                 Result = Join(rows, expectedKeys != null),
-                Expected = Join(expectedRows, expectedKeys != null),
-                IsRightWithIs = outcome == Outcome.Wrong
-                    && TypeTestRewriter.Rewrite(variant.Body) is { } other
-                    && Run(variant with { Body = other }).Outcome == Outcome.Ok
+                Expected = Join(expectedRows, expectedKeys != null)
             };
         }
         catch (Exception exception)

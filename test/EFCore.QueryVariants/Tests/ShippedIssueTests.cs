@@ -24,6 +24,7 @@ public class ShippedIssueTests
         (255, tickets => tickets.Concat(Tables.All<Ticket>())),
         (257, tickets => tickets.Where(t => (t.Asset as Device) != null)),
         (401, tickets => tickets.Where(t => t.Customer.GetType() == typeof(Party))),
+        (401, tickets => tickets.Where(t => (t.Asset as Device) != null || t.Customer.GetType() == typeof(Party))),
         (406, tickets => tickets.Select(t => new Row<int, int?>(t.Id, (int?)t.Draft!.Marks[1])).Distinct().Select(r => new Row<int?, int>(r.B, r.A))),
         (407, tickets => Tables.All<Agent>().Concat(Tables.All<Agent>())),
         (408, tickets => tickets.Select(t => new Row<int, int>(t.Id, new[] { t.Priority }.Max()))),

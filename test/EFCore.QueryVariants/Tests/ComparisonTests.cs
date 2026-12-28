@@ -83,17 +83,19 @@ public class ComparisonTests
     }
 
     [Theory]
-    [InlineData("x", false, true, true)]
-    [InlineData("^a b\n0$", false, true, true)]
-    [InlineData("^a b\n1$", false, true, false)]
-    [InlineData(null, true, true, true)]
-    [InlineData(null, true, false, false)]
-    [InlineData(null, false, false, true)]
-    public void Known_issue_can_say_how_a_result_is_wrong(string? results, bool needsIs, bool isRightWithIs, bool isKnown)
+    [InlineData("x", null, "as", true)]
+    [InlineData("^a b\n0$", null, "as", true)]
+    [InlineData("^a b\n1$", null, "as", false)]
+    [InlineData(null, "as", "as", true)]
+    [InlineData(null, "as", "GetType", false)]
+    [InlineData(null, "as", "as, GetType", false)]
+    [InlineData(null, "as", null, false)]
+    [InlineData(null, null, null, true)]
+    public void Known_issue_can_say_how_a_result_is_wrong(string? results, string? needsIs, string? rightWithIs, bool isKnown)
     {
-        var line = Line(Outcome.Wrong) with { Expected = "a b", Result = results == "x" ? "x" : "0", IsRightWithIs = isRightWithIs };
+        var line = Line(Outcome.Wrong) with { Expected = "a b", Result = results == "x" ? "x" : "0", RightWithIs = rightWithIs };
 
-        var compared = Compare(line, line, line, new KnownIssue("#1", null, null, null, null) { Results = results, IsRightWithIs = needsIs });
+        var compared = Compare(line, line, line, new KnownIssue("#1", null, null, null, null) { Results = results, RightWithIs = needsIs });
 
         Assert.Equal(isKnown ? "#1" : null, compared.KnownIssue?.Issue);
     }
@@ -420,12 +422,22 @@ public class ComparisonTests
             "db.Tickets.Select(t => new { A = t.Id, B = t.Caller }).Select(r2 => new { A = r2.B.Phone, B = r2.B.Visit })", nullReference);
 
         const string asTest = "db.Tickets.Select(t => new { A = t.Asset as Device != null, B = t.Comments.Count() })";
-        Assert.EndsWith("/257", Find(asTest, "SELECT 1", "sqlite", isRightWithIs: true));
-        Assert.EndsWith("/257", Find("db.Tickets.Where(t => (Company)t.Customer == null)", "SELECT 1", "sqlite", isRightWithIs: true));
+        Assert.EndsWith("/257", Find(asTest, "SELECT 1", "sqlite", rightWithIs: "as"));
+        Assert.EndsWith("/257", Find("db.Tickets.Where(t => (Company)t.Customer == null)", "SELECT 1", "sqlite", rightWithIs: "as"));
         // Something else is wrong too, such as the count.
         Assert.Null(Find(asTest, "SELECT 1", "sqlite"));
+        // The other kind of test in the query is wrong.
+        const string bothTests = "db.Tickets.Where(t => t.Asset as Device != null && t.Asset.GetType() == typeof(Laptop))";
+        Assert.EndsWith("/257", Find(bothTests, "SELECT 1", "sqlite", rightWithIs: "as"));
+        Assert.Null(Find(bothTests, "SELECT 1", "sqlite", rightWithIs: "GetType"));
+        Assert.Null(Find(bothTests, "SELECT 1", "sqlite", rightWithIs: "as, GetType"));
+        Assert.EndsWith(
+            "/401",
+            Find(
+                bothTests.Replace("Asset.GetType() == typeof(Laptop)", "Customer.GetType() == typeof(Party)"), "SELECT 1", "sqlite",
+                rightWithIs: "as, GetType"));
         const string typeTest = "db.Tickets.Where(t => t.Customer.GetType() == typeof(Party))";
-        Assert.EndsWith("/401", Find(typeTest, "SELECT 1", "sqlite", isRightWithIs: true));
+        Assert.EndsWith("/401", Find(typeTest, "SELECT 1", "sqlite", rightWithIs: "GetType"));
         Assert.Null(Find(typeTest, "SELECT 1", "sqlite"));
         Is("402", "db.Tickets.Where(t => new int?[] { t.Score, t.OrderId }.Contains(t.AssetId))", "SqlException: Incorrect syntax near ')'.",
             "db.Tickets.Where(t => p0.Contains(t.Id))", "SqlException: Incorrect syntax near ')'.", "sqlserver", "WHERE [t].[AssetId] IN ()");
@@ -537,11 +549,11 @@ public class ComparisonTests
         // The results are the expected and the actual one, with a line break between them.
         string? Find(
             string csharp, string sql, string database, string? error = null, string model = "Plain", bool worksOnEF10 = false, string results = "a\nb",
-            bool isRightWithIs = false)
+            string? rightWithIs = null)
         {
             var line = Line(error == null ? Outcome.Wrong : Outcome.SqlError) with
             {
-                CSharp = csharp, Sql = sql, Error = error, IsRightWithIs = isRightWithIs,
+                CSharp = csharp, Sql = sql, Error = error, RightWithIs = rightWithIs,
                 Expected = error == null ? results.Split('\n')[0] : null, Result = error == null ? results.Split('\n')[1] : null
             };
             var ef10 = worksOnEF10 ? line with { Outcome = Outcome.Ok, Error = null } : line;

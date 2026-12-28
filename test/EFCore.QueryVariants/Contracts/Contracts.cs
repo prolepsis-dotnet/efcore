@@ -36,6 +36,9 @@ public record RunLine(
     /// </summary>
     public bool ReadsHiddenRows { get; init; }
 
-    /// <summary>Whether the result is wrong, but right when tests such as <c>x as T != null</c> are written with <c>is</c>.</summary>
-    public bool IsRightWithIs { get; init; }
+    /// <summary>
+    ///     Which tests for a type make the result wrong: it is right when those are written with <c>is</c>. "as" is for <c>x as T != null</c>,
+    ///     "GetType" for <c>x.GetType() == typeof(T)</c>, and "as, GetType" when it takes both.
+    /// </summary>
+    public string? RightWithIs { get; init; }
 }

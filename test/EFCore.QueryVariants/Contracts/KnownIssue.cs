@@ -20,8 +20,11 @@ public record KnownIssue(string Issue, string? Error, string? CSharp, string? Sq
     /// </summary>
     public string? Results { get; init; }
 
-    /// <summary>For a bug in a test for a type: the result must be right when the test is written with <c>is</c>.</summary>
-    public bool IsRightWithIs { get; init; }
+    /// <summary>
+    ///     For a bug in a test for a type: which kind of test it is in. The result must be right when all tests of that kind are written with
+    ///     <c>is</c>. See <see cref="RunLine.RightWithIs" />.
+    /// </summary>
+    public string? RightWithIs { get; init; }
 
     /// <summary>Whether the query works on EF Core 10. Null when that doesn't matter.</summary>
     public bool? WorksOnEF10 { get; init; }
@@ -33,7 +36,7 @@ public record KnownIssue(string Issue, string? Error, string? CSharp, string? Sq
     public bool Matches(RunLine line, string database, string model, bool? worksOnEF10)
         => (Database == null || Database == database)
             && (WorksOnEF10 == null || worksOnEF10 == null || WorksOnEF10 == worksOnEF10)
-            && (!IsRightWithIs || line.IsRightWithIs)
+            && (RightWithIs == null || RightWithIs == line.RightWithIs)
             && IsMatch(Model, model)
             && IsMatch(Results, $"{line.Expected}\n{line.Result}")
             && IsMatch(CSharp, line.CSharp)

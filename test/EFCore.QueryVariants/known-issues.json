@@ -5,7 +5,7 @@
     "CSharp": "\\bas (?:Device|Laptop|Licence|Person|Company|Card|Transfer) [!=]= null|\\((?:Device|Laptop|Licence|Person|Company|Card|Transfer)\\)\\w+(?:\\.\\w+)* [!=]= null",
     "Sql": null,
     "Database": null,
-    "IsRightWithIs": true,
+    "RightWithIs": "as",
     "WorksOnEF10": false
   },
   {
@@ -14,7 +14,16 @@
     "CSharp": "\\.(?:Customer|Payer)\\)?\\.GetType\\(\\) [!=]= typeof\\(Party\\)",
     "Sql": null,
     "Database": null,
-    "IsRightWithIs": true,
+    "RightWithIs": "GetType",
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/401",
+    "Error": "^$",
+    "CSharp": "^(?=[\\s\\S]*(?:\\bas (?:Device|Laptop|Licence|Person|Company|Card|Transfer) [!=]= null|\\((?:Device|Laptop|Licence|Person|Company|Card|Transfer)\\)\\w+(?:\\.\\w+)* [!=]= null))(?![\\s\\S]*(?<!\\.(?:Customer|Payer)\\)?)\\.GetType\\(\\))(?![\\s\\S]*\\.GetType\\(\\) [!=]= typeof\\((?!Party\\)))[\\s\\S]*\\.GetType\\(\\) [!=]= typeof\\(Party\\)",
+    "Sql": null,
+    "Database": null,
+    "RightWithIs": "as, GetType",
     "WorksOnEF10": false
   },
   {

@@ -228,7 +228,7 @@ public sealed class ExecutorTests : IDisposable
                     Expression.Call(Expression.Property(t, "Customer"), typeof(object).GetMethod(nameof(GetType))!), Expression.Constant(type, typeof(Type)))
                 : Expression.NotEqual(Expression.TypeAs(Expression.Property(t, "Asset"), type), Expression.Constant(null, type)));
 
-        Assert.Equal((Outcome.Wrong, true), (line.Outcome, line.IsRightWithIs));
+        Assert.Equal((Outcome.Wrong, useGetType ? "GetType" : "as"), (line.Outcome, line.RightWithIs));
     }
 
     [Fact]
@@ -240,7 +240,24 @@ public sealed class ExecutorTests : IDisposable
         var line = database.Run(
             tickets => tickets.Where(t => t.Channel == Channel.Web && t.Channel.Equals(Channel.Web) || (t.Asset as Device) != null && t.Id < 5));
 
-        Assert.Equal((Outcome.Wrong, false), (line.Outcome, line.IsRightWithIs));
+        Assert.Equal((Outcome.Wrong, null), (line.Outcome, line.RightWithIs));
+    }
+
+    // A bug in one kind of test must not be excused by a test of the other kind.
+    [Fact]
+    public void Kind_of_test_that_makes_a_result_wrong_is_known()
+    {
+        using var database = new TestDatabase();
+
+        // One condition is wrong, because of 257 or 401, and the other one makes no difference.
+        var cast = database.Run(tickets => tickets.Where(t => (t.Asset as Device) != null && t.Customer.GetType() == typeof(Company)));
+        var getType = database.Run(tickets => tickets.Where(t => t.Customer.GetType() == typeof(Party) && ((t.Asset as Device) != null || t.Id > 0)));
+        // Both are wrong.
+        var both = database.Run(tickets => tickets.Where(t => (t.Asset as Device) != null || t.Customer.GetType() == typeof(Party)));
+
+        Assert.Equal((Outcome.Wrong, "as"), (cast.Outcome, cast.RightWithIs));
+        Assert.Equal((Outcome.Wrong, "GetType"), (getType.Outcome, getType.RightWithIs));
+        Assert.Equal((Outcome.Wrong, "as, GetType"), (both.Outcome, both.RightWithIs));
     }
 
     private RunLine Run(ModelKind kind, Expression<Func<IQueryable<Ticket>, IQueryable>> query, bool dropTables = false)
