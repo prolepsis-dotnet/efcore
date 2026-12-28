@@ -170,7 +170,8 @@ match. Make them narrow: a wide one hides other bugs. A known issue never hides 
 - `Model` and `WorksOnEF10` make an entry narrower. Use `WorksOnEF10` whenever all queries of the bug agree on it.
 - An issue can have several entries, for example one for wrong results and one for errors.
 - Ask what the bug needs, and require that. For a wrong result, the SQL often says more than the C#.
-- Add an example to `Shipped_known_issues_match_their_bugs`, and a similar query with another bug that must not match.
+- Add an example to `Shipped_known_issues_match_their_bugs`, and a similar query with another bug that must not match. If the bug shows on SQLite
+  with the version that the tests use, add the query to `ShippedIssueTests` too, which runs it.
 - When the bug is fixed in every build that you compare, remove its entries.
 
 ## What it can't find
