@@ -15,8 +15,7 @@ public class RunnerProcessTests(BuildsFixture fixture) : IClassFixture<BuildsFix
         Assert.Equal(variants.Select(v => v.Id), lines.Select(l => l.Id));
         Assert.Equal((Outcome.Throws, "The process crashed"), (lines[7].Outcome, lines[7].Error));
         Assert.Equal(CSharpPrinter.Print(variants[7].Body), lines[7].CSharp);
-        // Some variants can't be translated, which is an outcome like any other.
-        Assert.All(lines.Where((_, i) => i != 7), l => Assert.True(l.Outcome is Outcome.Ok or Outcome.NotTranslated, l.Error));
+        Assert.Equal(Expected(20).Where((_, i) => i != 7), lines.Where((_, i) => i != 7).Select(l => l.Outcome));
     }
 
     [Fact]
@@ -34,7 +33,8 @@ public class RunnerProcessTests(BuildsFixture fixture) : IClassFixture<BuildsFix
         var lines = Assert.Single(await process.RunSlowAgainAsync([(build, request, first)]));
 
         Assert.Equal(variants.Select(v => v.Id), lines.Select(l => l.Id));
-        Assert.All(lines, l => Assert.True(l.Outcome is Outcome.Ok or Outcome.NotTranslated, l.Error));
+        Assert.Equal(Expected(20), lines.Select(l => l.Outcome));
+        Assert.All(lines, l => Assert.Null(l.Error));
     }
 
     [Fact]
@@ -58,6 +58,11 @@ public class RunnerProcessTests(BuildsFixture fixture) : IClassFixture<BuildsFix
         Assert.Null(SqlServerInstance.GetConnectionString(" "));
         Assert.Contains("14334", SqlServerInstance.GetConnectionString("Data Source=127.0.0.1,14334;User ID=sa"));
     }
+
+    // The outcome of each variant of SelectScalars on 11.0.1. Variant 17 compares a cast with null:
+    // https://github.com/prolepsis-dotnet/efcore/issues/257
+    private static IEnumerable<Outcome> Expected(int count)
+        => Enumerable.Range(0, count).Select(i => i == 17 ? Outcome.Wrong : Outcome.Ok);
 
     private Task<IReadOnlyList<RunLine>> RunAsync(params string[] options)
         => fixture.RunAsync(20, new RunnerProcess(), options);

@@ -37,7 +37,11 @@ then be a list with commas, or `all`. Every wrong result and every exception is 
 Queries that can't be translated are listed by their error, apart from the failures. A query that fails in memory isn't judged. The report and
 a `failures.jsonl` with every failing query are in `artifacts/query-variants`.
 
-`--parallel N`, or the variable `QUERY_VARIANTS_PARALLEL`, limits how many runner processes run at a time.
+`--parallel N`, or the variable `QUERY_VARIANTS_PARALLEL`, limits how many runner processes run at a time. The default is a third of the
+processors.
+
+Without a second build, `WorksOnEF10` in a known issue is ignored, so an entry can also hide a failure that only looks like its bug. A query
+that returns a result on a model with a filter on a required reference isn't judged ("NotJudged"), since nothing says what is right.
 
 ## Read the report
 
@@ -140,18 +144,12 @@ Some things differ between C# and EF Core by design:
 - Collation, column sizes and other mapping details where C# and the database disagree by design.
 - Set operations on rows that hold a collection, and two includes of one navigation with different filters. EF Core refuses both.
 
-Some fail on the build for which this was written, and would bury everything else. Generate them again when they are fixed:
+A cast to a derived type is followed only by members that the cast type itself declares. EF Core reads the others without looking at the
+type, which is documented for columns that types share.
 
-- A cast or `as` to a derived type doesn't look at the type of the entity: `x as Dog != null` is true for every `x`, and a member that `Dog`
-  declares is read for every `Dog` when the cast is to a subclass. So casts are never compared with null, and only members that the cast type
-  itself declares are read through one.
-- In a TPT hierarchy, `x.Reference.GetType() == typeof(Root)` finds nothing when `Root` isn't abstract.
-- `Union` and the other set operations fail on entities with an owned type in a JSON column, so they aren't generated for agents.
-- A set operation on the result of another one fails on entities with complex values, so there is only one per query for those.
-- `Concat` of entities that have an owned reference and collection loses rows that are on both sides. So entities with an owned or included
-  collection aren't concatenated.
-- An array that is written in the query and reads through a reference gives invalid SQL with `Any`, `All`, `Count` and others, as does `Max`
-  of one value on SQLite. So those arrays have two or more items, from columns of the element itself, variables and constants.
+Shapes that hit a bug are generated anyway, and `known-issues.json` covers them. Don't leave a shape out because it fails: add an entry, so
+that the queries of that shape that work are still checked. One shape is left out in part: tickets have no owned types in JSON columns (agents
+do), because no set operation on tickets would work then (https://redirect.github.com/dotnet/efcore/issues/33378).
 
 ## Add a known issue
 
@@ -162,6 +160,7 @@ match. Make them narrow: a wide one hides other bugs. A known issue never hides 
 - For a bug that gives a wrong result, use the error `^$`, so that the entry doesn't match queries that throw.
 - `Model` and `WorksOnEF10` make an entry narrower. Use `WorksOnEF10` whenever all queries of the bug agree on it.
 - An issue can have several entries, for example one for wrong results and one for errors.
+- Ask what the bug needs, and require that. For a wrong result, the SQL often says more than the C#.
 - Add an example to `Shipped_known_issues_match_their_bugs`, and a similar query with another bug that must not match.
 - When the bug is fixed in every build that you compare, remove its entries.
 

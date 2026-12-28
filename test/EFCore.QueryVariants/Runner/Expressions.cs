@@ -91,18 +91,6 @@ public class Expressions(Random random)
         return instance is ParameterExpression;
     }
 
-    /// <summary>
-    ///     A column of the element itself, or a variable. An array in a query can't hold what is read through a reference, or a value of an
-    ///     element of a JSON collection: EF Core writes invalid SQL for most operators on it.
-    /// </summary>
-    private Expression OwnNumber(Expression root)
-    {
-        var values = HelpDesk.IsEntity(root.Type) || typeof(IRow).IsAssignableFrom(root.Type)
-            ? Scalars(root).Where(s => (s.Type == typeof(int) || s.Type == typeof(int?)) && IsOwn(s)).ToList()
-            : [];
-        return values.Count > 0 ? ToInt(WriteCasts(Pick(values))) : Variable(random.Next(4), typeof(int));
-    }
-
     public static IEnumerable<Expression> Scalars(Expression root)
         => IsScalar(root.Type) ? [root] : RowValues(root).Concat(
             References(root, isOptional: false, depth: 2).SelectMany(
@@ -225,16 +213,16 @@ public class Expressions(Random random)
         var collection = Collection(root);
         return random.Next(collection == null ? 3 : 6) switch
         {
-            2 when depth > 0 => Expression.Condition(Bool(root, depth - 1), SimpleInt(), Expression.Constant(random.Next(3))),
+            2 when depth > 0 => Expression.Condition(Bool(root, depth - 1), SimpleNumber(root), Expression.Constant(random.Next(3))),
             3 => Call("Count", [Element(collection!)], collection!),
             4 when HasNumbers(collection!) => Call("Sum", collection!, x => ToInt(Scalar(x, typeof(int), typeof(int?)))),
             5 when depth > 0 => Call("Count", collection!, x => Bool(x, depth - 1)),
-            _ => SimpleInt()
+            _ => SimpleNumber(root)
         };
-
-        Expression SimpleInt()
-            => ToInt(Scalar(root, typeof(int), typeof(int?)));
     }
+
+    private Expression SimpleNumber(Expression root)
+        => ToInt(Scalar(root, typeof(int), typeof(int?)));
 
     public Expression NullableInt(Expression root)
         => OneIn(6) ? Subquery(root, typeof(int?))
@@ -275,8 +263,7 @@ public class Expressions(Random random)
         var collection = Collection(root);
         switch (random.Next(13))
         {
-            case 3 when References(root, isOptional: false, depth: 2).Where(r => r.IsOptional && r.Path is not UnaryExpression)
-                .Select(r => r.Path).ToList() is [_, ..] optional:
+            case 3 when References(root, isOptional: false, depth: 2).Where(r => r.IsOptional).Select(r => r.Path).ToList() is [_, ..] optional:
                 var reference = WriteCasts(Pick<Expression>(optional));
                 return Expression.MakeBinary(
                     Pick(ExpressionType.Equal, ExpressionType.NotEqual), reference, Expression.Constant(null, reference.Type));
@@ -333,8 +320,7 @@ public class Expressions(Random random)
         {
             // On an entity that is missing, C# would fail.
             case 0 when !isOptional && !path.Type.IsAbstract:
-                // In a TPT hierarchy, EF Core doesn't find the entities whose exact type is the root.
-                var exact = Pick<Type>([.. HelpDesk.GetDerivedTypes(path.Type), .. path.Type == typeof(Party) ? [] : new[] { path.Type }]);
+                var exact = Pick<Type>([.. HelpDesk.GetDerivedTypes(path.Type), path.Type]);
                 return Expression.MakeBinary(
                     Pick(ExpressionType.Equal, ExpressionType.NotEqual),
                     Expression.Call(path, typeof(object).GetMethod(nameof(GetType))!),
@@ -855,9 +841,8 @@ public class Expressions(Random random)
         }
 
         var type = OneIn(3) ? typeof(int?) : typeof(int);
-        // Two or more: on SQLite, Max of one value is the aggregate function, which fails.
-        var items = Enumerable.Range(0, 2 + random.Next(2)).Select(
-            i => (Expression)(i > 0 && OneIn(2) ? Constant(typeof(int)) : OneIn(4) ? Variable(random.Next(4), typeof(int)) : OwnNumber(root)));
+        var items = Enumerable.Range(0, 1 + random.Next(3)).Select(
+            i => (Expression)(i > 0 && OneIn(2) ? Constant(typeof(int)) : OneIn(4) ? Variable(random.Next(4), typeof(int)) : SimpleNumber(root)));
         return Expression.NewArrayInit(type, items.Select(i => type == typeof(int) ? i : MakeNullable(i)));
     }
 
@@ -877,7 +862,7 @@ public class Expressions(Random random)
         }
 
         var item = Parameter(Element(list));
-        var value = list is NewArrayExpression ? OwnNumber(root) : Scalar(root, typeof(int), typeof(int?));
+        var value = Scalar(root, typeof(int), typeof(int?));
         var type = Nullable.GetUnderlyingType(item.Type) != null || Nullable.GetUnderlyingType(value.Type) != null;
         var (left, right) = type ? (MakeNullable(item), MakeNullable(value)) : ((Expression)item, value);
         // Values that can be null are only compared with == and !=.
@@ -907,7 +892,7 @@ public class Expressions(Random random)
         {
             case 0:
                 var isNullable = element != typeof(int);
-                var value = list is NewArrayExpression ? OwnNumber(root) : ToInt(Scalar(root, typeof(int), typeof(int?)));
+                var value = SimpleNumber(root);
                 var condition = Expression.Equal(item, isNullable ? MakeNullable(value) : value);
                 return Call("Count", [element], list, Expression.Lambda(condition, item));
             default:

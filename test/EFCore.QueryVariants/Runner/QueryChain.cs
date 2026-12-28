@@ -360,28 +360,8 @@ public class QueryChain
                     .GroupBy(n => n).All(g => g.Count() == 1);
         }
 
-        // A collection that is part of a row can't be compared. And a set operation on entities with owned values in JSON fails in EF Core,
-        // as does one on the result of another with complex values. Concat loses rows that are on both sides when a collection is loaded with
-        // them, so entities with an owned or included collection are not concatenated.
-        return !step.IsSetOperation
-            || !HasCollection(type)
-            && !HasOwnedJson(type)
-            && (!HasEntities(type) || !steps.Take(index).Any(s => s.IsSetOperation))
-            && (step.Method != "Concat" || !HasOwnedCollection(type) && !steps.Take(index).Any(s => s.IsInclude));
-
-        static bool HasEntities(Type type)
-            => typeof(IRow).IsAssignableFrom(type) ? type.GetGenericArguments().Any(HasEntities) : HelpDesk.HasMembers(type);
-
-        static bool HasOwnedCollection(Type type)
-            => typeof(IRow).IsAssignableFrom(type)
-                ? type.GetGenericArguments().Any(HasOwnedCollection)
-                : HelpDesk.IsEntity(type)
-                && type.GetProperties().Any(p => Expressions.IsCollection(p.PropertyType) && p.PropertyType.GetGenericArguments().Any(HelpDesk.IsOwned));
-
-        static bool HasOwnedJson(Type type)
-            => typeof(IRow).IsAssignableFrom(type)
-                ? type.GetGenericArguments().Any(HasOwnedJson)
-                : HelpDesk.IsEntity(type) && type.GetProperties().Any(p => p.PropertyType == typeof(Meta));
+        // A collection that is part of a row can't be compared.
+        return !step.IsSetOperation || !HasCollection(type);
     }
 
     /// <summary>
