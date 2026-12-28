@@ -340,6 +340,67 @@ public class ComparisonTests
             "https://github.com/prolepsis-dotnet/efcore/issues/77",
             Find("db.Tickets.SelectMany(t1 => db.Devices.Where(d2 => (int?)d2.Owner.Level == t1.Score), (t1, d) => new { A = t1, B = d })", joined, "sqlserver"));
 
+        // The bugs that the newer ingredients found: for each, a query that shows it, and one that is close but fails for another reason.
+        Is("203", "db.Tickets.Select(t => new { A = t, B = 1 }).Distinct().Select(r => (int?)r.A.Contact.Employer.Id).Select(x => new { A = x })",
+            null, "db.Tickets.Select(t => new { A = t, B = t.Comments.Select(c => c.Length).Distinct().Count() }).Select(r => (int?)r.A.Order.Total)", null,
+            sql: "SELECT DISTINCT");
+        Is("203", "db.Tickets.Select(t => new { A = t, B = 1 }).Where(r => p0.Contains(r.B)).Distinct().Select(r => r.A.Caller.Phone)",
+            "NullReferenceException: Object reference not set to an instance of an object.",
+            "db.Tickets.Select(t => t.Comments.Distinct()).Select(r => r.A.Caller.Phone)", null);
+        Is("257", "db.Tickets.Where(t => t.Asset as Device != null)", null, "db.Tickets.Where(t => (t.Asset as Licence).Vendor != null)", null);
+        Is("257", "db.Tickets.Select(t => new { A = (Company)t.Customer == null })", null, "db.Tickets.Where(t => ((Company)t.Customer).Name == \"a\")", null);
+        Is("401", "db.Tickets.Where(t => t.Customer.GetType() == typeof(Party))", null, "db.Parties.Where(a => a.GetType() == typeof(Party))", null);
+        Is("402", "db.Tickets.Where(t => new int?[] { t.Score, t.OrderId }.Contains(t.AssetId))", "SqlException: Incorrect syntax near ')'.",
+            "db.Tickets.Where(t => p0.Contains(t.Id))", "SqlException: Incorrect syntax near ')'.", "sqlserver", "WHERE [t].[AssetId] IN ()");
+        Is("187", "var p0 = Enumerable.Range(0, 2500);\ndb.Tickets.Join(p0, t => t.Id, i => i, (t, i) => new { A = t, B = i })",
+            "SqlException: Invalid column name '_ord'.", "db.Tickets.Join(db.Orders, t => t.Id, o => o.Id, (t, o) => new { A = t, B = o })",
+            "SqlException: Invalid column name '_ord'.", "sqlserver");
+        Is("403", "db.Tickets.Select(t => new { A = t.Customer.GetType() == typeof(Company) })",
+            "InvalidOperationException: The client projection contains a reference to a constant expression of 'System.RuntimeType'.",
+            "db.Tickets.Select(t => new { A = t.Id })",
+            "InvalidOperationException: The client projection contains a reference to a constant expression of 'System.RuntimeType'.");
+        const string key = "InvalidOperationException: The grouping key '[x]' is of type 'RelationalStructuralTypeShaperExpression' which is not valid key.";
+        Is("404", "db.Tickets.Select(t => t.Address).Distinct().GroupBy(a => a)", key, "db.Tickets.GroupBy(t => t.Address)", key);
+        const string tracked = "InvalidOperationException: A tracking query is attempting to project an owned entity without a corresponding owner.";
+        Is("405", "db.Tickets.Select(t => t.Caller).Distinct().Select(c => c.Rank)", tracked, "db.Tickets.Select(t => t.Caller.Rank)", tracked);
+        const string nullData = "SqlNullValueException: Data is Null. This method or property cannot be called on Null values.";
+        Is("406", "db.Tickets.GroupBy(t => (int?)t.Draft.Marks[0])", nullData, "db.Tickets.GroupBy(t => t.Score)", nullData);
+        const string max = "SqliteException: SQLite Error 1: 'misuse of aggregate function max()'.";
+        Is("408", "db.Tickets.Where(t => new int[] { t.Priority }.Max() > 0)", max, "db.Tickets.Where(t => new int[] { t.Priority, 1 }.Max() > 0)", max);
+        const string unbound = "SqliteException: SQLite Error 1: 'no such column: c0.Employees'.";
+        Is("409", "db.Tickets.Where(t => new int[] { (int?)t.Customer.Employer.Employees ?? -1 }.Any())", unbound,
+            "db.Tickets.Where(t => new int[] { (int?)t.Customer.Employer.Employees ?? -1 }.Contains(1))", unbound, worksOnEF10: true);
+        const string missing = "KeyNotFoundException: The given key 'Inner' was not present in the dictionary.";
+        Is("410", "db.Tickets.GroupBy(t => 1).Select(g => new { A = g.Count(t => db.Companies.Any(c => (int?)c.Employees == (int?)t.Agent.Meta.Version)) })",
+            missing, "db.Tickets.GroupBy(t => 1).Select(g => new { A = g.Count(t => db.Companies.Any(c => c.Id == t.Id)) })", missing);
+        const string unreachable = "UnreachableException: Unexpected complex property binding in set operation over structural types.";
+        Is("411", "db.Tickets.Union(db.Tickets).Union(db.Tickets)", unreachable, "db.Tickets.Distinct()", unreachable);
+        Is("180", "db.Tickets.Intersect(db.Tickets).Select(t => t.Billing)", null, "db.Tickets.Select(t => t.Billing)", null);
+        Is("255", "db.Tickets.Concat(db.Tickets)", null, "db.Companies.Concat(db.Companies)", null,
+            sql: "SELECT 1\nUNION ALL\nSELECT 2\nLEFT JOIN [Tickets_Notes] AS [t0] ON [u].[Id] = [t0].[TicketId]");
+        Is("407", "db.Tickets.Join(db.Agents, t => t.AgentId, a => a.Id, (t, a) => new { A = t, B = a }).Except(db.Tickets.Join(db.Agents, t => t.AgentId, a => a.Id, (t, a) => new { A = t, B = a }))",
+            "NullReferenceException: Object reference not set to an instance of an object.", "db.Tickets.Union(db.Tickets)",
+            "NullReferenceException: Object reference not set to an instance of an object.");
+        Is("255", "db.Tickets.Concat(db.Tickets).AsSplitQuery()", null, "db.Companies.Concat(db.Companies).AsSplitQuery()", null,
+            sql: "SELECT 1\nUNION ALL\nSELECT 2\nLEFT JOIN [Tickets] AS [t1] ON [u].[Id] = [t1].[Id]\nThis LINQ query is being executed in split-query mode");
+        const string words = "NullReferenceException: Object reference not set to an instance of an object.";
+        Is("39294", "db.Tickets.Select(t => new { A = t.Profile.Words.ToList() })", words,
+            "db.Tickets.Select(t => new { A = t.Words.ToList() })", words, "sqlserver");
+        const string cast = "InvalidCastException: Unable to cast object of type 'Microsoft.EntityFrameworkCore.Query.JsonQueryExpression' to type 'Microsoft.EntityFrameworkCore.Query.SqlExpressions.SqlExpression'.";
+        Is("33378", "db.Tickets.Select(t => new { A = t.Draft }).Intersect(db.Tickets.Select(t => new { A = t.Draft }))", cast,
+            "db.Tickets.Select(t => new { A = t.Draft })", cast);
+        const string column = "SqliteException: SQLite Error 1: 'no such column: b.Kind'.";
+        Is("39801", "db.Tickets.GroupBy(t => t.Channel).OrderBy(g => g.Key).Skip(1).Skip(0).Select(g => new { A = g.Key })", column,
+            "db.Tickets.GroupBy(t => t.Channel).OrderBy(g => g.Key).Skip(1).Select(g => new { A = g.Key })", column);
+
+        void Is(
+            string number, string csharp, string? error, string other, string? otherError, string database = "sqlite", string sql = "SELECT 1",
+            bool worksOnEF10 = false)
+        {
+            Assert.Equal(number, Find(csharp, sql, database, error, worksOnEF10: worksOnEF10)?.Split('/')[^1]);
+            Assert.Null(Find(other, database == "sqlserver" && number == "402" ? "SELECT 1" : sql, database, otherError, worksOnEF10: worksOnEF10));
+        }
+
         string? Find(string csharp, string sql, string database, string? error = null, string model = "Plain", bool worksOnEF10 = false)
         {
             var line = Line(error == null ? Outcome.Wrong : Outcome.SqlError) with { CSharp = csharp, Sql = sql, Error = error };

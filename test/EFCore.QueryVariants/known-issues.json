@@ -107,5 +107,156 @@
     "Sql": null,
     "Database": "sqlite",
     "WorksOnEF10": true
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/257",
+    "Error": "^$",
+    "CSharp": "\\bas (?:Device|Laptop|Licence|Person|Company|Card|Transfer) [!=]= null|\\((?:Device|Laptop|Licence|Person|Company|Card|Transfer)\\)\\w+(?:\\.\\w+)* [!=]= null",
+    "Sql": null,
+    "Database": null,
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/401",
+    "Error": "^$",
+    "CSharp": "\\.(?:Customer|Payer)\\)?\\.GetType\\(\\) [!=]= typeof\\(Party\\)",
+    "Sql": null,
+    "Database": null,
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/402",
+    "Error": "Incorrect syntax near '\\)'",
+    "CSharp": "new (?:int|string)\\??\\[\\] \\{",
+    "Sql": "IN \\(\\)",
+    "Database": "sqlserver",
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/187",
+    "Error": "Invalid column name '_ord",
+    "CSharp": "Enumerable\\.Range\\(0, 2500\\)|, 2498, 2499 \\}",
+    "Sql": null,
+    "Database": "sqlserver",
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/403",
+    "Error": "constant expression of 'System\\.RuntimeType'",
+    "CSharp": "\\.GetType\\(\\) [!=]= typeof\\(",
+    "Sql": null,
+    "Database": null,
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/404",
+    "Error": "RelationalStructuralTypeShaperExpression.*is not valid key",
+    "CSharp": "\\.Distinct\\(\\)[\\s\\S]*\\.GroupBy\\(|\\.(?:Profile|Draft)\\b[\\s\\S]*\\.GroupBy\\(|\\.GroupBy\\([\\s\\S]*\\.(?:Profile|Draft)\\b",
+    "Sql": null,
+    "Database": null,
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/405",
+    "Error": "tracking query is attempting to project an owned entity without a corresponding owner",
+    "CSharp": "\\.Distinct\\(\\)",
+    "Sql": null,
+    "Database": null,
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/406",
+    "Error": "The data is NULL at ordinal|Data is Null\\. This method or property cannot be called on Null values",
+    "CSharp": "\\.GroupBy\\(.*\\bDraft\\.Marks\\[",
+    "Sql": null,
+    "Database": null,
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/408",
+    "Error": "misuse of aggregate function (?:max|min)\\(\\)|^$",
+    "CSharp": "new (?:int\\??)?\\[\\] \\{ [^{},]+ \\}\\)?\\.(?:Max|Min)\\(\\)",
+    "Sql": null,
+    "Database": "sqlite",
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/409",
+    "Error": "no such column: \\w+\\.\\w+|could not be bound|Invalid column name",
+    "CSharp": "new (?:int\\??)?\\[\\] \\{[^{}]*\\b\\w+\\.\\w+[^{}]*\\}\\)?\\.(?:Any|All|Count|Max|Min|Sum)\\(",
+    "Sql": null,
+    "Database": null,
+    "WorksOnEF10": true
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/410",
+    "Error": "The given key '(?:EmptyProjectionMember|(?:Outer|Inner)(?:\\.(?:Outer|Inner))*)' was not present|Unable to bind 'navigation\\.\\w+' to an entity projection of",
+    "CSharp": "^(?=[\\s\\S]*\\.GroupBy\\()(?=[\\s\\S]*(?<=[ (])db\\.\\w+\\.)(?=[\\s\\S]*\\.(?:Caller|Meta|Stamp|Visit|Alerts|Notes|Terms|Offices|Main|Tags)\\b)",
+    "Sql": null,
+    "Database": null
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/411",
+    "Error": "Unexpected complex property binding in set operation over structural types",
+    "CSharp": "\\.(?:Union|Concat|Except|Intersect)\\(",
+    "Sql": null,
+    "Database": null,
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/180",
+    "Error": "^$",
+    "CSharp": "\\.(?:Union|Concat|Except|Intersect)\\(.*\\.Select\\(\\w+ => .*\\.(?:Billing|Draft|Home|Place|Limit|Geo)\\b",
+    "Sql": null,
+    "Database": null,
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://redirect.github.com/dotnet/efcore/pull/39294",
+    "Error": "Object reference not set",
+    "CSharp": "\\.(?:Profile|Draft)\\.Words\\.ToList\\(\\)",
+    "Sql": null,
+    "Database": "sqlserver",
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://redirect.github.com/dotnet/efcore/issues/33378",
+    "Error": "Unable to cast object of type '[\\w.]*JsonQueryExpression' to type '[\\w.]*SqlExpression'",
+    "CSharp": "\\.(?:Union|Concat|Except|Intersect)\\(",
+    "Sql": null,
+    "Database": null,
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://redirect.github.com/dotnet/efcore/issues/39801",
+    "Error": "no such column: \\w+\\.|could not be bound",
+    "CSharp": "\\.GroupBy\\(.*\\.(?:Skip|Take)\\(\\w+\\)\\.(?:Skip|Take)\\(\\w+\\)\\.Select\\(",
+    "Sql": null,
+    "Database": null,
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/255",
+    "Error": "^$",
+    "CSharp": "\\.Concat\\(db\\.Tickets\\b",
+    "Sql": "UNION ALL[\\s\\S]*\\nLEFT JOIN [\\[\"]Tickets_Notes[\\]\"]",
+    "Database": null,
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/407",
+    "Error": "Object reference not set",
+    "CSharp": "^(?=[\\s\\S]*\\.(?:Union|Concat|Except|Intersect)\\()(?=[\\s\\S]*(?:db\\.Agents\\b|[=>] \\w+(?:\\.[AB])*\\.(?:Agent|Author|Owner)\\b))",
+    "Sql": null,
+    "Database": null,
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/255",
+    "Error": "^$",
+    "CSharp": "\\.Concat\\(db\\.Tickets\\b",
+    "Sql": "UNION ALL[\\s\\S]*\\nLEFT JOIN [\\[\"]Tickets[\\]\"] AS [\\s\\S]*executed in split-query mode",
+    "Database": null,
+    "WorksOnEF10": false
   }
 ]
