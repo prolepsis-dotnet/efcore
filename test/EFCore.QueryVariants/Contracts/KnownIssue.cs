@@ -20,6 +20,15 @@ public record KnownIssue(string Issue, string? Error, string? CSharp, string? Sq
     /// </summary>
     public string? Results { get; init; }
 
+    /// <summary>What the bug changes in a row of a wrong result. The rest of the result must be right.</summary>
+    public Difference? Difference { get; init; }
+
+    /// <summary>
+    ///     For a bug that gives fewer rows when an entity of this type is there more than once, or mixes the lists of those rows. The rest of
+    ///     the result must be right.
+    /// </summary>
+    public string? MergedRows { get; init; }
+
     /// <summary>
     ///     For a bug in a test for a type: which kind of test it is in. The result must be right when all tests of that kind are written with
     ///     <c>is</c>. See <see cref="RunLine.RightWithIs" />.
@@ -41,8 +50,13 @@ public record KnownIssue(string Issue, string? Error, string? CSharp, string? Sq
             && IsMatch(Results, $"{line.Expected}\n{line.Result}")
             && IsMatch(CSharp, line.CSharp)
             && IsMatch(Error, line.Error)
-            && IsMatch(Sql, line.Sql);
+            && IsMatch(Sql, line.Sql)
+            && (Difference == null || ResultRows.DifferOnlyIn(line.Expected, line.Result, Difference))
+            && (MergedRows == null || ResultRows.AreMerged(line.Expected, line.Result, MergedRows));
 
     private static bool IsMatch(string? pattern, string? text)
         => pattern == null || Regex.IsMatch(text ?? "", pattern);
 }
+
+/// <summary>A part of a row that is wrong: regular expressions for the expected part, and for what is there instead.</summary>
+public record Difference(string Expected, string Actual);

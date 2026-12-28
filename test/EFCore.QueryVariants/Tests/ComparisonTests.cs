@@ -100,6 +100,21 @@ public class ComparisonTests
         Assert.Equal(isKnown ? "#1" : null, compared.KnownIssue?.Issue);
     }
 
+    [Theory]
+    [InlineData("{1, 2} {1, 2}", "{1, 2}", true, false)]
+    [InlineData("{1, 2} {3, 2}", "{1, 0} {3, 2}", false, true)]
+    [InlineData("{1, 2} {3, 2}", "{1, 5} {3, 2}", false, false)]
+    // The result can't be judged in memory.
+    [InlineData(null, "{1, 0}", false, false)]
+    public void Known_issue_can_say_what_is_wrong_in_the_rows(string? expected, string result, bool isMerged, bool isDifferent)
+    {
+        var line = Line(Outcome.Wrong) with { Expected = expected, Result = result };
+        var issue = new KnownIssue("#1", null, null, null, null);
+
+        Assert.Equal(isMerged, issue with { MergedRows = "Ticket" } is var merged && merged.Matches(line, "sqlite", "Plain", null));
+        Assert.Equal(isDifferent, issue with { Difference = new(@"\d+", "0") } is var different && different.Matches(line, "sqlite", "Plain", null));
+    }
+
     [Fact]
     public void Known_issue_never_hides_a_newly_broken_query()
         => Assert.Equal(

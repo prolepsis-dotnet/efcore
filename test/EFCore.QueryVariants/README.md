@@ -163,10 +163,14 @@ match. Make them narrow: a wide one hides other bugs. A known issue never hides 
 
 - A null matches anything.
 - For a bug that gives a wrong result, use the error `^$`, so that the entry doesn't match queries that throw. Every other wrong result of a
-  query with that shape is hidden too, so say how the result is wrong if you can. `Results` is a regular expression for the expected result, a
-  line break, and the actual result.
-- `RightWithIs` is for bugs in tests for a type: `as` for `x as T != null`, and `GetType` for `x.GetType() == typeof(T)`. The tool runs a wrong
-  query again with `is` instead, and the entry matches only if that is right. `as, GetType` is for a query that needs both.
+  query with that shape is hidden too, so say how the result is wrong if you can, with one of these:
+  - `Difference` has a regular expression for a part of a row (`Expected`) and one for what the bug makes of it (`Actual`). Everything else must
+    be right, except for the order of the rows.
+  - `MergedRows` names an entity. It is for a bug that gives fewer rows when that entity is there more than once, or mixes the lists of those
+    rows. No entity may be missing altogether, and the rows of the others must be right.
+  - `RightWithIs` is for bugs in tests for a type: `as` for `x as T != null`, and `GetType` for `x.GetType() == typeof(T)`. The tool runs a wrong
+    query again with `is` instead, and the entry matches only if that is right. `as, GetType` is for a query that needs both.
+  - `Results` is for the rest: a regular expression for the expected result, a line break, and the actual result.
 - `Model` and `WorksOnEF10` make an entry narrower. Use `WorksOnEF10` whenever all queries of the bug agree on it.
 - An issue can have several entries, for example one for wrong results and one for errors.
 - Ask what the bug needs, and require that. For a wrong result, the SQL often says more than the C#.
