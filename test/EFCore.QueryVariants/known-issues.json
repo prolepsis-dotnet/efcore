@@ -1,5 +1,32 @@
 [
   {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/257",
+    "Error": "^$",
+    "CSharp": "\\bas (?:Device|Laptop|Licence|Person|Company|Card|Transfer) [!=]= null|\\((?:Device|Laptop|Licence|Person|Company|Card|Transfer)\\)\\w+(?:\\.\\w+)* [!=]= null",
+    "Sql": null,
+    "Database": null,
+    "RightWithIs": "as",
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/401",
+    "Error": "^$",
+    "CSharp": "\\.(?:Customer|Payer)\\)?\\.GetType\\(\\) [!=]= typeof\\(Party\\)",
+    "Sql": null,
+    "Database": null,
+    "RightWithIs": "GetType",
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/401",
+    "Error": "^$",
+    "CSharp": "^(?=[\\s\\S]*(?:\\bas (?:Device|Laptop|Licence|Person|Company|Card|Transfer) [!=]= null|\\((?:Device|Laptop|Licence|Person|Company|Card|Transfer)\\)\\w+(?:\\.\\w+)* [!=]= null))(?![\\s\\S]*(?<!\\.(?:Customer|Payer)\\)?)\\.GetType\\(\\))(?![\\s\\S]*\\.GetType\\(\\) [!=]= typeof\\((?!Party\\)))[\\s\\S]*\\.GetType\\(\\) [!=]= typeof\\(Party\\)",
+    "Sql": null,
+    "Database": null,
+    "RightWithIs": "as, GetType",
+    "WorksOnEF10": false
+  },
+  {
     "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/74",
     "Error": "Operand data type NULL is invalid for (count|min|max|sum|avg) operator",
     "CSharp": null,
@@ -9,7 +36,7 @@
   {
     "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/77",
     "Error": "^$",
-    "CSharp": "\\.SelectMany\\((\\w+) => db\\.\\w+\\.Where\\(\\w+ => ([^{}]*&& )?\\(*(\\(\\w+\\?\\)[\\w.()?]+|\\w+(\\.\\w+)*\\.(Score|Title|OrderId|Discount|RegionId|AuthorId|Name)) == (\\(\\w+\\?\\)[\\w.()?]+|\\w+(\\.\\w+)*\\.(Score|Title|OrderId|Discount|RegionId|AuthorId|Name))",
+    "CSharp": "\\.SelectMany\\(\\w+ => db\\.(?!(?:Lines|Skills|Regions|Labels)\\b)\\w+\\.Where\\(\\w+ => (?:[^{}]*&& )?\\(*(?:\\w+(?: as \\w+\\)+)?(?:\\.\\w+(?: as \\w+)?\\)*)*\\.(?:Score|Title|OrderId|Discount|RegionId|AuthorId|Serial|Label|Nickname|Note|Lon|Street|Phone|Purpose|Expires|Fee|Reference|PayerId|AssetId|LoanerId|ContactId|EmployerId|OwnerId|VendorId|Text|Reason|Source|Extra|(?<=(?:Profile|Draft)\\.)Level)|(?:\\(\\w+\\?\\))?\\(*(?:\\((?:Device|Laptop|Licence|Person|Company|Card|Transfer)\\)\\w+(?:\\.\\w+(?: as \\w+)?\\)*)*|\\w+ as \\w+\\)+(?:\\.\\w+(?: as \\w+)?\\)*)*|\\w+(?:\\.\\w+(?: as \\w+)?\\)*)*(?:\\.(?:Order|Asset|Loaner|Contact|Billing|Caller|Draft|Geo|Visit|Region|Author|Owner|Vendor|Employer|Home|Place|Terms|Limit|Payer|Origin|Meta|Main)| as \\w+)\\)*(?:\\.\\w+(?: as \\w+)?\\)*)*)\\.\\w+|(?<=(?: B = [\\w.]*\\.(?:Order|Asset|Loaner|Contact|Billing|Caller|Draft|Geo|Visit|Region|Author|Owner|Vendor|Employer|Home|Place|Terms|Limit|Payer|Origin|Meta|Main) \\}|DefaultIfEmpty\\(\\), |LeftJoin\\()[^\\n]*)(?:\\(\\w+\\?\\))?\\w+(?:\\.A)*\\.B\\.\\w+)(?=\\)| &&| \\|\\|| ==) == \\(*(?:\\w+(?: as \\w+\\)+)?(?:\\.\\w+(?: as \\w+)?\\)*)*\\.(?:Score|Title|OrderId|Discount|RegionId|AuthorId|Serial|Label|Nickname|Note|Lon|Street|Phone|Purpose|Expires|Fee|Reference|PayerId|AssetId|LoanerId|ContactId|EmployerId|OwnerId|VendorId|Text|Reason|Source|Extra|(?<=(?:Profile|Draft)\\.)Level)|(?:\\(\\w+\\?\\))?\\(*(?:\\((?:Device|Laptop|Licence|Person|Company|Card|Transfer)\\)\\w+(?:\\.\\w+(?: as \\w+)?\\)*)*|\\w+ as \\w+\\)+(?:\\.\\w+(?: as \\w+)?\\)*)*|\\w+(?:\\.\\w+(?: as \\w+)?\\)*)*(?:\\.(?:Order|Asset|Loaner|Contact|Billing|Caller|Draft|Geo|Visit|Region|Author|Owner|Vendor|Employer|Home|Place|Terms|Limit|Payer|Origin|Meta|Main)| as \\w+)\\)*(?:\\.\\w+(?: as \\w+)?\\)*)*)\\.\\w+|(?<=(?: B = [\\w.]*\\.(?:Order|Asset|Loaner|Contact|Billing|Caller|Draft|Geo|Visit|Region|Author|Owner|Vendor|Employer|Home|Place|Terms|Limit|Payer|Origin|Meta|Main) \\}|DefaultIfEmpty\\(\\), |LeftJoin\\()[^\\n]*)(?:\\(\\w+\\?\\))?\\w+(?:\\.A)*\\.B\\.\\w+)(?=\\)| &&| \\|\\|| ==)",
     "Sql": "JOIN [^\\n]* ON (?![^\\n]* IS NULL)|\\n\\s*\\) AS \\S+ ON (?![^\\n]* IS NULL)",
     "Database": null,
     "WorksOnEF10": false
@@ -44,9 +71,33 @@
     "Database": "sqlserver"
   },
   {
-    "Issue": "https://redirect.github.com/dotnet/efcore/issues/24263",
-    "Error": "^$|Value cannot be null|could not be translated",
-    "CSharp": "\\.Distinct\\(\\).*\\.Select\\((\\w+) => .*\\b\\1(\\.[AB])+\\.(Order|Agent|Author|Region|Ticket|Comments|Lines|Skills)\\b",
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/203",
+    "Error": "^$",
+    "CSharp": "\\}\\)(?:\\.(?:Where|OrderBy|OrderByDescending|ThenBy|ThenByDescending|Skip|Take|Distinct|Include|ThenInclude|AsSplitQuery|AsNoTracking)\\((?>[^()\\n]|\\((?<d>)|\\)(?<-d>))*(?(d)(?!))\\))*\\.(?:Distinct\\(\\)|(?:Union|Concat|Except|Intersect)\\((?>[^()\\n]|\\((?<d>)|\\)(?<-d>))*(?(d)(?!))\\))(?:\\.(?:Where|OrderBy|OrderByDescending|ThenBy|ThenByDescending|Skip|Take|Distinct|Include|ThenInclude|AsSplitQuery|AsNoTracking)\\((?>[^()\\n]|\\((?<d>)|\\)(?<-d>))*(?(d)(?!))\\))*(?:\\.(?:Select)\\((?<row>\\w+) => [^\\n]*?\\b\\k<row>(?:\\.[A-D])+(?: as \\w+)?\\)?\\.(?:Order|Agent|Author|Region|Ticket|Tickets|Comments|Lines|Skills|Asset|Loaner|Customer|Contact|Payments|Labels|Assets|Owner|Vendor|Employer|Staff|Licences|Payer|Visit)\\b|\\.Select\\((?<row>\\w+) => \\k<row>(?:\\.[A-D])+\\)(?:\\.(?:Where|OrderBy|OrderByDescending|ThenBy|ThenByDescending|Skip|Take|Distinct|Include|ThenInclude|AsSplitQuery|AsNoTracking)\\((?>[^()\\n]|\\((?<d>)|\\)(?<-d>))*(?(d)(?!))\\))*\\.(?:Select)\\((?<entity>\\w+) => [^\\n]*?\\b\\k<entity>(?: as \\w+)?\\)?\\.(?:Order|Agent|Author|Region|Ticket|Tickets|Comments|Lines|Skills|Asset|Loaner|Customer|Contact|Payments|Labels|Assets|Owner|Vendor|Employer|Staff|Licences|Payer|Visit)\\b)",
+    "Sql": "SELECT DISTINCT|\\n *(?:UNION|EXCEPT|INTERSECT)(?: ALL)?\\r?\\n",
+    "Database": null,
+    "Difference": {
+      "Expected": "\"[^\"\\n]*\"|\\[[^\\[\\]\\n]*\\]|\\{[^{}\\n]*\\}|[\\w.#-]+",
+      "Actual": "0|-1|null|True|False|\\[\\]"
+    },
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/203",
+    "Error": "^$",
+    "CSharp": "^(?=[\\s\\S]*\\.Select\\(\\w+ => [^\\n]* \\? [^\\n]* : [^\\n]*$)[\\s\\S]*\\}\\)(?:\\.(?:Where|OrderBy|OrderByDescending|ThenBy|ThenByDescending|Skip|Take|Distinct|Include|ThenInclude|AsSplitQuery|AsNoTracking)\\((?>[^()\\n]|\\((?<d>)|\\)(?<-d>))*(?(d)(?!))\\))*\\.(?:Distinct\\(\\)|(?:Union|Concat|Except|Intersect)\\((?>[^()\\n]|\\((?<d>)|\\)(?<-d>))*(?(d)(?!))\\))(?:\\.(?:Where|OrderBy|OrderByDescending|ThenBy|ThenByDescending|Skip|Take|Distinct|Include|ThenInclude|AsSplitQuery|AsNoTracking)\\((?>[^()\\n]|\\((?<d>)|\\)(?<-d>))*(?(d)(?!))\\))*(?:\\.(?:Select)\\((?<row>\\w+) => [^\\n]*?\\b\\k<row>(?:\\.[A-D])+(?: as \\w+)?\\)?\\.(?:Order|Agent|Author|Region|Ticket|Tickets|Comments|Lines|Skills|Asset|Loaner|Customer|Contact|Payments|Labels|Assets|Owner|Vendor|Employer|Staff|Licences|Payer|Visit)\\b|\\.Select\\((?<row>\\w+) => \\k<row>(?:\\.[A-D])+\\)(?:\\.(?:Where|OrderBy|OrderByDescending|ThenBy|ThenByDescending|Skip|Take|Distinct|Include|ThenInclude|AsSplitQuery|AsNoTracking)\\((?>[^()\\n]|\\((?<d>)|\\)(?<-d>))*(?(d)(?!))\\))*\\.(?:Select)\\((?<entity>\\w+) => [^\\n]*?\\b\\k<entity>(?: as \\w+)?\\)?\\.(?:Order|Agent|Author|Region|Ticket|Tickets|Comments|Lines|Skills|Asset|Loaner|Customer|Contact|Payments|Labels|Assets|Owner|Vendor|Employer|Staff|Licences|Payer|Visit)\\b)",
+    "Sql": "SELECT DISTINCT|\\n *(?:UNION|EXCEPT|INTERSECT)(?: ALL)?\\r?\\n",
+    "Database": null,
+    "Difference": {
+      "Expected": "\"[^\"\\n]*\"|\\[[^\\[\\]\\n]*\\]|\\{[^{}\\n]*\\}|[\\w.#-]+",
+      "Actual": "\"[^\"\\n]*\"|\\[[^\\[\\]\\n]*\\]|\\{[^{}\\n]*\\}|[\\w.#-]+"
+    },
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/203",
+    "Error": "Object reference not set|Value cannot be null|could not be translated",
+    "CSharp": "\\}\\)(?:\\.(?:Where|OrderBy|OrderByDescending|ThenBy|ThenByDescending|Skip|Take|Distinct|Include|ThenInclude|AsSplitQuery|AsNoTracking)\\((?>[^()\\n]|\\((?<d>)|\\)(?<-d>))*(?(d)(?!))\\))*\\.(?:Distinct\\(\\)|(?:Union|Concat|Except|Intersect)\\((?>[^()\\n]|\\((?<d>)|\\)(?<-d>))*(?(d)(?!))\\))(?:\\.(?:Where|OrderBy|OrderByDescending|ThenBy|ThenByDescending|Skip|Take|Distinct|Include|ThenInclude|AsSplitQuery|AsNoTracking)\\((?>[^()\\n]|\\((?<d>)|\\)(?<-d>))*(?(d)(?!))\\))*(?:\\.(?:Select|Where|OrderBy|OrderByDescending|ThenBy|ThenByDescending|GroupBy|SelectMany)\\((?<row>\\w+) => [^\\n]*?\\b\\k<row>(?:\\.[A-D])+(?: as \\w+)?\\)?\\.(?:Order|Agent|Author|Region|Ticket|Tickets|Comments|Lines|Skills|Asset|Loaner|Customer|Contact|Payments|Labels|Assets|Owner|Vendor|Employer|Staff|Licences|Payer|Visit|Caller|Stamp|Notes|Meta|Main|Tags|Alerts|Terms|Offices)\\b|\\.Select\\((?<row>\\w+) => \\k<row>(?:\\.[A-D])+\\)(?:\\.(?:Where|OrderBy|OrderByDescending|ThenBy|ThenByDescending|Skip|Take|Distinct|Include|ThenInclude|AsSplitQuery|AsNoTracking)\\((?>[^()\\n]|\\((?<d>)|\\)(?<-d>))*(?(d)(?!))\\))*\\.(?:Select|Where|OrderBy|OrderByDescending|ThenBy|ThenByDescending|GroupBy|SelectMany)\\((?<entity>\\w+) => [^\\n]*?\\b\\k<entity>(?: as \\w+)?\\)?\\.(?:Order|Agent|Author|Region|Ticket|Tickets|Comments|Lines|Skills|Asset|Loaner|Customer|Contact|Payments|Labels|Assets|Owner|Vendor|Employer|Staff|Licences|Payer|Visit|Caller|Stamp|Notes|Meta|Main|Tags|Alerts|Terms|Offices)\\b)",
     "Sql": null,
     "Database": null,
     "WorksOnEF10": false
@@ -99,5 +150,210 @@
     "Sql": null,
     "Database": "sqlite",
     "WorksOnEF10": true
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/402",
+    "Error": "Incorrect syntax near '\\)'",
+    "CSharp": "new (?:int|string)\\??\\[\\] \\{",
+    "Sql": "IN \\(\\)",
+    "Database": "sqlserver",
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/187",
+    "Error": "Invalid column name '_ord",
+    "CSharp": "Enumerable\\.Range\\(0, 2500\\)|, 2498, 2499 \\}",
+    "Sql": null,
+    "Database": "sqlserver",
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/403",
+    "Error": "constant expression of 'System\\.RuntimeType'",
+    "CSharp": "\\.GetType\\(\\) [!=]= typeof\\(",
+    "Sql": null,
+    "Database": null,
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/404",
+    "Error": "RelationalStructuralTypeShaperExpression.*is not valid key",
+    "CSharp": "\\.Distinct\\(\\)[\\s\\S]*\\.GroupBy\\(|\\.(?:Profile|Draft)\\b[\\s\\S]*\\.GroupBy\\(|\\.GroupBy\\([\\s\\S]*\\.(?:Profile|Draft)\\b",
+    "Sql": null,
+    "Database": null,
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/405",
+    "Error": "tracking query is attempting to project an owned entity without a corresponding owner",
+    "CSharp": "\\.Distinct\\(\\)",
+    "Sql": null,
+    "Database": null,
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/406",
+    "Error": "The data is NULL at ordinal|Data is Null\\. This method or property cannot be called on Null values",
+    "CSharp": "(?:\\.GroupBy\\([^\\n]*\\bDraft\\.Marks\\[|\\bDraft\\.Marks\\[[^\\n]*\\.Distinct\\(\\)\\.\\w+\\()",
+    "Sql": null,
+    "Database": null,
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/408",
+    "Error": "misuse of aggregate(?: function|:) (?:max|min)\\(\\)|The data is NULL at ordinal|Data is Null\\.|Nullable object must have a value|Cannot read the Value property of a Nullable object",
+    "CSharp": "new (?:int\\??)?\\[\\] \\{[^\\n]*\\}\\)?\\.(?:Max|Min)\\(\\)",
+    "Sql": "\\b(?:max|min)\\((?>(?:[^(),]|\\((?<d>)|(?(d),|(?!))|(?(d)\\)(?<-d>)|(?!)))*)(?(d)(?!))\\)",
+    "Database": "sqlite",
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/408",
+    "Error": "^$",
+    "CSharp": "new (?:int\\??)?\\[\\] \\{[^\\n]*\\}\\)?\\.(?:Max|Min)\\(\\)",
+    "Sql": "(?:^|\\n)SELECT (?:(?!\\nFROM )[\\s\\S])*?\\(\\r?\\n +SELECT (?:(?!\\n *FROM )[\\s\\S])*?\\b(?:max|min)\\((?>(?:[^(),]|\\((?<d>)|(?(d),|(?!))|(?(d)\\)(?<-d>)|(?!)))*)(?(d)(?!))\\)",
+    "Database": "sqlite",
+    "Difference": {
+      "Expected": "[\\w.-]+",
+      "Actual": "[\\w.-]+"
+    },
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/408",
+    "Error": "^$",
+    "CSharp": "new (?:int\\??)?\\[\\] \\{[^\\n]*\\}\\)?\\.(?:Max|Min)\\(\\)",
+    "Sql": "(?:^|\\n)SELECT (?:(?!\\nFROM )[\\s\\S])*?\\b(?:max|min)\\((?>(?:[^(),]|\\((?<d>)|(?(d),|(?!))|(?(d)\\)(?<-d>)|(?!)))*)(?(d)(?!))\\)",
+    "Database": "sqlite",
+    "Results": "^(?!(?:[^\\s{]\\S*|\\{(?>[^{}\\n]|\\{(?<r>)|\\}(?<-r>))*(?(r)(?!))\\})\\n)[^\\n]*\\n(?:[^\\s{]\\S*|\\{(?>[^{}\\n]|\\{(?<r>)|\\}(?<-r>))*(?(r)(?!))\\})$",
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/408",
+    "Error": "^$",
+    "CSharp": "new (?:int\\??)?\\[\\] \\{[^\\n]*\\}\\)?\\.(?:Max|Min)\\(\\)",
+    "Sql": "\\nFROM [\\s\\S]*\\n *SELECT (?:(?!\\n *FROM )[\\s\\S])*?\\b(?:max|min)\\((?>(?:[^(),]|\\((?<d>)|(?(d),|(?!))|(?(d)\\)(?<-d>)|(?!)))*)(?(d)(?!))\\)|(?:^|\\n)SELECT (?:(?!\\nFROM )[\\s\\S])*?\\b(?:max|min)\\((?>(?:[^(),]|\\((?<d>)|(?(d),|(?!))|(?(d)\\)(?<-d>)|(?!)))*)(?(d)(?!))\\)[\\s\\S]*\\n(?:UNION|EXCEPT|INTERSECT)\\b",
+    "Database": "sqlite",
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://redirect.github.com/dotnet/efcore/issues/33539",
+    "Error": "no such column: \\w+\\.Id\\b|Invalid column name 'Id'",
+    "CSharp": "\\.Select\\((?<row>\\w+) => new \\{[^{}]* = \\k<row>(?:\\.(?:A|B|Caller))*(?:,[^{}]*)? \\}\\)(?:\\.(?:Where|OrderBy|OrderByDescending|ThenBy|ThenByDescending|Skip|Take|Distinct|Include|ThenInclude|AsSplitQuery|AsNoTracking)\\((?>[^()\\n]|\\((?<d>)|\\)(?<-d>))*(?(d)(?!))\\))*\\.(?:Skip|Take)\\(\\w+\\)(?:\\.(?:Where|OrderBy|OrderByDescending|ThenBy|ThenByDescending|Skip|Take|Distinct|Include|ThenInclude|AsSplitQuery|AsNoTracking)\\((?>[^()\\n]|\\((?<d>)|\\)(?<-d>))*(?(d)(?!))\\))*\\.(?:Union|Concat|Except|Intersect)\\(",
+    "Sql": null,
+    "Database": null,
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/409",
+    "Error": "no such column: \\w+\\.|could not be bound|Invalid column name '(?!_ord')",
+    "CSharp": "(?:new (?:int\\??)?\\[\\] \\{[^{}]*\\b\\w+(?: as \\w+)?\\)*\\.\\w+(?: as \\w+)?\\)*\\.\\w+[^{}]*\\}|\\.(?:Alerts|Tags|Labels)\\.\\w+\\((?<item>\\w+) => [^\\n]*new (?:int\\??)?\\[\\] \\{[^{}]*\\b\\k<item>\\.\\w+[^{}]*\\})\\)?\\.(?:Any|All|Count|Max|Min|Sum)\\(",
+    "Sql": null,
+    "Database": null
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/410",
+    "Error": "The given key '(?:EmptyProjectionMember|(?:Outer|Inner)(?:\\.(?:Outer|Inner))*)' was not present|Unable to bind 'navigation\\.\\w+' to an entity projection of|Unable to cast object of type '[\\w.]*\\.ColumnExpression' to type '[\\w.]*\\.StructuralTypeProjectionExpression'",
+    "CSharp": "^(?=[\\s\\S]*\\.GroupBy\\()(?=[\\s\\S]*(?<=[ (])db\\.\\w+\\.)(?=[\\s\\S]*\\.(?:Caller|Meta|Stamp|Visit|Alerts|Notes|Terms|Offices|Main|Tags)\\b)|\\.GroupBy\\([^\\n]*\\bp\\d+\\)?\\.(?:Any|All|Contains|Count)\\([^\\n]*\\.(?:Caller|Meta|Stamp|Visit|Alerts|Notes|Terms|Offices|Main|Tags)\\b",
+    "Sql": null,
+    "Database": null
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/411",
+    "Error": "Unexpected complex property binding in set operation over structural types",
+    "CSharp": "\\.(?:Union|Concat|Except|Intersect)\\(",
+    "Sql": null,
+    "Database": null,
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/180",
+    "Error": "^$",
+    "CSharp": "^(?:[^\\n]*;\\n)*db\\.\\w+(?:\\.(?:Where|OrderBy|OrderByDescending|ThenBy|ThenByDescending|Skip|Take|Distinct|Include|ThenInclude|AsSplitQuery|AsNoTracking)\\((?>[^()\\n]|\\((?<d>)|\\)(?<-d>))*(?(d)(?!))\\))*\\.(?:Union|Concat|Except|Intersect)\\((?>[^()\\n]|\\((?<d>)|\\)(?<-d>))*(?(d)(?!))\\)(?:\\.(?:Where|OrderBy|OrderByDescending|ThenBy|ThenByDescending|Skip|Take|Distinct|Include|ThenInclude|AsSplitQuery|AsNoTracking)\\((?>[^()\\n]|\\((?<d>)|\\)(?<-d>))*(?(d)(?!))\\))*\\.Select\\((?<row>\\w+) =>(?: [^\\n]*? =)? \\(*(?:\\(\\w+\\))?\\k<row>(?:\\.\\w+(?: as \\w+)?\\)*)*\\.(?:Billing|Home|Place|Limit|Geo)(?=[,)]| \\})",
+    "Sql": null,
+    "Database": null,
+    "Difference": {
+      "Expected": "null",
+      "Actual": "\\{City=null, Zip=0, Street=null, Geo=(?:null|\\{Lat=0, Lon=null\\})\\}|\\{Lat=0, Lon=null\\}"
+    },
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://redirect.github.com/dotnet/efcore/pull/39294",
+    "Error": "Object reference not set",
+    "CSharp": "\\.Words\\.ToList\\(\\)",
+    "Sql": null,
+    "Database": "sqlserver",
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://redirect.github.com/dotnet/efcore/issues/33378",
+    "Error": "Unable to cast object of type '[\\w.]*JsonQueryExpression' to type '[\\w.]*SqlExpression'",
+    "CSharp": "\\.(?:Union|Concat|Except|Intersect)\\(",
+    "Sql": null,
+    "Database": null,
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://redirect.github.com/dotnet/efcore/issues/39801",
+    "Error": "no such column: \\w+\\.|could not be bound",
+    "CSharp": "\\.GroupBy\\(.*\\.(?:Skip|Take)\\(\\w+\\)\\.(?:Skip|Take)\\(\\w+\\)\\.Select\\(",
+    "Sql": null,
+    "Database": null,
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/257",
+    "Error": "^$",
+    "CSharp": "^(?=[\\s\\S]*(?:\\bas (?:Device|Laptop|Licence|Person|Company|Card|Transfer) == null|\\((?:Device|Laptop|Licence|Person|Company|Card|Transfer)\\)\\w+(?:\\.\\w+)* == null))[\\s\\S]*\\.Concat\\(db\\.Tickets\\b",
+    "Sql": "\\n *WHERE 0(?: = 1)?\\r?\\n",
+    "Database": null,
+    "Results": "^[^\\n]+\\n$",
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/255",
+    "Error": "^$",
+    "CSharp": "\\.Concat\\(db\\.Tickets\\b",
+    "Sql": "UNION ALL[\\s\\S]*\\nLEFT JOIN [\\[\"]Tickets_Notes[\\]\"]",
+    "Database": null,
+    "MergedRows": "Ticket",
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/407",
+    "Error": "Object reference not set",
+    "CSharp": "(?:(?:^|\\n)db\\.Agents\\b|\\.(?:Join|LeftJoin|GroupJoin)\\(db\\.Agents\\b(?>[^()\\n]|\\((?<d>)|\\)(?<-d>))*(?(d)(?!))\\)|\\.SelectMany\\(\\w+ => db\\.Agents\\b(?>[^()\\n]|\\((?<d>)|\\)(?<-d>))*(?(d)(?!))\\)|\\.Select\\(\\w+ => (?:new \\{[^{}\\n]* = )?\\w+(?:\\.\\w+)*\\.(?:Agent|Author|Owner)(?:,[^{}\\n]*)?(?: \\})?\\))(?:\\.(?:Where|OrderBy|OrderByDescending|ThenBy|ThenByDescending|Skip|Take|Distinct|Include|ThenInclude|AsSplitQuery|AsNoTracking|Join|LeftJoin|GroupJoin|SelectMany|Union|Concat|Except|Intersect)\\((?>[^()\\n]|\\((?<d>)|\\)(?<-d>))*(?(d)(?!))\\)|\\.Select\\((?<row>\\w+) => (?:new \\{[^{}\\n]* = )?\\k<row>(?:\\.[A-D])+(?:,[^{}\\n]*)?(?: \\})?\\))*\\.(?:Union|Concat|Except|Intersect)\\(db\\.",
+    "Sql": null,
+    "Database": null,
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/255",
+    "Error": "^$",
+    "CSharp": "\\.Concat\\(db\\.Tickets\\b",
+    "Sql": "UNION ALL[\\s\\S]*\\nLEFT JOIN [\\[\"]Tickets[\\]\"] AS [\\s\\S]*executed in split-query mode",
+    "Database": null,
+    "MergedRows": "Ticket",
+    "WorksOnEF10": false
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/282",
+    "Error": "Object reference not set",
+    "CSharp": "\\bEF\\.Constant\\(p\\d+\\)\\)?\\.(?:Max|Min)\\(\\)",
+    "Sql": null,
+    "Database": null
+  },
+  {
+    "Issue": "https://github.com/prolepsis-dotnet/efcore/issues/412",
+    "Error": "^$",
+    "CSharp": "\\}\\)(?:\\.(?:Where|OrderBy|OrderByDescending|ThenBy|ThenByDescending|Skip|Take|Distinct|Include|ThenInclude|AsSplitQuery|AsNoTracking)\\((?>[^()\\n]|\\((?<d>)|\\)(?<-d>))*(?(d)(?!))\\))*\\.(?:Union|Concat|Except|Intersect)\\(db\\.",
+    "Sql": "[\\[\"]Id[\\]\"] AS [\\[\"]Id\\d+[\\]\"][\\s\\S]*\\n *(?:UNION|EXCEPT|INTERSECT)(?: ALL)?\\r?\\n[\\s\\S]*\\n\\) AS (?<set>\\S+)\\r?\\n[\\s\\S]*LEFT JOIN \\S+ AS (?<owner>\\S+) ON \\k<set>\\.[\\[\"]Id[\\]\"] = \\k<owner>\\.[\\[\"]Id[\\]\"]",
+    "Database": null,
+    "Difference": {
+      "Expected": "",
+      "Actual": "\\((?:(?:, )?(?:Caller|Stamp|Terms)=(?:null|\\{(?:[^{}]|\\{[^{}]*\\})*\\}))+\\)"
+    },
+    "WorksOnEF10": false
   }
 ]

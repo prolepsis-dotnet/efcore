@@ -16,15 +16,16 @@ public static class CSharpPrinter
 {
     public static string Print(Expression body)
     {
-        var printer = new Printer();
+        var printer = new Printer(Tracking.IsNeeded(body) ? Tracking.GetSource(body) : null);
         var query = printer.Print(body);
         return string.Join('\n', [.. printer.Declarations, query]);
     }
 
-    private sealed class Printer
+    private sealed class Printer(Expression? untracked)
     {
         private const int Primary = 20;
         private const int Unary = 19;
+        private const int Relational = 9;
         private const int Lowest = 0;
 
         private readonly Dictionary<(object Instance, MemberInfo Member), string> _variables = [];
@@ -34,6 +35,11 @@ public static class CSharpPrinter
         public string Print(Expression node, int minimumPrecedence = Lowest)
         {
             var (text, precedence) = PrintNode(node);
+            if (node == untracked)
+            {
+                text += ".AsNoTracking()";
+            }
+
             return precedence < minimumPrecedence ? $"({text})" : text;
         }
 
@@ -68,6 +74,12 @@ public static class CSharpPrinter
                     return PrintNode(convert.Operand);
                 case UnaryExpression { NodeType: ExpressionType.Convert } convert:
                     return ($"({TypeName(convert.Type)}){Print(convert.Operand, Unary)}", Unary);
+                case UnaryExpression { NodeType: ExpressionType.TypeAs } cast:
+                    return ($"{Print(cast.Operand, Relational)} as {TypeName(cast.Type)}", Relational);
+                case TypeBinaryExpression { NodeType: ExpressionType.TypeIs } test:
+                    return ($"{Print(test.Expression, Relational)} is {TypeName(test.TypeOperand)}", Relational);
+                case BinaryExpression { NodeType: ExpressionType.ArrayIndex } item:
+                    return ($"{Print(item.Left, Primary)}[{Print(item.Right)}]", Primary);
                 case BinaryExpression binary:
                     return PrintBinary(binary);
                 case ConditionalExpression conditional:
@@ -77,21 +89,42 @@ public static class CSharpPrinter
                 case NewArrayExpression { NodeType: ExpressionType.NewArrayInit } array:
                     return (Array(array.Type.GetElementType()!, array.Expressions.Select(e => Print(WithoutConversion(e)))), Primary);
                 case MethodCallExpression { Method: { DeclaringType: var type } method } when type == typeof(Tables):
-                    return ($"db.{method.GetGenericArguments()[0].Name}s", Primary);
+                    return ($"db.{HelpDesk.GetSetName(method.GetGenericArguments()[0])}", Primary);
                 case MethodCallExpression { Method: { DeclaringType: var type, Name: var name } } call when type == typeof(Values):
                     return ($"EF.{(name == nameof(Values.AsConstant) ? "Constant" : "Parameter")}({Print(call.Arguments[0])})", Primary);
+                case MethodCallExpression { Method.Name: "get_Item", Object: { } list } item:
+                    return ($"{Print(list, Primary)}[{Print(item.Arguments[0])}]", Primary);
+                case UnaryExpression { NodeType: ExpressionType.ArrayLength } length:
+                    return ($"{Print(length.Operand, Primary)}.Length", Primary);
+                case MethodCallExpression { Method: var conversion, Arguments: [var array] } when IsSpanConversion(conversion):
+                    return PrintNode(array);
                 case MethodCallExpression { Object: { } instance } call:
                     return (Call(instance, call.Method, call.Arguments), Primary);
                 case MethodCallExpression { Method: var method } call
-                    when method.DeclaringType == typeof(Queryable) || method.DeclaringType == typeof(Enumerable):
+                    when method.DeclaringType == typeof(Queryable) || method.DeclaringType == typeof(Enumerable)
+                        || Includes.IsInclude(method) || Includes.IsSplitQuery(method)
+                        // For example Max of an array, which C# reads as a span.
+                        || call.Arguments is [MethodCallExpression { Method: var first }, ..] && IsSpanConversion(first):
                     return (Call(call.Arguments[0], method, call.Arguments.Skip(1)), Primary);
                 default:
                     throw new NotSupportedException($"Can't write a {node.NodeType} expression as C#: {node}");
             }
         }
 
+        /// <summary>The conversion to a span that C# adds to an array, which isn't written.</summary>
+        private static bool IsSpanConversion(MethodInfo method)
+            => method.Name == "op_Implicit" && method.ReturnType.IsByRefLike;
+
         private string Call(Expression instance, MethodInfo method, IEnumerable<Expression> arguments)
-            => $"{Print(instance, Primary)}.{method.Name}({string.Join(", ", arguments.Select(a => Print(a)))})";
+            // Without the type, C# can't tell the two methods apart when the lambda fits both.
+            => method.Name == nameof(EntityFrameworkQueryableExtensions.ThenInclude)
+                ? $"{Print(instance, Primary)}.{method.Name}({Typed(Expected.Unquote(arguments.Single()))})"
+                : $"{Print(instance, Primary)}.{method.Name}"
+                + (method.Name == "OfType" ? $"<{method.GetGenericArguments()[0].Name}>" : "")
+                + $"({string.Join(", ", arguments.Select(a => Print(a)))})";
+
+        private string Typed(LambdaExpression lambda)
+            => $"({TypeName(lambda.Parameters[0].Type)} {lambda.Parameters[0].Name}) => {Print(lambda.Body)}";
 
         private (string, int) PrintBinary(BinaryExpression node)
         {
@@ -168,12 +201,17 @@ public static class CSharpPrinter
                     return name;
                 }
 
-                var declared = value == null || Nullable.GetUnderlyingType(type) != null ? TypeName(type) : "var";
+                var declared = value == null || Nullable.GetUnderlyingType(type) != null || type.IsInterface && !IsEnumerable(type)
+                    ? TypeName(type)
+                    : "var";
                 Declarations.Add($"{declared} {name} = {(Expressions.GetListKind(type) is { } kind ? List(kind, value!) : Literal(value))};");
             }
 
             return name;
         }
+
+        private static bool IsEnumerable(Type type)
+            => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IEnumerable<>);
 
         private static string Literal(object? value)
             => value switch
@@ -184,6 +222,11 @@ public static class CSharpPrinter
                 Enum e => Enum.IsDefined(e.GetType(), e) ? $"{e.GetType().Name}.{e}" : $"({e.GetType().Name}){e:D}",
                 int i => i.ToString(CultureInfo.InvariantCulture),
                 double d => d.ToString("R", CultureInfo.InvariantCulture) + "d",
+                Type type => $"typeof({type.Name})",
+                System.Collections.IList list and not System.Array => $"new {TypeName(value.GetType())} {{ {string.Join(", ", list.Cast<object?>().Select(Literal))} }}",
+                System.Array array => $"new {TypeName(value.GetType().GetElementType()!)}[] {{ {string.Join(", ", array.Cast<object?>().Select(Literal))} }}",
+                _ when HelpDesk.IsComplex(value.GetType()) =>
+                    $"new {value.GetType().Name} {{ {string.Join(", ", value.GetType().GetProperties().Select(p => $"{p.Name} = {Literal(p.GetValue(value))}"))} }}",
                 _ => throw new NotSupportedException($"Can't write a value of type {value.GetType()} as C#.")
             };
 
@@ -198,11 +241,19 @@ public static class CSharpPrinter
             return (isRange, kind) switch
             {
                 (true, ListKind.Enumerable) => Range(),
-                (true, _) => Range() + $".To{kind}()",
+                (true, _) => Range() + To(kind),
                 (_, ListKind.Array) => Literals(),
                 (_, ListKind.Enumerable) => Literals() + ".Select(i => i)",
-                _ => Literals() + $".To{kind}()"
+                _ => Literals() + To(kind)
             };
+
+            static string To(ListKind kind)
+                => kind switch
+                {
+                    ListKind.Collection or ListKind.ListInterface or ListKind.ReadOnlyList or ListKind.ReadOnlyCollection => ".ToList()",
+                    ListKind.ReadOnlyWrapper => ".ToList().AsReadOnly()",
+                    _ => $".To{kind}()"
+                };
 
             string Literals()
                 => Array(element, values.Select(Literal));
@@ -220,6 +271,8 @@ public static class CSharpPrinter
                 : type == typeof(bool) ? "bool"
                 : type == typeof(double) ? "double"
                 : type == typeof(string) ? "string"
-                : type.Name;
+                : type.IsGenericType
+                    ? $"{type.Name[..type.Name.IndexOf('`')]}<{string.Join(", ", type.GetGenericArguments().Select(TypeName))}>"
+                    : type.Name;
     }
 }

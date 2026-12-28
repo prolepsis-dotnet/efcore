@@ -17,6 +17,10 @@ public static class ErrorText
     public static string Generalize(string? error)
         => Regex.Replace(Regex.Replace(Shorten(error), "'[^']*'", "'…'"), @"\d+", "N");
 
+    /// <summary>Whether EF Core found no value where there must be one.</summary>
+    public static bool IsMissingValue(string? error)
+        => error != null && Regex.IsMatch(error, "Nullable object must have a value|Cannot read the Value property of a Nullable object");
+
     /// <summary>The error of a query that was stopped because its process did nothing for too long.</summary>
     public const string NotResponding = "The process stopped responding";
 

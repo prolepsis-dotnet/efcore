@@ -11,6 +11,7 @@ using Microsoft.EntityFrameworkCore.QueryVariants;
 //   run    --seed S --model M --database sqlite|sqlserver --count N --output F [--database-name D] [--command-timeout SECONDS] [--skip-to-after ID] [--path P ...]
 //   shrink the same, with --id PATH, --known-issues F and [--exclude PATH ...]; writes the smaller queries that fail in the same way, the smallest last
 //   drop   --database-name D
+//   seeds  writes the names of the starting queries
 // With --path, only the queries with those paths run.
 // Exit codes: 0 all queries ran, whatever their outcome; 2 the run itself failed. Anything else is a crash.
 try
@@ -29,6 +30,14 @@ try
 
             return 0;
 
+        case "seeds":
+            foreach (var name in Seeds.All.Keys)
+            {
+                Console.WriteLine(name);
+            }
+
+            return 0;
+
         case "run" or "shrink":
             var kind = Enum.Parse<ModelKind>(Get("model"));
             using (var connection = new SqliteConnection("Data Source=:memory:"))
@@ -42,7 +51,7 @@ try
             return 0;
 
         default:
-            throw new ArgumentException("The first argument must be 'run', 'shrink' or 'drop'.");
+            throw new ArgumentException("The first argument must be 'run', 'shrink', 'seeds' or 'drop'.");
     }
 
     void Run(ModelKind kind, Action<DbContextOptionsBuilder> configure, bool isSqlServer)

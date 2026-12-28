@@ -8,7 +8,7 @@ namespace Microsoft.EntityFrameworkCore.QueryVariants;
 public class TableTests
 {
     private static readonly IReadOnlyList<string> Generated
-        = Generator.Generate("GroupByCountOverNavigation", 1000).Select(v => CSharpPrinter.Print(v.Body)).ToList();
+        = Generator.Generate("GroupByCountOverNavigation", 8000).Select(v => CSharpPrinter.Print(v.Body)).ToList();
 
     [Fact]
     public void Subquery_on_another_table()
@@ -70,7 +70,7 @@ public class TableTests
     public void Subquery_in_a_group_uses_the_key()
     {
         // Most of the keys in the other seed have a type that columns have too.
-        var others = Generator.Generate("WhereContainsVariable", 500).Select(v => CSharpPrinter.Print(v.Body));
+        var others = Generator.Generate("WhereContainsVariable", 3000).Select(v => CSharpPrinter.Print(v.Body));
         Assert.True(others.Count(text => Regex.IsMatch(text, @"db\.(?!Tickets)\w+\..*== g\w*\.Key")) >= 5);
 
         // What https://redirect.github.com/dotnet/efcore/issues/39690 needs: an aggregate through a reference, and a filtered table.

@@ -18,9 +18,9 @@ public class QueryChainTests
     [Fact]
     public void Unsupported_operator_is_refused()
     {
-        var exception = Assert.Throws<NotSupportedException>(() => Parse(tickets => tickets.Concat(tickets)));
+        var exception = Assert.Throws<NotSupportedException>(() => Parse(tickets => tickets.Reverse()));
 
-        Assert.Contains("Concat", exception.Message);
+        Assert.Contains("Reverse", exception.Message);
         Assert.Contains("GroupBy", exception.Message);
     }
 

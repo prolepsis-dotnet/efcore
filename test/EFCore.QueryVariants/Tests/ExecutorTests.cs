@@ -40,6 +40,10 @@ public sealed class ExecutorTests : IDisposable
                     "Issue40074" => Outcome.NotTranslated,
                     // Its issue is only partly fixed. There is still an error when the collection is empty.
                     "DefaultIfEmptyValues" => Outcome.Throws,
+                    // Fixed after 11.0.1.
+                    "GroupByDistinctJoinedEntity" or "SumOverOuterColumn" or "GroupBySumOverOuterColumn" => Outcome.Wrong,
+                    "SumOverOuterGroup" => Outcome.SqlError,
+                    "JsonComplexCollection" => Outcome.NotTranslated,
                     _ => Outcome.Ok
                 },
                 executor.Run(new Variant(seed.Key, [], seed.Value.Body, seed.Value.Parameters[0])).Outcome));
@@ -185,21 +189,76 @@ public sealed class ExecutorTests : IDisposable
                 tickets => tickets.Join(Tables.All<Agent>(), t => t.Priority, a => a.Level, (t, a) => new Row<Ticket, Agent>(t, a))
                     .Where(r => r.B.Name != "ann")).Outcome);
 
+    // Nothing in memory says whether the exception is right, but it must stay one: compared with another build, it can be new.
     [Fact]
-    public void Wrong_order_is_wrong()
-        => Assert.Equal(Outcome.Wrong, Executor.Compare(["b", "a"], ["2", "1"], ["a", "b"], ["1", "2"]));
+    public void Missing_value_behind_a_hidden_row_is_an_exception()
+    {
+        Expression<Func<IQueryable<Ticket>, IQueryable>> query = tickets
+            => tickets.SelectMany(
+                    t => t.Comments.Where(c => c.TicketId > 500).OrderBy(c => c.Id).Take(1).Select(c => c.Length).DefaultIfEmpty(),
+                    (t, i) => new Row<Ticket, int>(t, i))
+                .Select(r => new Row<int, Agent>(r.B, r.A.Agent));
+
+        using var filtered = new TestDatabase(ModelKind.RequiredFiltered);
+        using var plain = new TestDatabase();
+
+        var line = filtered.Run(query);
+        Assert.Equal((Outcome.Throws, true), (line.Outcome, line.ReadsHiddenRows));
+        Assert.True(ErrorText.IsMissingValue(line.Error));
+        Assert.False(SingleBuild.IsFailure(line));
+
+        // Without the filter, nothing excuses it.
+        line = plain.Run(query);
+        Assert.Equal((Outcome.Throws, false), (line.Outcome, line.ReadsHiddenRows));
+        Assert.True(SingleBuild.IsFailure(line));
+    }
+
+    [Theory]
+    // https://github.com/prolepsis-dotnet/efcore/issues/257
+    [InlineData(typeof(Device), false)]
+    // https://github.com/prolepsis-dotnet/efcore/issues/401
+    [InlineData(typeof(Party), true)]
+    public void Wrong_test_for_a_type_is_right_with_is(Type type, bool useGetType)
+    {
+        using var database = new TestDatabase();
+
+        var line = database.RunWhere(
+            t => useGetType
+                ? Expression.Equal(
+                    Expression.Call(Expression.Property(t, "Customer"), typeof(object).GetMethod(nameof(GetType))!), Expression.Constant(type, typeof(Type)))
+                : Expression.NotEqual(Expression.TypeAs(Expression.Property(t, "Asset"), type), Expression.Constant(null, type)));
+
+        Assert.Equal((Outcome.Wrong, useGetType ? "GetType" : "as"), (line.Outcome, line.RightWithIs));
+    }
 
     [Fact]
-    public void Ties_may_come_in_any_order()
-        => Assert.Equal(Outcome.Ok, Executor.Compare(["b", "a", "c"], ["1", "1", "2"], ["a", "b", "c"], ["1", "1", "2"]));
+    public void Other_wrong_result_next_to_a_test_for_a_type_is_not_right_with_is()
+    {
+        using var database = new TestDatabase();
 
-    [Fact]
-    public void Without_an_ordering_any_order_is_ok()
-        => Assert.Equal(Outcome.Ok, Executor.Compare(["b", "a"], null, ["a", "b"], null));
+        // The first condition is our issue 73.
+        var line = database.Run(
+            tickets => tickets.Where(t => t.Channel == Channel.Web && t.Channel.Equals(Channel.Web) || (t.Asset as Device) != null && t.Id < 5));
 
+        Assert.Equal((Outcome.Wrong, null), (line.Outcome, line.RightWithIs));
+    }
+
+    // A bug in one kind of test must not be excused by a test of the other kind.
     [Fact]
-    public void Duplicates_count()
-        => Assert.Equal(Outcome.Wrong, Executor.Compare(["a", "a", "b"], null, ["a", "b", "b"], null));
+    public void Kind_of_test_that_makes_a_result_wrong_is_known()
+    {
+        using var database = new TestDatabase();
+
+        // One condition is wrong, because of 257 or 401, and the other one makes no difference.
+        var cast = database.Run(tickets => tickets.Where(t => (t.Asset as Device) != null && t.Customer.GetType() == typeof(Company)));
+        var getType = database.Run(tickets => tickets.Where(t => t.Customer.GetType() == typeof(Party) && ((t.Asset as Device) != null || t.Id > 0)));
+        // Both are wrong.
+        var both = database.Run(tickets => tickets.Where(t => (t.Asset as Device) != null || t.Customer.GetType() == typeof(Party)));
+
+        Assert.Equal((Outcome.Wrong, "as"), (cast.Outcome, cast.RightWithIs));
+        Assert.Equal((Outcome.Wrong, "GetType"), (getType.Outcome, getType.RightWithIs));
+        Assert.Equal((Outcome.Wrong, "as, GetType"), (both.Outcome, both.RightWithIs));
+    }
 
     private RunLine Run(ModelKind kind, Expression<Func<IQueryable<Ticket>, IQueryable>> query, bool dropTables = false)
     {

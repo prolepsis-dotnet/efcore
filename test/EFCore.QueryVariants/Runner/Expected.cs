@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore.Query;
 
 namespace Microsoft.EntityFrameworkCore.QueryVariants;
 
@@ -19,8 +20,8 @@ public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
 
     protected override Expression VisitMember(MemberExpression node)
     {
-        if (node.Expression is null or ParameterExpression
-            || !HelpDesk.IsEntity(node.Expression.Type))
+        // A parameter can be null too: the missing side of a left join, projected and then used in a lambda.
+        if (node.Expression is null || !HelpDesk.HasMembers(node.Expression.Type))
         {
             return base.VisitMember(node);
         }
@@ -28,9 +29,12 @@ public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
         var instance = Visit(node.Expression);
         var isNull = Expression.Equal(instance, Expression.Constant(null, instance.Type));
         Expression value = Expression.MakeMemberAccess(instance, node.Member);
-        if (IsList(node.Type))
+        if (Expressions.IsCollection(node.Type))
         {
-            return Expression.Condition(isNull, Expression.New(node.Type), value);
+            var empty = node.Type.IsArray
+                ? (Expression)Expression.NewArrayBounds(node.Type.GetElementType()!, Expression.Constant(0))
+                : Expression.New(node.Type);
+            return Expression.Condition(isNull, empty, value);
         }
 
         var lifted = Lift(node.Type);
@@ -44,6 +48,19 @@ public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
         if (node.NodeType is ExpressionType.AndAlso or ExpressionType.OrElse)
         {
             return Expression.MakeBinary(node.NodeType, Coerce(left, typeof(bool)), Coerce(right, typeof(bool)));
+        }
+
+        if (node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual
+            && (HelpDesk.IsComplex(node.Left.Type) || HelpDesk.IsComplex(node.Right.Type)))
+        {
+            // Two complex values are equal when their content is, but the == of their classes compares references.
+            var equals = Expression.Call(typeof(object), nameof(Equals), null, left, right);
+            return node.NodeType == ExpressionType.Equal ? equals : Expression.Not(equals);
+        }
+
+        if (node.NodeType == ExpressionType.ArrayIndex)
+        {
+            return ItemAt(left, right);
         }
 
         if (node.NodeType == ExpressionType.Coalesce)
@@ -87,8 +104,15 @@ public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
         }
 
         var operand = Visit(node.Operand);
+        if (node.NodeType == ExpressionType.Convert && HelpDesk.IsEntity(node.Operand.Type) && node.Type.IsSubclassOf(node.Operand.Type))
+        {
+            // In SQL, a cast to another type of the hierarchy gives no value. In C#, it throws.
+            return Expression.TypeAs(operand, node.Type);
+        }
+
         return node.NodeType switch
         {
+            ExpressionType.TypeAs => Expression.TypeAs(operand, node.Type),
             ExpressionType.Not when node.Type == typeof(bool) => Expression.Not(Coerce(operand, typeof(bool))),
             ExpressionType.Convert => Expression.Convert(operand, IsNullable(operand.Type) ? Lift(node.Type) : node.Type),
             _ => Expression.MakeUnary(node.NodeType, operand, operand.Type)
@@ -112,6 +136,28 @@ public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
     {
         if (node.Method.DeclaringType == typeof(Values))
         {
+            return Visit(node.Arguments[0]);
+        }
+
+        if (node is { Method.Name: "get_Item", Object: { } list })
+        {
+            return ItemAt(Visit(list), Visit(node.Arguments[0]));
+        }
+
+        if (node.Method.Name != "Contains"
+            && node.Arguments is [MethodCallExpression { Method: { Name: "op_Implicit" } conversion, Arguments: [var array] }, ..]
+            && conversion.ReturnType.IsByRefLike)
+        {
+            // Max of a span, for example, can't be evaluated from a tree. Enumerable has the same method.
+            return Visit(
+                Expression.Call(
+                    typeof(Enumerable), node.Method.Name, node.Method.GetGenericArguments().Length == 0 ? null : node.Method.GetGenericArguments(),
+                    [array, .. node.Arguments.Skip(1)]));
+        }
+
+        if (Includes.IsInclude(node.Method) || Includes.IsSplitQuery(node.Method))
+        {
+            // The objects in memory have everything loaded. What should be loaded is written from the include itself.
             return Visit(node.Arguments[0]);
         }
 
@@ -195,10 +241,18 @@ public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
 
     private static bool IsOnTable(Expression query)
         => query is MethodCallExpression call
-            && (call.Method.DeclaringType == typeof(Tables) || call.Method.DeclaringType == typeof(Queryable) && IsOnTable(call.Arguments[0]));
+            && (call.Method.DeclaringType == typeof(Tables)
+                || (call.Method.DeclaringType == typeof(Queryable) || Includes.IsInclude(call.Method) || Includes.IsSplitQuery(call.Method))
+                && IsOnTable(call.Arguments[0]));
 
-    private static bool IsList(Type type)
-        => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>);
+    // Where there is no item at a position, SQL has no value.
+    private Expression ItemAt(Expression list, Expression index)
+    {
+        var element = Expressions.Element(list);
+        var lifted = Lift(element);
+        var source = lifted == element ? list : Expression.Call(typeof(Enumerable), nameof(Enumerable.Cast), [lifted], list);
+        return Expression.Call(typeof(Enumerable), nameof(Enumerable.ElementAtOrDefault), [lifted], source, index);
+    }
 
     private static bool IsNullable(Type type)
         => Nullable.GetUnderlyingType(type) != null;
@@ -207,7 +261,9 @@ public class Expected(ParameterExpression root, Graph data) : ExpressionVisitor
         => type.IsValueType && !IsNullable(type) ? typeof(Nullable<>).MakeGenericType(type) : type;
 
     private static Expression Coerce(Expression expression, Type type)
-        => type.IsAssignableFrom(expression.Type) && type.IsValueType == expression.Type.IsValueType
+        // The query after an Include is stripped is only a query.
+        => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IIncludableQueryable<,>)
+            || type.IsAssignableFrom(expression.Type) && type.IsValueType == expression.Type.IsValueType
             ? expression
             : Nullable.GetUnderlyingType(expression.Type) == type
                 ? Expression.Call(expression, nameof(Nullable<>.GetValueOrDefault), null)

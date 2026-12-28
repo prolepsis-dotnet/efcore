@@ -19,9 +19,24 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
 
     public RunLine Run(Variant variant)
     {
+        var line = RunOnce(variant);
+        return line.Outcome == Outcome.Wrong ? line with { RightWithIs = FindRightWithIs(variant) } : line;
+    }
+
+    private string? FindRightWithIs(Variant variant)
+        => TypeTestRewriter.Kinds
+            .Where(
+                kinds => TypeTestRewriter.Rewrite(variant.Body, kinds) is { } other
+                    && RunOnce(variant with { Body = other }).Outcome == Outcome.Ok)
+            .Select(kinds => string.Join(", ", kinds)).FirstOrDefault();
+
+    private RunLine RunOnce(Variant variant)
+    {
         var line = new RunLine(variant.Id, variant.Mutations.ToArray(), CSharpPrinter.Print(variant.Body), Outcome.Ok);
-        var orderings = FindOrderings(variant.Body);
+        var includes = Includes.Find(variant.Body);
+        var orderedLists = Orderings.FindLists(variant.Body);
         var isChecked = kind != ModelKind.RequiredFiltered || !UsesHiddenAgents(variant.Body);
+        line = line with { ReadsHiddenRows = !isChecked };
 
         List<string> expectedRows = [];
         List<string>? expectedKeys = null;
@@ -29,9 +44,10 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
         {
             try
             {
-                var expected = Execute(_graph.Tickets.AsQueryable().Provider, new Expected(variant.Root, _graph).Visit(variant.Body));
-                expectedRows = expected.Select(Format).ToList();
-                expectedKeys = GetKeys(expected, orderings, variant.Root);
+                var expected = ExecuteInMemory(variant.Body, variant.Root, _graph);
+                var loaded = new LoadedFormatter(includes, orderedLists, variant.Root, _graph);
+                expectedRows = expected.Select(e => Format(e, null, loaded)).ToList();
+                expectedKeys = Orderings.GetKeys(variant.Body, variant.Root, _graph);
             }
             catch (Exception)
             {
@@ -42,6 +58,11 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
 
         using var db = new HelpDesk(kind, configure);
         db.Database.SetCommandTimeout(commandTimeout);
+        if (Tracking.IsNeeded(variant.Body))
+        {
+            db.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
+        }
+
         var set = (IQueryable)db.Tickets;
         var query = new QueryPreparer(variant.Root, db).Visit(HasLeftJoin ? variant.Body : ReplaceLeftJoins(variant.Body));
         string? sql = null, sqlError = null;
@@ -58,7 +79,8 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
         try
         {
             var actual = Execute(set.Provider, query);
-            var rows = actual.Select(Format).ToList();
+            var actualLoaded = new LoadedFormatter(includes, orderedLists, variant.Root, null);
+            var rows = actual.Select(a => Format(a, _graph, actualLoaded)).ToList();
             line = line with { Sql = sql ?? sqlError };
             if (!isChecked)
             {
@@ -67,9 +89,9 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
 
             return line with
             {
-                Outcome = Compare(rows, GetKeys(actual, orderings, variant.Root), expectedRows, expectedKeys),
-                Result = Join(rows, orderings.Count > 0),
-                Expected = Join(expectedRows, orderings.Count > 0)
+                Outcome = Compare(rows, expectedRows, expectedKeys),
+                Result = Join(rows, expectedKeys != null),
+                Expected = Join(expectedRows, expectedKeys != null)
             };
         }
         catch (Exception exception)
@@ -101,15 +123,36 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
     ///     Rows must be the same, duplicates included. Their order matters only as far as the ordering keys say: rows with equal keys can
     ///     come in any order.
     /// </summary>
-    internal static Outcome Compare(
-        IReadOnlyList<string> rows,
-        IReadOnlyList<string>? keys,
-        IReadOnlyList<string> expectedRows,
-        IReadOnlyList<string>? expectedKeys)
-        => rows.Order(StringComparer.Ordinal).SequenceEqual(expectedRows.Order(StringComparer.Ordinal))
-            && (keys == null || expectedKeys == null || keys.SequenceEqual(expectedKeys))
-                ? Outcome.Ok
-                : Outcome.Wrong;
+    /// <param name="rows">The rows of the database.</param>
+    /// <param name="expectedRows">The rows in memory.</param>
+    /// <param name="expectedKeys">What each of the expected rows is ordered by, or null when they have no order.</param>
+    internal static Outcome Compare(IReadOnlyList<string> rows, IReadOnlyList<string> expectedRows, IReadOnlyList<string>? expectedKeys)
+    {
+        if (rows.Count != expectedRows.Count)
+        {
+            return Outcome.Wrong;
+        }
+
+        for (var (start, end) = (0, 0); start < rows.Count; start = end)
+        {
+            // Up to the next key: these rows can come in any order.
+            end = expectedKeys == null ? rows.Count : start + 1;
+            while (end < rows.Count && expectedKeys![end] == expectedKeys[start])
+            {
+                end++;
+            }
+
+            if (!Sorted(rows, start, end).SequenceEqual(Sorted(expectedRows, start, end)))
+            {
+                return Outcome.Wrong;
+            }
+        }
+
+        return Outcome.Ok;
+
+        static IEnumerable<string> Sorted(IReadOnlyList<string> rows, int start, int end)
+            => rows.Skip(start).Take(end - start).Order(StringComparer.Ordinal);
+    }
 
     private static Outcome Classify(Exception exception)
         => exception switch
@@ -117,45 +160,18 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
             SqlException or SqliteException => Outcome.SqlError,
             InvalidOperationException e when e.Message.Contains("could not be translated")
                 || e.Message.Contains("Translation of")
+                || e.Message.Contains("Unable to translate")
                 || e.Message.Contains("requires the SQL APPLY operation")
                 => Outcome.NotTranslated,
             _ => Outcome.Throws
         };
 
-    // The orderings that decide the order of the result, outermost first. Empty when the last operator is something else.
-    private static List<LambdaExpression> FindOrderings(Expression query)
+    /// <summary>Runs the query on the objects of the graph.</summary>
+    internal static List<object?> ExecuteInMemory(Expression query, ParameterExpression root, Graph graph)
     {
-        var orderings = new List<LambdaExpression>();
-        while (query is MethodCallExpression { Method.Name: "Skip" or "Take" } paging)
-        {
-            query = paging.Arguments[0];
-        }
-
-        while (query is MethodCallExpression { Method.Name: "ThenBy" or "ThenByDescending" } thenBy)
-        {
-            orderings.Add(Expected.Unquote(thenBy.Arguments[1]));
-            query = thenBy.Arguments[0];
-        }
-
-        if (query is MethodCallExpression { Method.Name: "OrderBy" or "OrderByDescending" } orderBy)
-        {
-            orderings.Add(Expected.Unquote(orderBy.Arguments[1]));
-            return orderings;
-        }
-
-        return [];
-    }
-
-    private List<string>? GetKeys(List<object?> items, List<LambdaExpression> orderings, ParameterExpression root)
-    {
-        if (orderings.Count == 0)
-        {
-            return null;
-        }
-
-        var visitor = new Expected(root, _graph);
-        var selectors = orderings.Select(o => Expression.Lambda(visitor.Visit(o.Body), o.Parameters).Compile()).ToList();
-        return items.Select(_graph.Find).Select(item => string.Join("|", selectors.Select(s => Format(s.DynamicInvoke(item))))).ToList();
+        // A query on another table than the tickets has no provider in memory, so the whole of it is compiled.
+        var result = Expression.Lambda(new Expected(root, graph).Visit(query)).Compile().DynamicInvoke();
+        return ((IEnumerable)result!).Cast<object?>().ToList();
     }
 
     private static List<object?> Execute(IQueryProvider provider, Expression query)
@@ -173,23 +189,72 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
     private static string Join(List<string> rows, bool isOrdered)
         => string.Join(" ", isOrdered ? rows : rows.Order(StringComparer.Ordinal));
 
-    internal static string Format(object? value)
+    /// <param name="value">A row of a result, or a part of one.</param>
+    /// <param name="data">For a result of the database: entities are compared with these, and a value that differs is written.</param>
+    /// <param name="loaded">What the query includes, to write with the entities.</param>
+    /// <param name="path">Where the value is in its row.</param>
+    internal static string Format(object? value, Graph? data = null, LoadedFormatter? loaded = null, string path = "")
         => value switch
         {
             null => "null",
             string s => $"\"{s}\"",
             double d => Math.Round(d, 6).ToString("R", CultureInfo.InvariantCulture),
-            IRow row => "{" + string.Join(", ", row.Values.Select(Format)) + "}",
-            IEnumerable group when Expressions.IsGrouping(GetGrouping(group)) => FormatGroup(group),
-            _ when HelpDesk.IsEntity(value.GetType()) => $"{value.GetType().Name}#{value.GetType().GetProperty("Id")!.GetValue(value)}",
+            IEnumerable list when !Expressions.IsGrouping(GetGrouping(list)) => FormatList(list, data, loaded?.IsOrdered(path) ?? false),
+            IRow row => "{" + string.Join(
+                ", ", row.Values.Select((v, i) => Format(v, data, loaded, (path == "" ? "" : path + ".") + "ABCD"[i]))) + "}",
+            IEnumerable group when Expressions.IsGrouping(GetGrouping(group)) => FormatGroup(group, data, loaded, path),
+            _ when HelpDesk.IsEntity(value.GetType()) => FormatEntity(value, data)
+                + (loaded?.Loaded(path, value, e => FormatEntity(e, data)) ?? ""),
+            _ when HelpDesk.HasMembers(value.GetType()) => FormatValue(value),
             IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
             _ => value.ToString()!
         };
 
     // The elements have no order, but the test for a wrong order must see the group as a whole.
-    private static string FormatGroup(IEnumerable group)
-        => Format(GetGrouping(group).GetProperty("Key")!.GetValue(group))
-            + $": [{string.Join(' ', group.Cast<object?>().Select(Format).Order(StringComparer.Ordinal))}]";
+    private static string FormatGroup(IEnumerable group, Graph? data, LoadedFormatter? loaded, string path)
+        => Format(GetGrouping(group).GetProperty("Key")!.GetValue(group), data)
+            + $": [{string.Join(' ', group.Cast<object?>().Select(v => Format(v, data, loaded, (path == "" ? "" : path + ".") + "[]")).Order(StringComparer.Ordinal))}]";
+
+    // Only the type and the id, except when a value isn't the one that was saved.
+    private static string FormatEntity(object entity, Graph? data)
+    {
+        var type = entity.GetType();
+        var id = Graph.GetId(entity);
+        var name = $"{type.Name}#{id}";
+        if (data?.Get(type, id) is not { } saved || saved == entity)
+        {
+            return name;
+        }
+
+        var differences = type.GetProperties().Where(IsContent)
+            .Select(p => (p.Name, Actual: FormatContent(p.GetValue(entity)), Saved: FormatContent(p.GetValue(saved))))
+            .Where(p => p.Actual != p.Saved)
+            .Select(p => $"{p.Name}={p.Actual}").ToList();
+        return differences.Count == 0 ? name : $"{name}({string.Join(", ", differences)})";
+    }
+
+    // What is loaded with an entity or a value, without any navigation: scalars, and owned and complex values.
+    private static bool IsContent(PropertyInfo property)
+        => Expressions.IsScalar(property.PropertyType)
+            || HelpDesk.IsOwned(property.PropertyType)
+            || HelpDesk.IsComplex(property.PropertyType)
+            || Expressions.IsJsonCollection(property.PropertyType)
+            || property.PropertyType == typeof(List<Note>);
+
+    private static string FormatContent(object? value)
+        => value is IEnumerable values and not string ? FormatList(values, null) : Format(value);
+
+    // Entities and notes come from tables, in any order unless the query has one. Other items come from JSON, which keeps theirs.
+    private static string FormatList(IEnumerable list, Graph? data, bool isOrdered = false)
+    {
+        var items = list.Cast<object?>().ToList();
+        var texts = items.Select(v => Format(v, data));
+        return $"[{string.Join(' ', !isOrdered && items.Any(v => v is Note || v != null && HelpDesk.IsEntity(v.GetType())) ? texts.Order(StringComparer.Ordinal) : texts)}]";
+    }
+
+    private static string FormatValue(object value)
+        => "{" + string.Join(
+            ", ", value.GetType().GetProperties().Where(IsContent).Select(p => $"{p.Name}={FormatContent(p.GetValue(value))}")) + "}";
 
     private static Type GetGrouping(IEnumerable group)
         => group.GetType().GetInterfaces().FirstOrDefault(Expressions.IsGrouping) ?? typeof(object);

@@ -18,6 +18,7 @@ public static class Mutators
         new("scalar", ChangeScalar),
         new("variable", ConstantToVariable),
         new("share", ShareVariable),
+        new("sharelist", ShareList),
         new("list", ChangeList),
         new("mark", MarkValue),
         new("order", AddOrdering),
@@ -28,7 +29,12 @@ public static class Mutators
         new("aggregate", ChangeAggregate),
         new("reproject", AddProjection),
         new("join", AddJoin),
-        new("optional", ChangeJoin)
+        new("optional", ChangeJoin),
+        new("oftype", AddOfType),
+        new("setop", AddSetOperation),
+        new("include", AddInclude),
+        new("split", AddSplitQuery),
+        new("collection", AddCollection)
     ];
 
     private static QueryChain? AddWhere(QueryChain chain, Expressions expressions)
@@ -64,7 +70,7 @@ public static class Mutators
     private static QueryChain? ChangeScalar(QueryChain chain, Expressions expressions)
         => ReplaceNode(
             chain, expressions,
-            (node, _) => node is MemberExpression { Expression: { } instance } && node.Type == typeof(int) && HelpDesk.IsEntity(instance.Type),
+            (node, _) => node is MemberExpression { Expression: { } instance } && node.Type == typeof(int) && HelpDesk.HasMembers(instance.Type),
             (_, element) => expressions.Int(element, 1));
 
     private static QueryChain? ConstantToVariable(QueryChain chain, Expressions expressions)
@@ -107,6 +113,38 @@ public static class Mutators
                 .Where(s => (Nullable.GetUnderlyingType(s.Type) ?? s.Type) == (Nullable.GetUnderlyingType(variable.Type) ?? variable.Type)).ToList();
     }
 
+    /// <summary>Uses one variable with a list twice: instead of another list, or in a new condition.</summary>
+    private static QueryChain? ShareList(QueryChain chain, Expressions expressions)
+    {
+        var finder = new ValueFinder(chain);
+        var lists = finder.Values.Where(v => Expressions.IsVariable(v) && Expressions.GetListKind(v.Type) != null).ToList();
+        if (lists.Count == 0)
+        {
+            return null;
+        }
+
+        var list = expressions.Pick(lists);
+        var others = lists.Where(l => l != list && l.Type == list.Type).ToList();
+        if (others.Count > 0)
+        {
+            return chain.Replace(expressions.Pick(others), list);
+        }
+
+        var type = Expressions.Element(list);
+        return ReplaceNode(
+            chain, expressions, (node, element) => node.Type == typeof(bool) && Comparable(element).Count > 0,
+            (node, element) => Expression.MakeBinary(
+                expressions.Pick(ExpressionType.AndAlso, ExpressionType.OrElse), node,
+                Expressions.Contains(
+                    list,
+                    Expressions.GetListKind(list.Type) is { } && expressions.Pick(Comparable(element)) is var value && value.Type == type
+                        ? value
+                        : Expressions.MakeNullable(expressions.Pick(Comparable(element))))));
+
+        List<Expression> Comparable(ParameterExpression element)
+            => Expressions.Scalars(element).Where(s => s.Type == type || Nullable.GetUnderlyingType(type) == s.Type).ToList();
+    }
+
     private static QueryChain? ChangeList(QueryChain chain, Expressions expressions)
         => ReplaceNode(
             chain, expressions, (node, _) => node is MethodCallExpression { Method.Name: "Contains" },
@@ -121,6 +159,95 @@ public static class Mutators
             (node, _) => expressions.Mark(node));
     }
 
+    /// <summary>Takes only the elements of a derived type.</summary>
+    private static QueryChain? AddOfType(QueryChain chain, Expressions expressions)
+    {
+        var places = Enumerable.Range(0, chain.ElementTypes.Count)
+            .Where(i => HelpDesk.GetDerivedTypes(chain.ElementTypes[i]).Count > 0).ToList();
+        if (places.Count == 0)
+        {
+            return null;
+        }
+
+        var index = expressions.Pick(places);
+        return chain.Insert(index, new Step("OfType", [], expressions.Pick(HelpDesk.GetDerivedTypes(chain.ElementTypes[index]))));
+    }
+
+    /// <summary>Combines the query up to some place with a variant of it.</summary>
+    private static QueryChain? AddSetOperation(QueryChain chain, Expressions expressions)
+    {
+        var index = PickIndex(chain, expressions);
+        var type = chain.ElementTypes[index];
+        if (Expressions.IsGrouping(type) || chain.Steps.Count(s => s.IsSetOperation) >= 2 || chain.First(index) is not { } other)
+        {
+            return null;
+        }
+
+        // Another condition on the other side, and sometimes paging.
+        if (Expressions.Supports(type))
+        {
+            var element = expressions.Parameter(type);
+            other = other.Add(new Step("Where", [Expression.Lambda(expressions.Bool(element, 1), element)]));
+        }
+
+        if (other != null && expressions.OneIn(4))
+        {
+            var element = expressions.Parameter(type);
+            if (HelpDesk.IsEntity(type) && type.GetProperty("Id") != null)
+            {
+                other = other.Add(
+                    new Step("OrderBy", [Expression.Lambda(Expression.Property(element, "Id"), element)]),
+                    new Step(expressions.Pick("Skip", "Take"), [Expression.Constant(expressions.Pick(1, 2, 9))]));
+            }
+        }
+
+        return other == null
+            ? null
+            : chain.Insert(index, new Step(expressions.Pick("Union", "Concat", "Except", "Intersect"), [other.ToExpression()]));
+    }
+
+    /// <summary>Loads a navigation of the entities at some place, and sometimes more from there.</summary>
+    private static QueryChain? AddInclude(QueryChain chain, Expressions expressions)
+    {
+        var places = Enumerable.Range(0, chain.ElementTypes.Count).Where(i => HelpDesk.IsEntity(chain.ElementTypes[i])).ToList();
+        if (places.Count == 0 || chain.Steps.Count(s => s.IsInclude) >= 4)
+        {
+            return null;
+        }
+
+        var index = expressions.Pick(places);
+        var steps = expressions.Include(chain.ElementTypes[index]);
+        return steps.Count == 0 ? null : chain.Insert(index, steps);
+    }
+
+    private static QueryChain? AddSplitQuery(QueryChain chain, Expressions expressions)
+        => chain.Steps.Any(s => s.Method == "AsSplitQuery")
+            ? null
+            : chain.Insert(expressions.OneIn(2) ? 0 : chain.Steps.Count, new Step("AsSplitQuery", []));
+
+    /// <summary>Projects a collection, next to what is projected already.</summary>
+    private static QueryChain? AddCollection(QueryChain chain, Expressions expressions)
+    {
+        var type = chain.ElementTypes[^1];
+        if (!Expressions.HasEntities(type))
+        {
+            return null;
+        }
+
+        var element = expressions.Parameter(type);
+        if (expressions.ProjectedCollection(element) is not { } collection)
+        {
+            return null;
+        }
+
+        if (FindProjection(chain, out var index, out var parameter, out var values) && index == chain.Steps.Count - 1)
+        {
+            return null;
+        }
+
+        return chain.Add(new Step("Select", [Expression.Lambda(Seeds.NewRow([expressions.Scalar(element), collection]), element)]));
+    }
+
     private static QueryChain? AddJoin(QueryChain chain, Expressions expressions)
     {
         // More joins would only make the results large.
@@ -130,9 +257,14 @@ public static class Mutators
         }
 
         var index = expressions.Pick(
-            Enumerable.Range(0, chain.ElementTypes.Count).Where(i => Expressions.HasEntities(chain.ElementTypes[i])).ToList());
+            Enumerable.Range(0, chain.ElementTypes.Count).Where(i => CanBeJoined(chain.ElementTypes[i])).ToList());
         return chain.Insert(index, expressions.Join(chain.ElementTypes[index]));
     }
+
+    // A join needs a number for its key.
+    private static bool CanBeJoined(Type type)
+        => Expressions.HasEntities(type)
+            && Expressions.Scalars(Expression.Parameter(type)).Any(s => (Nullable.GetUnderlyingType(s.Type) ?? s.Type) == typeof(int));
 
     /// <summary>Makes an inner join from a left join, or the other way around.</summary>
     private static QueryChain? ChangeJoin(QueryChain chain, Expressions expressions)
@@ -230,8 +362,9 @@ public static class Mutators
         }
 
         var element = expressions.Parameter(chain.ElementTypes[index]);
-        var key = expressions.Pick(0, 1, 2, 3, 4, 5) switch
+        var key = expressions.Pick(0, 1, 2, 3, 4, 5, 6) switch
         {
+            6 when expressions.Complex(element) is { } complex => complex,
             0 => Seeds.NewRow([expressions.Scalar(element), expressions.Scalar(element)]),
             1 => expressions.Int(element, 1),
             2 => expressions.Bool(element, 1),
@@ -282,17 +415,21 @@ public static class Mutators
             members.RemoveAt(0);
         }
 
+        // A row has four values at most, but the rows inside of it can have more.
+        members = members.Take(4).ToList();
+
         return members.Count == 0 ? null : chain.Add(new Step("Select", [Expression.Lambda(Seeds.NewRow(members), element)]));
     }
 
     private static Expression NewValue(ParameterExpression element, Expressions expressions)
         => Expressions.IsGrouping(element.Type) ? expressions.Aggregate(element)
             : !Expressions.HasEntities(element.Type) ? expressions.Scalar(element)
-            : expressions.Pick(0, 1, 2, 3) switch
+            : expressions.Pick(0, 1, 2, 3, 4) switch
             {
                 0 => expressions.Int(element, 1),
                 1 => expressions.NullableInt(element),
                 2 => expressions.Bool(element, 1),
+                3 => expressions.Entity(element),
                 _ => expressions.Scalar(element)
             };
 
@@ -441,8 +578,31 @@ public static class Mutators
             return node;
         }
 
+        // An index that is changed can be out of range, where C# throws. What is inside EF.Parameter is a parameter already.
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            if (node.Method.DeclaringType == typeof(Values))
+            {
+                return node;
+            }
+
+            if (node is { Method.Name: "get_Item", Object: { } list })
+            {
+                Visit(list);
+                return node;
+            }
+
+            return base.VisitMethodCall(node);
+        }
+
         protected override Expression VisitBinary(BinaryExpression node)
         {
+            if (node.NodeType == ExpressionType.ArrayIndex)
+            {
+                Visit(node.Left);
+                return node;
+            }
+
             if (IsConvertedEnum(node.Left))
             {
                 _foldedEnums.Add(node.Right is UnaryExpression { NodeType: ExpressionType.Convert } convert ? convert.Operand : node.Right);

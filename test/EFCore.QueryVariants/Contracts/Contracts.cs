@@ -28,4 +28,17 @@ public record RunLine(
     string? Result = null,
     string? Expected = null,
     string? Error = null,
-    string? Sql = null);
+    string? Sql = null)
+{
+    /// <summary>
+    ///     Whether the query uses a required reference to rows that a filter hides. Nothing in memory says what is right then, not even whether
+    ///     a missing value is an error.
+    /// </summary>
+    public bool ReadsHiddenRows { get; init; }
+
+    /// <summary>
+    ///     Which tests for a type make the result wrong: it is right when those are written with <c>is</c>. "as" is for <c>x as T != null</c>,
+    ///     "GetType" for <c>x.GetType() == typeof(T)</c>, and "as, GetType" when it takes both.
+    /// </summary>
+    public string? RightWithIs { get; init; }
+}

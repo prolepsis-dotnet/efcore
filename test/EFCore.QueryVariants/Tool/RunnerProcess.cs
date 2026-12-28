@@ -22,7 +22,14 @@ public record RunRequest(string Seed, string Model, string Database, int Count, 
 /// </summary>
 public class RunnerProcess(TimeSpan? patience = null)
 {
-    private static readonly SemaphoreSlim Slots = new(Math.Max(2, Environment.ProcessorCount / 3));
+    /// <summary>An environment variable that limits how many runners run at a time.</summary>
+    public const string ParallelVariable = "QUERY_VARIANTS_PARALLEL";
+
+    private static readonly Lazy<SemaphoreSlim> Slots = new(
+        () => new SemaphoreSlim(
+            int.TryParse(Environment.GetEnvironmentVariable(ParallelVariable), out var parallel) && parallel > 0
+                ? parallel
+                : Math.Max(2, Environment.ProcessorCount / 3)));
 
     private readonly TimeSpan _patience = patience ?? TimeSpan.FromMinutes(1);
 
@@ -82,14 +89,14 @@ public class RunnerProcess(TimeSpan? patience = null)
 
     private async Task<IReadOnlyList<RunLine>> RunAsync(string command, Build build, RunRequest request)
     {
-        await Slots.WaitAsync();
+        await Slots.Value.WaitAsync();
         try
         {
             return await RunAllAsync(command, build, request);
         }
         finally
         {
-            Slots.Release();
+            Slots.Value.Release();
         }
     }
 

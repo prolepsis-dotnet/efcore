@@ -3,6 +3,7 @@
 
 using System.Linq.Expressions;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Microsoft.EntityFrameworkCore.QueryVariants;
 
@@ -12,12 +13,22 @@ public sealed class TestDatabase : IDisposable
     private readonly SqliteConnection _connection = new("Data Source=:memory:");
     private readonly Executor _executor;
 
-    public TestDatabase(ModelKind kind = ModelKind.Plain)
+    /// <param name="kind">The model.</param>
+    /// <param name="interceptor">Changes what the queries do, to stand for a bug.</param>
+    public TestDatabase(ModelKind kind = ModelKind.Plain, IInterceptor? interceptor = null)
     {
         _connection.Open();
         using var db = new HelpDesk(kind, b => b.UseSqlite(_connection));
         Data.Seed(db);
-        _executor = new Executor(kind, b => b.UseSqlite(_connection));
+        _executor = new Executor(
+            kind, b =>
+            {
+                b.UseSqlite(_connection);
+                if (interceptor != null)
+                {
+                    b.AddInterceptors(interceptor);
+                }
+            });
     }
 
     public void Dispose()
