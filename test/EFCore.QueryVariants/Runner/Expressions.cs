@@ -183,13 +183,13 @@ public class Expressions(Random random)
                 .SelectMany(p => IsScalar(p.Type) ? [p] : RowValues(p))
             : [];
 
-    /// <summary>An entity that can be reached from the element, which can be missing.</summary>
     /// <summary>A complex value that can be reached from the element, or null when there is none.</summary>
     public Expression? Complex(Expression root)
         => References(root, isOptional: false, depth: 2).Select(r => r.Path).Where(p => HelpDesk.IsComplex(p.Type)).ToList() is [_, ..] values
             ? WriteCasts(Pick<Expression>(values))
             : null;
 
+    /// <summary>An entity that can be reached from the element, which can be missing.</summary>
     public Expression Entity(Expression root)
         => WriteCasts(Pick(References(root, isOptional: false, depth: 2).Select(r => r.Path).Where(p => p is not UnaryExpression).ToList()));
 
@@ -548,10 +548,23 @@ public class Expressions(Random random)
             ListKind.ReadOnlyList => Variable(values.ToList(), typeof(IReadOnlyList<T>)),
             ListKind.ReadOnlyCollection => Variable(values.ToList(), typeof(IReadOnlyCollection<T>)),
             ListKind.ImmutableList => Variable(values.ToImmutableList(), typeof(ImmutableList<T>)),
-            ListKind.ImmutableHashSet => Variable(values.ToImmutableHashSet(), typeof(ImmutableHashSet<T>)),
+            ListKind.ImmutableHashSet => Variable(values.ToImmutableHashSet(new StableComparer<T>()), typeof(ImmutableHashSet<T>)),
             ListKind.ReadOnlyWrapper => Variable(values.ToList().AsReadOnly(), typeof(ReadOnlyCollection<T>)),
             _ => Variable(values.ToImmutableArray(), typeof(ImmutableArray<T>))
         };
+
+    /// <summary>
+    ///     An immutable set returns its values in the order of their hash codes, and those of strings are different in every process. The query
+    ///     would then have another id and other SQL in each build that is compared.
+    /// </summary>
+    private sealed class StableComparer<T> : IEqualityComparer<T>
+    {
+        public bool Equals(T? x, T? y)
+            => EqualityComparer<T>.Default.Equals(x, y);
+
+        public int GetHashCode(T value)
+            => value is string text ? text.Aggregate(0, (hash, c) => unchecked(hash * 31 + c)) : EqualityComparer<T>.Default.GetHashCode(value!);
+    }
 
     /// <summary>Returns null when the type isn't one for a list of values.</summary>
     public static ListKind? GetListKind(Type type)

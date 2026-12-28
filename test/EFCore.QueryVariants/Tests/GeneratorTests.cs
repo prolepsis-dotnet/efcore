@@ -10,6 +10,17 @@ namespace Microsoft.EntityFrameworkCore.QueryVariants;
 
 public class GeneratorTests
 {
+    // The builds run in processes of their own, and each has other hash codes for strings.
+    [Fact]
+    public void Immutable_set_of_strings_has_the_same_order_in_every_process()
+    {
+        var list = Expressions.ListVariable(ListKind.ImmutableHashSet, new[] { "one", "two", "three", "four", "five", "six", "seven", "eight" });
+
+        Assert.Equal(
+            "var p0 = new string[] { \"one\", \"six\", \"two\", \"five\", \"four\", \"eight\", \"seven\", \"three\" }.ToImmutableHashSet();\np0",
+            CSharpPrinter.Print(list));
+    }
+
     public static TheoryData<string> SeedNames
         => new(Seeds.All.Keys);
 
