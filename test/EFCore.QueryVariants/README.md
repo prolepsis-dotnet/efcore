@@ -162,7 +162,11 @@ When a failure is a bug that is tracked somewhere, add it to `known-issues.json`
 match. Make them narrow: a wide one hides other bugs. A known issue never hides a query that is newly broken.
 
 - A null matches anything.
-- For a bug that gives a wrong result, use the error `^$`, so that the entry doesn't match queries that throw.
+- For a bug that gives a wrong result, use the error `^$`, so that the entry doesn't match queries that throw. Every other wrong result of a
+  query with that shape is hidden too, so say how the result is wrong if you can. `Results` is a regular expression for the expected result, a
+  line break, and the actual result.
+- `IsRightWithIs` is for bugs in tests such as `x as T != null` and `x.GetType() == typeof(T)`. The tool runs a wrong query again with `is`
+  instead, and the entry matches only if that is right.
 - `Model` and `WorksOnEF10` make an entry narrower. Use `WorksOnEF10` whenever all queries of the bug agree on it.
 - An issue can have several entries, for example one for wrong results and one for errors.
 - Ask what the bug needs, and require that. For a wrong result, the SQL often says more than the C#.

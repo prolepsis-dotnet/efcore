@@ -74,11 +74,15 @@ public class Executor(ModelKind kind, Action<DbContextOptionsBuilder> configure,
                 return line with { Outcome = Outcome.Unchecked, Result = Join(rows, isOrdered: false) };
             }
 
+            var outcome = Compare(rows, expectedRows, expectedKeys);
             return line with
             {
-                Outcome = Compare(rows, expectedRows, expectedKeys),
+                Outcome = outcome,
                 Result = Join(rows, expectedKeys != null),
-                Expected = Join(expectedRows, expectedKeys != null)
+                Expected = Join(expectedRows, expectedKeys != null),
+                IsRightWithIs = outcome == Outcome.Wrong
+                    && TypeTestRewriter.Rewrite(variant.Body) is { } other
+                    && Run(variant with { Body = other }).Outcome == Outcome.Ok
             };
         }
         catch (Exception exception)

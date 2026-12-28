@@ -213,6 +213,36 @@ public sealed class ExecutorTests : IDisposable
         Assert.True(SingleBuild.IsFailure(line));
     }
 
+    [Theory]
+    // https://github.com/prolepsis-dotnet/efcore/issues/257
+    [InlineData(typeof(Device), false)]
+    // https://github.com/prolepsis-dotnet/efcore/issues/401
+    [InlineData(typeof(Party), true)]
+    public void Wrong_test_for_a_type_is_right_with_is(Type type, bool useGetType)
+    {
+        using var database = new TestDatabase();
+
+        var line = database.RunWhere(
+            t => useGetType
+                ? Expression.Equal(
+                    Expression.Call(Expression.Property(t, "Customer"), typeof(object).GetMethod(nameof(GetType))!), Expression.Constant(type, typeof(Type)))
+                : Expression.NotEqual(Expression.TypeAs(Expression.Property(t, "Asset"), type), Expression.Constant(null, type)));
+
+        Assert.Equal((Outcome.Wrong, true), (line.Outcome, line.IsRightWithIs));
+    }
+
+    [Fact]
+    public void Other_wrong_result_next_to_a_test_for_a_type_is_not_right_with_is()
+    {
+        using var database = new TestDatabase();
+
+        // The first condition is our issue 73.
+        var line = database.Run(
+            tickets => tickets.Where(t => t.Channel == Channel.Web && t.Channel.Equals(Channel.Web) || (t.Asset as Device) != null && t.Id < 5));
+
+        Assert.Equal((Outcome.Wrong, false), (line.Outcome, line.IsRightWithIs));
+    }
+
     private RunLine Run(ModelKind kind, Expression<Func<IQueryable<Ticket>, IQueryable>> query, bool dropTables = false)
     {
         var executor = CreateExecutor(kind);

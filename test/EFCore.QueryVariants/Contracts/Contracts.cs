@@ -35,4 +35,7 @@ public record RunLine(
     ///     a missing value is an error.
     /// </summary>
     public bool ReadsHiddenRows { get; init; }
+
+    /// <summary>Whether the result is wrong, but right when tests such as <c>x as T != null</c> are written with <c>is</c>.</summary>
+    public bool IsRightWithIs { get; init; }
 }

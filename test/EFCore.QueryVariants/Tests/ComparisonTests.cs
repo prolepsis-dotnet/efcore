@@ -82,6 +82,22 @@ public class ComparisonTests
         Assert.Equal(isKnown ? "#1" : null, compared.KnownIssue?.Issue);
     }
 
+    [Theory]
+    [InlineData("x", false, true, true)]
+    [InlineData("^a b\n0$", false, true, true)]
+    [InlineData("^a b\n1$", false, true, false)]
+    [InlineData(null, true, true, true)]
+    [InlineData(null, true, false, false)]
+    [InlineData(null, false, false, true)]
+    public void Known_issue_can_say_how_a_result_is_wrong(string? results, bool needsIs, bool isRightWithIs, bool isKnown)
+    {
+        var line = Line(Outcome.Wrong) with { Expected = "a b", Result = results == "x" ? "x" : "0", IsRightWithIs = isRightWithIs };
+
+        var compared = Compare(line, line, line, new KnownIssue("#1", null, null, null, null) { Results = results, IsRightWithIs = needsIs });
+
+        Assert.Equal(isKnown ? "#1" : null, compared.KnownIssue?.Issue);
+    }
+
     [Fact]
     public void Known_issue_never_hides_a_newly_broken_query()
         => Assert.Equal(
