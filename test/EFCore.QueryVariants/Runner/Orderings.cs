@@ -42,29 +42,31 @@ public static class Orderings
             return null;
         }
 
-        // A later operator can remove what the rows are ordered by, so the keys go along with the rows.
+        // A later operator can remove what the rows are ordered by, so the keys go along with the rows. An operator or a projection can fail
+        // for a row that the result doesn't need. LINQ doesn't look at that row, so this must not either: nothing runs before it is needed.
         var rows = Executor.ExecuteInMemory(query, root, graph)
-            .Select(item => (Item: item, Key: string.Join("|", selectors.Select(s => Executor.Format(s.DynamicInvoke(item)))))).ToList();
+            .Select(item => (Item: new Lazy<object?>(item), Key: string.Join("|", selectors.Select(s => Executor.Format(s.DynamicInvoke(item))))))
+            .ToList().AsEnumerable();
         foreach (var call in later)
         {
             switch (call.Method.Name)
             {
                 case "Skip":
-                    rows = rows.Skip(GetCount(call)).ToList();
+                    rows = rows.Skip(GetCount(call));
                     break;
                 case "Take":
-                    rows = rows.Take(GetCount(call)).ToList();
+                    rows = rows.Take(GetCount(call));
                     break;
                 case "Where":
                     var predicate = Compile(call.Arguments[1]);
-                    rows = rows.Where(r => (bool)predicate.DynamicInvoke(r.Item)!).ToList();
+                    rows = rows.Where(r => (bool)predicate.DynamicInvoke(r.Item.Value)!);
                     break;
                 case "Select":
                     var selector = Compile(call.Arguments[1]);
-                    rows = rows.Select(r => (selector.DynamicInvoke(r.Item), r.Key)).ToList();
+                    rows = rows.Select(r => (new Lazy<object?>(() => selector.DynamicInvoke(r.Item.Value)), r.Key));
                     break;
                 case "OfType":
-                    rows = rows.Where(r => call.Method.GetGenericArguments()[0].IsInstanceOfType(r.Item)).ToList();
+                    rows = rows.Where(r => call.Method.GetGenericArguments()[0].IsInstanceOfType(r.Item.Value));
                     break;
             }
         }

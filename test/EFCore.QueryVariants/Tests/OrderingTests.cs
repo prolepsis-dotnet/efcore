@@ -46,6 +46,33 @@ public class OrderingTests
         Assert.Equal((Outcome.Wrong, null), (line.Outcome, line.Error));
     }
 
+    // Ticket 4 has no title, so its length can't be read in memory. These queries don't read it.
+    private static readonly Dictionary<string, Expression<Func<IQueryable<Ticket>, IQueryable>>> NotReached = new()
+    {
+        ["select"] = tickets => tickets.OrderBy(t => t.Id).Select(t => new Row<int, int>(t.Id, t.Title!.Length)).Take(3),
+        ["where"] = tickets => tickets.OrderBy(t => t.Id).Where(t => t.Title!.Length > 0).Take(3),
+        ["where after select"] = tickets => tickets.OrderBy(t => t.Id).Select(t => new Row<int, int>(t.Id, t.Title!.Length)).Where(r => r.B > 0)
+            .Take(3),
+        ["skip"] = tickets => tickets.OrderByDescending(t => t.Id == 4).ThenBy(t => t.Id).Select(t => new Row<int, int>(t.Id, t.Title!.Length))
+            .Skip(1).Take(3),
+        ["two pages"] = tickets => tickets.OrderBy(t => t.Id).Where(t => t.Title!.Length > 0).Select(t => new Row<int>(t.Id)).Take(3).Skip(1)
+    };
+
+    public static TheoryData<string> NotReachedNames
+        => [.. NotReached.Keys];
+
+    [Theory, MemberData(nameof(NotReachedNames))]
+    public void Row_that_the_result_doesnt_need_can_fail_in_memory(string name)
+    {
+        using var right = new TestDatabase();
+        using var wrong = new TestDatabase(interceptor: new OrderReverser());
+
+        var line = right.Run(NotReached[name]);
+        Assert.Equal((Outcome.Ok, null), (line.Outcome, line.Error));
+        // The other rows come first, and one of them can have no title.
+        Assert.True(SingleBuild.IsFailure(wrong.Run(NotReached[name])));
+    }
+
     // Nothing says which of these rows comes first.
     [Fact]
     public void Order_that_the_query_doesnt_ask_for_is_not_judged()
