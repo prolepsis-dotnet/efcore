@@ -15,6 +15,11 @@ public abstract class RelationshipOrderUpdatesTestBase(NonSharedFixture fixture)
     private static readonly Guid TeamA = new("aaaaaaaa-0000-0000-0000-000000000001");
     private static readonly Guid TeamB = new("bbbbbbbb-0000-0000-0000-000000000002");
 
+    private const string PlayerMissingFromTeam = "Team(aaaaaaaa-0000-0000-0000-000000000001).Players has 2 entities "
+        + "[Player(1), Player(2)], but the keys give 3 [Player(1), Player(2), Player(4)].";
+
+    private const string TagMissingFromPlayer = "Player(1).Tags has 1 entities [Tag(y)], but the keys give 2 [Tag(x), Tag(y)].";
+
     // Player 4 has no locker and no tags, so that it can be an orphan without taking anything with it.
     private static readonly string[] SeededPlayers = ["1|A", "2|A", "3|B", "4|A"];
     private static readonly string[] SeededLockers = ["10|1", "20|2"];
@@ -54,10 +59,6 @@ public abstract class RelationshipOrderUpdatesTestBase(NonSharedFixture fixture)
            from scenario in Scenarios
            from mode in new[] { "end", "detect", "save", "query", "cascade" }
            where !required || !TagOnlyScenarios.Contains(scenario)
-           // A required player that is an orphan when the changes are detected loses its locker and tags
-           where !required
-               || mode == "end"
-               || scenario is not "moved and moved back by two collections" and not "team emptied and filled again"
            select new object[] { required, scenario, mode };
 
     [Theory, MemberData(nameof(StepData))]
@@ -100,6 +101,7 @@ public abstract class RelationshipOrderUpdatesTestBase(NonSharedFixture fixture)
         var locker = p1.Locker!;
 
         var players = SeededPlayers.ToList();
+        var lockers = SeededLockers.ToList();
         var links = SeededLinks.ToList();
         var steps = new List<Action>();
 
@@ -126,6 +128,11 @@ public abstract class RelationshipOrderUpdatesTestBase(NonSharedFixture fixture)
                         b.Players.Remove(p1);
                         a.Players.Add(p1);
                     });
+                if (required && mode is "detect" or "query" or "save")
+                {
+                    LosesDependents("1");
+                }
+
                 break;
             case "taken from team, added back":
                 steps.Add(() => a.Players.Remove(p4));
@@ -140,6 +147,11 @@ public abstract class RelationshipOrderUpdatesTestBase(NonSharedFixture fixture)
                 var third = league.Third;
                 steps.Add(() => b.Players.Clear());
                 steps.Add(() => b.Players.Add(third));
+                if (required && mode is "detect" or "query" or "cascade")
+                {
+                    LosesDependents("3");
+                }
+
                 break;
             case "reference nulled, other team set":
                 steps.Add(() => p4.Team = null);
@@ -243,8 +255,16 @@ public abstract class RelationshipOrderUpdatesTestBase(NonSharedFixture fixture)
         await context.SaveChangesAsync();
 
         // Rows first: a wrong row says more than a wrong navigation
-        await AssertLeagueRows(factory, players, SeededLockers, links.Order(StringComparer.Ordinal));
+        await AssertLeagueRows(factory, players, lockers, links.Order(StringComparer.Ordinal));
         await VerifySavedAsync(context);
+
+        // Orphans are deleted as soon as they are detected, and their dependents with them. The player comes back with its new team,
+        // and they don't. DeleteOrphansTiming is there for such moves.
+        void LosesDependents(string player)
+        {
+            lockers.RemoveAll(e => e.EndsWith("|" + player, StringComparison.Ordinal));
+            links.RemoveAll(e => e.StartsWith(player + "|", StringComparison.Ordinal));
+        }
     }
 
     public static IEnumerable<object[]> MoveData
@@ -254,7 +274,7 @@ public abstract class RelationshipOrderUpdatesTestBase(NonSharedFixture fixture)
                "removed, added", "removed, detected, added", "added, detected, removed", "reference", "foreign key"
            }
            from player in new[] { 1, 3 }
-           // A required player that is an orphan when the changes are detected loses its locker and tags
+           // The required player that is an orphan first is in the next test
            where !required || (how != "removed, detected, added" && (how != "removed, added" || player == 3))
            select new object[] { required, how, player };
 
@@ -265,10 +285,22 @@ public abstract class RelationshipOrderUpdatesTestBase(NonSharedFixture fixture)
     {
         var factory = await InitializeLeague(required);
 
-        await MovePlayer(factory, how, player);
+        await MovePlayer(factory, how, player, SeededLockers, SeededLinks);
     }
 
-    private async Task MovePlayer(ContextFactory<DbContext> factory, string how, int player)
+    // Orphans are deleted as soon as they are detected, and their dependents with them. Here the player leaves the old team before it is
+    // found in the new one, and comes back alone. DeleteOrphansTiming is there for such moves.
+    [Theory, InlineData("removed, added", 1), InlineData("removed, detected, added", 1), InlineData("removed, detected, added", 3)]
+    public virtual async Task Move_of_a_player_that_is_a_required_orphan_first_deletes_what_belongs_to_the_player(string how, int player)
+    {
+        var factory = await InitializeLeague(required: true);
+
+        await (player == 1
+            ? MovePlayer(factory, how, player, ["20|2"], ["3|y"])
+            : MovePlayer(factory, how, player, SeededLockers, ["1|x", "1|y"]));
+    }
+
+    private async Task MovePlayer(ContextFactory<DbContext> factory, string how, int player, string[] lockers, string[] links)
     {
         using var context = factory.CreateDbContext();
         var league = await LoadLeague(context);
@@ -303,7 +335,7 @@ public abstract class RelationshipOrderUpdatesTestBase(NonSharedFixture fixture)
 
         var players = SeededPlayers.ToList();
         players[player == 1 ? 0 : 2] = player == 1 ? "1|B" : "3|A";
-        await AssertLeagueRows(factory, players, SeededLockers, SeededLinks);
+        await AssertLeagueRows(factory, players, lockers, links);
         await VerifySavedAsync(context);
     }
 
@@ -314,7 +346,6 @@ public abstract class RelationshipOrderUpdatesTestBase(NonSharedFixture fixture)
                "moved by foreign key", "moved by reference", "moved by collection", "taken from team", "reference nulled", "removed"
            }
            from async in new[] { false, true }
-           where !required || change is not "taken from team" and not "reference nulled"
            select new object[] { required, change, async };
 
     [Theory, MemberData(nameof(ReloadData))]
@@ -322,8 +353,13 @@ public abstract class RelationshipOrderUpdatesTestBase(NonSharedFixture fixture)
     {
         var factory = await InitializeLeague(required);
 
-        await ReloadPlayer(factory, change, async);
+        await Marked(ReloadFailure(required, change, async), () => ReloadPlayer(factory, change, async));
     }
+
+    protected virtual (string Issue, string Error)? ReloadFailure(bool required, string change, bool async)
+        => required && change is "taken from team" or "reference nulled"
+            ? ("prolepsis-dotnet/efcore#623", PlayerMissingFromTeam)
+            : null;
 
     private async Task ReloadPlayer(ContextFactory<DbContext> factory, string change, bool async)
     {
@@ -374,10 +410,9 @@ public abstract class RelationshipOrderUpdatesTestBase(NonSharedFixture fixture)
         => from required in new[] { false, true }
            from change in new[]
            {
-               "moved by foreign key", "moved by reference", "taken from team", "player removed", "player added", "team removed",
-               "tag linked", "new tag linked"
+               "moved by foreign key", "moved by reference", "taken from team", "player removed", "moved, then removed",
+               "player added", "team removed", "tag linked", "tag unlinked", "new tag linked"
            }
-           where !required || change != "taken from team"
            select new object[] { required, change };
 
     // "Discard all changes": added entities are detached, the others are set to Unchanged. Then work goes on.
@@ -386,8 +421,17 @@ public abstract class RelationshipOrderUpdatesTestBase(NonSharedFixture fixture)
     {
         var factory = await InitializeLeague(required);
 
-        await Discard(factory, change);
+        await Marked(DiscardFailure(required, change), () => Discard(factory, change));
     }
+
+    protected virtual (string Issue, string Error)? DiscardFailure(bool required, string change)
+        => change switch
+        {
+            "moved, then removed" => ("prolepsis-dotnet/efcore#622", "Not discarded: Player Modified."),
+            "tag unlinked" => ("prolepsis-dotnet/efcore#485", TagMissingFromPlayer),
+            "taken from team" when required => ("prolepsis-dotnet/efcore#623", PlayerMissingFromTeam),
+            _ => null
+        };
 
     private async Task Discard(ContextFactory<DbContext> factory, string change)
     {
@@ -411,8 +455,22 @@ public abstract class RelationshipOrderUpdatesTestBase(NonSharedFixture fixture)
     {
         var factory = await InitializeLeague(required);
 
-        await DiscardAndGoOn(factory, change);
+        await Marked(GoOnFailure(required, change), () => DiscardAndGoOn(factory, change));
     }
+
+    // What the discard left behind is still there after the work that follows it
+    protected virtual (string Issue, string Error)? GoOnFailure(bool required, string change)
+        => change switch
+        {
+            "moved, then removed"
+                => ("prolepsis-dotnet/efcore#622", Stored(["1|A", "2|B", "3|B", "4|B"], SeededLockers, SeededLinks)),
+            "tag unlinked" => ("prolepsis-dotnet/efcore#485", TagMissingFromPlayer),
+            "taken from team" when required
+                => ("prolepsis-dotnet/efcore#623",
+                    "Team(aaaaaaaa-0000-0000-0000-000000000001).Players has 1 entities [Player(1)], "
+                    + "but the keys give 2 [Player(1), Player(4)]."),
+            _ => null
+        };
 
     private async Task DiscardAndGoOn(ContextFactory<DbContext> factory, string change)
     {
@@ -449,6 +507,11 @@ public abstract class RelationshipOrderUpdatesTestBase(NonSharedFixture fixture)
             case "player removed":
                 context.Remove(p4);
                 break;
+            case "moved, then removed":
+                p4.Team = b;
+                context.ChangeTracker.DetectChanges();
+                context.Remove(p4);
+                break;
             case "player added":
                 a.Players.Add(new Player { Id = 5 });
                 break;
@@ -457,6 +520,9 @@ public abstract class RelationshipOrderUpdatesTestBase(NonSharedFixture fixture)
                 break;
             case "tag linked":
                 p2.Tags.Add(x);
+                break;
+            case "tag unlinked":
+                p1.Tags.Remove(x);
                 break;
             default:
                 p4.Tags.Add(new Tag { Code = "new" });

@@ -198,6 +198,25 @@ public abstract class OwnedJsonShapesUpdatesTestBase(NonSharedFixture fixture) :
             new Step<Document>((_, l) => l[0].Root!.Leaf!.Text = text, Expect(d => d.Root!.Leaf!.Text = text)));
     }
 
+    // The order of an owned collection without a key isn't tracked
+    [Theory, MemberData(nameof(FromQueryData))]
+    public virtual async Task Reorder_elements_of_collection_is_not_a_change(bool fromQuery)
+    {
+        var factory = await InitializeShapes(ConfigureDocument);
+        await Insert(factory, CreateDocument());
+        await using var context = factory.CreateDbContext();
+        var document = fromQuery
+            ? await context.Set<Document>().SingleAsync()
+            : context.Attach(CreateDocument()).Entity;
+
+        MoveFirstToLast(document.Items);
+
+        Assert.False(context.ChangeTracker.HasChanges());
+        Assert.Equal(0, await context.SaveChangesAsync());
+        Assert.Equal(["b", "c", "a"], document.Items.Select(e => e.Name));
+        await CheckDatabase(factory, () => new[] { CreateDocument() });
+    }
+
     [Theory, MemberData(nameof(FromQueryData))]
     public virtual Task Reorder_elements_of_collection_and_change_one_value(bool fromQuery)
         => CheckElementsAfterReorder(fromQuery, items => items[0].Name = "changed");
@@ -908,6 +927,24 @@ public abstract class OwnedJsonShapesUpdatesTestBase(NonSharedFixture fixture) :
                     (_, l) => l[0].Root!.Leaves = null!,
                     () => [new Document { Id = 1, Items = [], Root = new Node { Leaves = null! } }])));
 
+    // Both '[]' and NULL are read back as an empty collection, so nothing is saved
+    [Fact]
+    public virtual async Task Change_collection_from_empty_to_null_keeps_the_empty_array()
+    {
+        var factory = await InitializeShapes(ConfigureDocument);
+        await Insert(factory, new Document { Id = 1, Items = [] }, new Document { Id = 2, Items = null! });
+
+        await using (var context = factory.CreateDbContext())
+        {
+            var document = await context.Set<Document>().SingleAsync(e => e.Id == 1);
+            document.Items = null!;
+            Assert.Equal(0, await context.SaveChangesAsync());
+        }
+
+        Assert.Equal(["[]", null], await ReadColumn(factory, "Document", "Items"));
+        await CheckDatabase(factory, () => new[] { new Document { Id = 1, Items = [] }, new Document { Id = 2, Items = [] } });
+    }
+
     // A removed reference that is put back before the save is just an edit.
     [Theory, MemberData(nameof(FromQueryData))]
     public virtual Task Remove_part_detect_changes_and_put_it_back(bool fromQuery)
@@ -949,6 +986,27 @@ public abstract class OwnedJsonShapesUpdatesTestBase(NonSharedFixture fixture) :
                         item.Number = 22;
                     },
                     Expect(d => d.Items[1].Number = 22))));
+
+    // The branch of the first new node is still tracked when the second one comes
+    [Theory, MemberData(nameof(FromQueryData))]
+    public virtual Task Replace_part_twice_with_detect_changes_between(bool fromQuery)
+        => KnownFailure.Run(
+            "prolepsis-dotnet/efcore#132",
+            "The instance of entity type 'Document.Root#Node.Branch#Branch' cannot be tracked because another instance with "
+            + "the key value '{NodeDocumentId: 1}' is already", () => SaveAndCheck(
+                ConfigureDocument,
+                fromQuery,
+                () => [CreateDocument()],
+                new Step<Document>(
+                    (c, l) =>
+                    {
+                        l[0].Root = CreateNode("x", 10);
+                        c.ChangeTracker.DetectChanges();
+                        l[0].Root = null;
+                        c.ChangeTracker.DetectChanges();
+                        l[0].Root = CreateNode("y", 11);
+                    },
+                    Expect(d => d.Root = CreateNode("y", 11)))));
 
     [Theory, MemberData(nameof(FromQueryData))]
     public virtual Task Change_values_and_change_them_back(bool fromQuery)

@@ -150,23 +150,7 @@ public abstract class UniqueValueSaveTestBase(NonSharedFixture fixture) : Saving
     [Fact]
     public virtual async Task Rows_outside_of_an_index_filter_swap_and_rows_inside_hand_over()
     {
-        var factory = await CreateFactoryAsync(
-            b => b.Entity<Member>(
-                e =>
-                {
-                    e.ToTable("Members");
-                    e.Property(m => m.Id).ValueGeneratedNever();
-                    e.HasIndex(m => m.Name).IsUnique().HasFilter("Deleted = 0");
-                }),
-            async context =>
-            {
-                context.AddRange(
-                    new Member { Id = 1, Name = "a", Code = "giver" },
-                    new Member { Id = 2, Name = "b", Code = "taker" },
-                    new Member { Id = 3, Name = "s", Code = "gone1", Deleted = true },
-                    new Member { Id = 4, Name = "t", Code = "gone2", Deleted = true });
-                await context.SaveChangesAsync();
-            });
+        var factory = await CreateFilteredMembersAsync(idsReversed: false);
 
         using var context = factory.CreateDbContext();
         var members = await context.Set<Member>().ToListAsync();
@@ -185,6 +169,53 @@ public abstract class UniqueValueSaveTestBase(NonSharedFixture fixture) : Saving
             "giver a", "gone1 t", "gone2 s", "taker a");
         await AssertTrackedAsStoredAsync(context);
     }
+
+    // EF Core doesn't know the filter, so it doesn't know that the giver leaves the index and has to be saved before the taker. Two saves
+    // avoid the exception.
+    [Fact]
+    public virtual async Task Row_that_leaves_an_index_filter_hands_over_only_in_two_saves_when_the_taker_is_saved_first()
+    {
+        var factory = await CreateFilteredMembersAsync(idsReversed: true);
+
+        using var context = factory.CreateDbContext();
+        var members = await context.Set<Member>().ToListAsync();
+        var giver = members.Single(m => m.Code == "giver");
+        var taker = members.Single(m => m.Code == "taker");
+        giver.Deleted = true;
+        taker.Name = "a";
+
+        var exception = Assert.Throws<DbUpdateException>(() => context.SaveChanges());
+        Assert.Contains(UniqueViolation("Members", "Name"), exception.InnerException!.Message);
+
+        taker.Name = "b";
+        context.SaveChanges();
+        taker.Name = "a";
+        context.SaveChanges();
+
+        await AssertStoreAsync(
+            factory, c => c.Set<Member>().OrderBy(m => m.Code).Select(m => m.Code + " " + m.Name),
+            "giver a", "gone1 s", "gone2 t", "taker a");
+        await AssertTrackedAsStoredAsync(context);
+    }
+
+    private Task<ContextFactory<DbContext>> CreateFilteredMembersAsync(bool idsReversed)
+        => CreateFactoryAsync(
+            b => b.Entity<Member>(
+                e =>
+                {
+                    e.ToTable("Members");
+                    e.Property(m => m.Id).ValueGeneratedNever();
+                    e.HasIndex(m => m.Name).IsUnique().HasFilter("Deleted = 0");
+                }),
+            async context =>
+            {
+                context.AddRange(
+                    new Member { Id = idsReversed ? 4 : 1, Name = "a", Code = "giver" },
+                    new Member { Id = idsReversed ? 3 : 2, Name = "b", Code = "taker" },
+                    new Member { Id = idsReversed ? 2 : 3, Name = "s", Code = "gone1", Deleted = true },
+                    new Member { Id = idsReversed ? 1 : 4, Name = "t", Code = "gone2", Deleted = true });
+                await context.SaveChangesAsync();
+            });
 
     [Theory]
     [InlineData(false)]

@@ -23,6 +23,25 @@ public class EntryPropertyValuesTest
         AssertEntity(NewEntity(), (Entity)clone.ToObject());
     }
 
+    [Theory, InlineData(false), InlineData(true)]
+    public void SetValues_from_an_instance_of_a_derived_class_copies_all_mapped_values(bool original)
+        => KnownFailure.Run(
+            "prolepsis-dotnet/efcore#624", "Actual:   \"Field\"", () =>
+            {
+                using var context = EntryTestContext.Create(ValuesModel, _databaseName);
+                var entity = NewEntity();
+                var entry = context.Attach(entity);
+                var source = new DerivedEntity { Extra = "Not mapped" };
+                ChangeAll(source);
+
+                (original ? entry.OriginalValues : entry.CurrentValues).SetValues(source);
+
+                var expected = NewEntity();
+                ChangeAll(expected);
+                AssertEntity(expected, (Entity)(original ? entry.OriginalValues : entry.CurrentValues).ToObject());
+                Assert.Equal(EntityState.Modified, entry.State);
+            });
+
     [Fact]
     public void SetValues_from_an_instance_of_the_same_class_copies_all_mapped_values()
     {
@@ -58,34 +77,45 @@ public class EntryPropertyValuesTest
         Assert.Equal(["Name", "Shadow"], entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name));
     }
 
-    [Fact]
-    public void SetValues_from_a_partial_dictionary_keeps_the_other_values_of_an_entity_that_is_a_dictionary()
-    {
-        var model = EntryTestContext.BuildModel(
-            b => b.SharedTypeEntity<Dictionary<string, object>>(
-                "Bag", b =>
+    [Theory, InlineData(false), InlineData(true)]
+    public void SetValues_from_a_partial_dictionary_keeps_the_other_values_of_an_entity_that_is_a_dictionary(bool useInterface)
+        => EntryTestContext.KnownFailureIf(
+            !useInterface,
+            "prolepsis-dotnet/efcore#625",
+            "'Bag (Dictionary<string, object>).Id' is part of a key and so cannot be modified", () =>
+            {
+                var model = EntryTestContext.BuildModel(
+                    b => b.SharedTypeEntity<Dictionary<string, object>>(
+                        "Bag", b =>
+                        {
+                            b.IndexerProperty<int>("Id").ValueGeneratedNever();
+                            b.IndexerProperty<string>("Name");
+                            b.IndexerProperty<int?>("Number");
+                        }));
+                using var context = EntryTestContext.Create(model, _databaseName);
+                var bag = new Dictionary<string, object>
                 {
-                    b.IndexerProperty<int>("Id").ValueGeneratedNever();
-                    b.IndexerProperty<string>("Name");
-                    b.IndexerProperty<int?>("Number");
-                }));
-        using var context = EntryTestContext.Create(model, _databaseName);
-        var bag = new Dictionary<string, object>
-        {
-            ["Id"] = 1,
-            ["Name"] = "One",
-            ["Number"] = 1
-        };
-        var entry = context.Set<Dictionary<string, object>>("Bag").Attach(bag);
+                    ["Id"] = 1,
+                    ["Name"] = "One",
+                    ["Number"] = 1
+                };
+                var entry = context.Set<Dictionary<string, object>>("Bag").Attach(bag);
 
-        var partial = new Dictionary<string, object> { ["Name"] = "Two" };
-        entry.CurrentValues.SetValues<object>(partial);
+                var partial = new Dictionary<string, object> { ["Name"] = "Two" };
+                if (useInterface)
+                {
+                    entry.CurrentValues.SetValues<object>(partial);
+                }
+                else
+                {
+                    entry.CurrentValues.SetValues((object)partial);
+                }
 
-        Assert.Equal("Two", bag["Name"]);
-        Assert.Equal(1, bag["Id"]);
-        Assert.Equal(1, entry.Property("Number").CurrentValue);
-        Assert.Equal(["Name"], entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name));
-    }
+                Assert.Equal("Two", bag["Name"]);
+                Assert.Equal(1, bag["Id"]);
+                Assert.Equal(1, entry.Property("Number").CurrentValue);
+                Assert.Equal(["Name"], entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name));
+            });
 
     [Fact]
     public void Values_of_a_derived_entity_can_be_copied_to_a_base_entity()
@@ -464,6 +494,11 @@ public class EntryPropertyValuesTest
 
         public void SetField(string? value)
             => _field = value;
+    }
+
+    private class DerivedEntity : Entity
+    {
+        public string? Extra { get; set; }
     }
 
     private class Animal

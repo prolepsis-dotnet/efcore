@@ -170,6 +170,7 @@ public abstract class BatchedInsertSaveTestBase(NonSharedFixture fixture) : Savi
     }
 
     [Theory]
+    [InlineData(typeof(byte))]
     [InlineData(typeof(sbyte))]
     [InlineData(typeof(short))]
     [InlineData(typeof(ushort))]
@@ -179,6 +180,7 @@ public abstract class BatchedInsertSaveTestBase(NonSharedFixture fixture) : Savi
     public virtual Task Generated_keys_of_type_get_to_the_dependents(Type type)
         => type switch
         {
+            _ when type == typeof(byte) => GeneratedKeyAsync<byte>(),
             _ when type == typeof(sbyte) => GeneratedKeyAsync<sbyte>(),
             _ when type == typeof(short) => GeneratedKeyAsync<short>(),
             _ when type == typeof(ushort) => GeneratedKeyAsync<ushort>(),
@@ -222,9 +224,11 @@ public abstract class BatchedInsertSaveTestBase(NonSharedFixture fixture) : Savi
 
         await AssertTrackedAsStoredAsync(context);
 
-        // The order of the adding is the order of the keys
+        // The order of the adding is the order of the keys. For byte it is the reverse, because its temporary values go down. The order
+        // of generated keys isn't promised.
         var byKey = folders.OrderBy(f => f.Id).Select(f => f.Name).ToList();
-        Assert.True(folders.Select(f => f.Name).SequenceEqual(byKey), $"Order of the keys: {string.Join(" ", byKey)}");
+        string[] expected = typeof(TKey) == typeof(byte) ? ["f4", "f3", "f2", "f1", "f0"] : ["f0", "f1", "f2", "f3", "f4"];
+        Assert.True(expected.SequenceEqual(byKey), $"Order of the keys: {string.Join(" ", byKey)}");
     }
 
     private Task<ContextFactory<DbContext>> CreateFactoryAsync(

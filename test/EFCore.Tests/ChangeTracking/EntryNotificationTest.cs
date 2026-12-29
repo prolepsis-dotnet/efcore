@@ -93,6 +93,34 @@ public class EntryNotificationTest
             });
     }
 
+    [Fact]
+    public void Entity_without_recorded_original_values_that_is_set_to_Unchanged_has_the_values_of_the_database()
+    {
+        var model = BuildModel(ChangeTrackingStrategy.ChangingAndChangedNotifications);
+        EntryTestContext.Seed(model, _databaseName, NewThing());
+
+        KnownFailure.Run(
+            "prolepsis-dotnet/efcore#466", "Expected: \"Name\"" + Environment.NewLine + "Actual:   \"Changed\"", () =>
+            {
+                using (var context = EntryTestContext.Create(model, _databaseName))
+                {
+                    var thing = context.Set<Thing>().Single();
+                    var entry = context.Entry(thing);
+                    thing.Name = "Changed";
+                    Assert.Equal(EntityState.Modified, entry.State);
+
+                    entry.State = EntityState.Unchanged;
+
+                    Assert.Equal(EntityState.Unchanged, entry.State);
+                    Assert.False(context.ChangeTracker.HasChanges());
+                    AssertThing(NewThing(), thing);
+                    Assert.Equal(0, context.SaveChanges());
+                }
+
+                AssertStored(model, NewThing());
+            });
+    }
+
     [Theory, MemberData(nameof(StrategiesAndBool))]
     public void Entity_marked_Modified_as_a_whole_can_be_set_to_Unchanged(ChangeTrackingStrategy strategy, bool useUpdate)
         => EntryTestContext.KnownFailureIf(
@@ -198,6 +226,44 @@ public class EntryNotificationTest
         AssertStored(model, expected);
     }
 
+    // ChangingAndChangedNotifications records only the original values that it needs, and setting the others throws
+    [Fact]
+    public void Concurrency_conflict_is_resolved_by_setting_only_the_recorded_original_values()
+    {
+        var model = BuildModel(ChangeTrackingStrategy.ChangingAndChangedNotifications);
+        EntryTestContext.Seed(model, _databaseName, NewThing());
+
+        using (var context = EntryTestContext.Create(model, _databaseName))
+        {
+            var thing = context.Set<Thing>().Single();
+
+            using (var otherContext = EntryTestContext.Create(model, _databaseName))
+            {
+                otherContext.Set<Thing>().Single().Token = 20;
+                Assert.Equal(1, otherContext.SaveChanges());
+            }
+
+            thing.Name = "Mine";
+            thing.Token = 30;
+            var exception = Assert.Throws<DbUpdateConcurrencyException>(() => context.SaveChanges());
+            var entry = exception.Entries.Single();
+            var databaseValues = entry.GetDatabaseValues()!;
+
+            Assert.Equal(
+                NotTrackedMessage,
+                Assert.Throws<InvalidOperationException>(() => entry.OriginalValues.SetValues(databaseValues)).Message);
+
+            entry.Property(nameof(Thing.Token)).OriginalValue = databaseValues[nameof(Thing.Token)];
+            Assert.Equal(1, context.SaveChanges());
+            Assert.Equal(0, context.SaveChanges());
+        }
+
+        var expected = NewThing();
+        expected.Name = "Mine";
+        expected.Token = 30;
+        AssertStored(model, expected);
+    }
+
     [Theory, MemberData(nameof(DuplicateData))]
     public void Duplicate_instance_updates_the_tracked_instance(ChangeTrackingStrategy strategy, bool updateOriginalValues)
     {
@@ -213,6 +279,23 @@ public class EntryNotificationTest
         Assert.Same(thing, Assert.Single(context.ChangeTracker.Entries()).Entity);
         Assert.Equal(EntityState.Modified, entry.State);
         Assert.Equal(updateOriginalValues ? 20 : 10, entry.Property(e => e.Token).OriginalValue);
+    }
+
+    // ChangingAndChangedNotifications records only the original values that it needs, and setting the others throws
+    [Fact]
+    public void Duplicate_instance_cannot_update_original_values_that_are_not_recorded()
+    {
+        var model = BuildModel(ChangeTrackingStrategy.ChangingAndChangedNotifications);
+        using var context = EntryTestContext.Create(
+            model, _databaseName, new UpdatingIdentityResolutionInterceptor(updateOriginalValues: true));
+        var thing = NewThing();
+        context.Attach(thing);
+
+        Assert.Equal(
+            NotTrackedMessage,
+            Assert.Throws<InvalidOperationException>(() => context.Attach(ChangeAll(NewThing()))).Message);
+
+        Assert.Same(thing, Assert.Single(context.ChangeTracker.Entries()).Entity);
     }
 
     [Theory,

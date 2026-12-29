@@ -11,7 +11,7 @@ public class OperationOrderTest
     private readonly string _databaseName = EntryTestContext.NewDatabaseName();
 
     public static IEnumerable<object[]> TakeBackData
-        => from how in new[] { "value", "foreign key" }
+        => from how in new[] { "value", "foreign key", "reference", "collection" }
            from takeBack in new[] { "Unchanged", "IsModified", "Reload", "SetValues", "Modified" }
            from later in new[] { "none", "another property" }
            from timing in new[] { CascadeTiming.OnSaveChanges, CascadeTiming.Never }
@@ -26,7 +26,12 @@ public class OperationOrderTest
         string later,
         CascadeTiming timing)
     {
-        TakeBack(SeedOwnerWithItem(), how, takeBack, later, timing);
+        var model = SeedOwnerWithItem();
+
+        // When the null was made through a navigation, the keys come back but the navigations don't
+        EntryTestContext.KnownFailureIf(
+            how is "reference" or "collection", "prolepsis-dotnet/efcore#623", "Owner: null, items: 0.",
+            () => TakeBack(model, how, takeBack, later, timing));
     }
 
     private IModel SeedOwnerWithItem()
@@ -105,6 +110,7 @@ public class OperationOrderTest
         Assert.Equal(name, entry.Property(e => e.Name).OriginalValue);
         Assert.Equal(0, context.SaveChanges());
 
+        // Last, so that the mark of the failing cases covers only the navigations
         var navigations = $"Owner: {item.Owner?.Id.ToString() ?? "null"}, items: {owner.Items.Count}.";
         Assert.True(ReferenceEquals(owner, item.Owner) && owner.Items.SequenceEqual([item]), navigations);
     }
@@ -200,22 +206,9 @@ public class OperationOrderTest
         var model = EntryTestContext.BuildModel(b => b.Entity<Loose>().Property(e => e.Id).ValueGeneratedNever());
         using var context = EntryTestContext.Create(model, _databaseName);
 
-        var entity = new Loose { Id = 1, Text = "added", Data = [1, 2], Numbers = [1, 2], Count = 5 };
+        var entity = NewLoose();
         var entry = context.Add(entity);
-        var propertyName = values switch
-        {
-            "string" => nameof(Loose.Text),
-            "bytes" => nameof(Loose.Data),
-            "list" => nameof(Loose.Numbers),
-            _ => nameof(Loose.Count)
-        };
-        object? newValue = values switch
-        {
-            "string" => "changed",
-            "bytes" => new byte[] { 3 },
-            "list" => new List<int> { 3 },
-            _ => null
-        };
+        var (propertyName, newValue) = NewValue(values);
 
         if (how == "entry")
         {
@@ -240,6 +233,53 @@ public class OperationOrderTest
         Assert.Equal(newValue, entry.Property(propertyName).OriginalValue);
         Assert.Equal(0, context.SaveChanges());
     }
+
+    // Setting the state doesn't detect changes, so the next detection finds this one. That is one needless update, and nothing is lost.
+    [Theory, InlineData("string"), InlineData("bytes"), InlineData("list"), InlineData("nullable")]
+    public void Undetected_change_of_an_added_entity_that_is_set_to_Unchanged_is_saved(string values)
+    {
+        var model = EntryTestContext.BuildModel(b => b.Entity<Loose>().Property(e => e.Id).ValueGeneratedNever());
+        EntryTestContext.Seed(model, _databaseName, NewLoose());
+        var (propertyName, newValue) = NewValue(values);
+
+        using (var context = EntryTestContext.Create(model, _databaseName))
+        {
+            var entity = NewLoose();
+            var entry = context.Add(entity);
+            typeof(Loose).GetProperty(propertyName)!.SetValue(entity, newValue);
+
+            entry.State = EntityState.Unchanged;
+
+            Assert.True(context.ChangeTracker.HasChanges());
+            Assert.Equal([propertyName], entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name));
+            Assert.Equal(1, context.SaveChanges());
+            Assert.Equal(EntityState.Unchanged, entry.State);
+            Assert.Equal(newValue, entry.Property(propertyName).OriginalValue);
+            Assert.Equal(0, context.SaveChanges());
+        }
+
+        using var newContext = EntryTestContext.Create(model, _databaseName);
+        Assert.Equal(newValue, newContext.Entry(newContext.Set<Loose>().Single()).Property(propertyName).CurrentValue);
+    }
+
+    private static Loose NewLoose()
+        => new()
+        {
+            Id = 1,
+            Text = "added",
+            Data = [1, 2],
+            Numbers = [1, 2],
+            Count = 5
+        };
+
+    private static (string PropertyName, object? Value) NewValue(string values)
+        => values switch
+        {
+            "string" => (nameof(Loose.Text), "changed"),
+            "bytes" => (nameof(Loose.Data), new byte[] { 3 }),
+            "list" => (nameof(Loose.Numbers), new List<int> { 3 }),
+            _ => (nameof(Loose.Count), null)
+        };
 
     public static IEnumerable<object[]> SameKeyData
         => from key in new[] { "int", "string", "composite" }

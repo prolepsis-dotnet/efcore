@@ -334,7 +334,22 @@ public abstract class TokenSaveTestBase(NonSharedFixture fixture) : SavingTestBa
     [Theory]
     [InlineData(TwoTables.Split)]
     [InlineData(TwoTables.Tpt)]
-    public virtual async Task Conflict_when_both_tables_of_an_entity_are_changed(TwoTables mapping)
+    public virtual Task Conflict_when_both_tables_of_an_entity_are_changed(TwoTables mapping)
+        => ConflictInTwoTablesAsync(mapping, alsoFirstTable: true);
+
+    // The other user has changed the version, so a change of the same entity must notice that in whatever table it is
+    [Theory]
+    [InlineData(TwoTables.Split)]
+    [InlineData(TwoTables.Tpt)]
+    public virtual Task Conflict_when_only_the_table_without_the_token_is_changed(TwoTables mapping)
+        => KnownFailure.Run(
+            "prolepsis-dotnet/efcore#628",
+            "Assert.Throws() Failure: No exception was thrown"
+            + Environment.NewLine
+            + "Expected: typeof(Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException)",
+            () => ConflictInTwoTablesAsync(mapping, alsoFirstTable: false));
+
+    private async Task ConflictInTwoTablesAsync(TwoTables mapping, bool alsoFirstTable)
     {
         var factory = await CreateFactoryAsync(
             b =>
@@ -379,7 +394,10 @@ public abstract class TokenSaveTestBase(NonSharedFixture fixture) : SavingTestBa
                 document.Body = value;
             }
 
-            document.Title = value;
+            if (alsoFirstTable)
+            {
+                document.Title = value;
+            }
         }
 
         using var context = factory.CreateDbContext();

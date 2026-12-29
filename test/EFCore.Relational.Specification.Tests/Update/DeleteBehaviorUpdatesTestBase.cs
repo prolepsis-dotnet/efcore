@@ -348,9 +348,18 @@ public abstract class DeleteBehaviorUpdatesTestBase(NonSharedFixture fixture) : 
 
     [Theory,
      InlineData(true, CascadeTiming.Immediate),
+     InlineData(false, CascadeTiming.Immediate),
      InlineData(true, CascadeTiming.OnSaveChanges),
      InlineData(false, CascadeTiming.OnSaveChanges)]
-    public virtual async Task Undo_delete_of_principal(bool required, CascadeTiming timing)
+    public virtual Task Undo_delete_of_principal(bool required, CascadeTiming timing)
+        => !required && timing == CascadeTiming.Immediate
+            ? KnownFailure.Run(
+                "prolepsis-dotnet/efcore#623",
+                "Principal(1).Optional has 2 entities [OptionalDependent(10), OptionalDependent(11)], but the keys give 0 [].",
+                () => Undo_delete_of_principalTest(required, timing))
+            : Undo_delete_of_principalTest(required, timing);
+
+    private async Task Undo_delete_of_principalTest(bool required, CascadeTiming timing)
     {
         var factory = required
             ? await InitializeRequiredAsync(DeleteBehavior.Cascade)

@@ -254,7 +254,16 @@ public abstract class PartValueSaveTestBase(NonSharedFixture fixture) : SavingTe
            select new object[] { change, stale };
 
     [Theory, MemberData(nameof(SharedTokenData))]
-    public virtual async Task Change_the_owned_part_of_a_row_with_a_shared_token(PartChange change, bool stale)
+    public virtual Task Change_the_owned_part_of_a_row_with_a_shared_token(PartChange change, bool stale)
+        // The token of the removed part must agree with the token of the owner, though its column is going to be written by the owner
+        => change == PartChange.Remove
+            ? KnownFailure.Run(
+                "prolepsis-dotnet/efcore#630",
+                "have different property values '{Version: 2}' and '{Version: 1}' for the column 'Version'",
+                () => ChangeOwnedPartAsync(change, stale))
+            : ChangeOwnedPartAsync(change, stale);
+
+    private async Task ChangeOwnedPartAsync(PartChange change, bool stale)
     {
         var factory = await CreateFactoryAsync(
             b => b.Entity<Office>(
@@ -293,9 +302,12 @@ public abstract class PartValueSaveTestBase(NonSharedFixture fixture) : SavingTe
             case PartChange.Replace:
                 office.Desk = new OfficeDesk { Color = "blue", Version = 2 };
                 break;
-            default:
+            case PartChange.RemoveAfterSettingItsToken:
                 office.Desk!.Version = 2;
                 context.ChangeTracker.DetectChanges();
+                office.Desk = null;
+                break;
+            default:
                 office.Desk = null;
                 break;
         }
@@ -313,7 +325,7 @@ public abstract class PartValueSaveTestBase(NonSharedFixture fixture) : SavingTe
         var stored = await check.Set<Office>().SingleAsync();
         var expected = stale
             ? "7 red"
-            : change == PartChange.RemoveAfterSettingItsToken
+            : change is PartChange.Remove or PartChange.RemoveAfterSettingItsToken
                 ? "2 -"
                 : "2 blue";
         Assert.Equal(expected, $"{stored.Version} {stored.Desk?.Color ?? "-"}");
@@ -506,6 +518,39 @@ public abstract class PartValueSaveTestBase(NonSharedFixture fixture) : SavingTe
             => value is DateTime time ? time.ToString("O") : Format(value);
     }
 
+    // A DateTime in a sql_variant is sent as datetime, which keeps less than the value has
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    [InlineData(4, false)]
+    [InlineData(4, true)]
+    public virtual async Task DateTime_in_a_sql_variant_column_is_stored_as_datetime(int rows, bool changed)
+    {
+        var factory = await CreateVariantFactoryAsync();
+
+        var value = new DateTime(2000, 2, 29, 1, 2, 3, 456);
+        using var context = factory.CreateDbContext();
+        var variants = Enumerable.Range(0, rows).Select(_ => new Variant { Value = changed ? 1 : value }).ToList();
+        context.AddRange(variants);
+        context.SaveChanges();
+        if (changed)
+        {
+            variants.ForEach(v => v.Value = value);
+            context.SaveChanges();
+        }
+
+        using var other = factory.CreateDbContext();
+        var stored = await other.Set<Variant>().Select(v => v.Value).ToListAsync();
+        Assert.Equal(Enumerable.Repeat<object?>(value.AddMilliseconds(1), rows), stored);
+
+        var types = await other.Database
+            .SqlQueryRaw<string>(
+                "SELECT CAST(SQL_VARIANT_PROPERTY([Value], 'BaseType') AS nvarchar(100)) AS [Value] FROM [Variants]")
+            .ToListAsync();
+        Assert.Equal(Enumerable.Repeat("datetime", rows), types);
+        Assert.False(context.ChangeTracker.HasChanges());
+    }
+
     private async Task<ContextFactory<DbContext>> CreateVariantFactoryAsync()
     {
         if (IsSqliteStore)
@@ -541,6 +586,7 @@ public abstract class PartValueSaveTestBase(NonSharedFixture fixture) : SavingTe
     {
         Member,
         Replace,
+        Remove,
         RemoveAfterSettingItsToken
     }
 

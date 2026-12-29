@@ -12,11 +12,17 @@ public class EntryEventsTest
            from property in new[] { nameof(Audited.AuditedAt), nameof(Audited.StampedAt) }
            from throughEntry in new[] { false, true }
            from async in new[] { false, true }
-           where throughEntry || property == nameof(Audited.StampedAt)
            select new object[] { trackerEvent, property, throughEntry, async };
 
     [Theory, MemberData(nameof(AuditData))]
-    public async Task Value_set_by_a_state_handler_is_saved(string trackerEvent, string property, bool throughEntry, bool async)
+    public Task Value_set_by_a_state_handler_is_saved(string trackerEvent, string property, bool throughEntry, bool async)
+        => EntryTestContext.KnownFailureIf(
+            property == nameof(Audited.AuditedAt) && !throughEntry,
+            "prolepsis-dotnet/efcore#631",
+            "Expected: 2030-01-01T00:00:00.0000000" + Environment.NewLine + "Actual:   null",
+            () => SetValueInStateHandler(trackerEvent, property, throughEntry, async));
+
+    private async Task SetValueInStateHandler(string trackerEvent, string property, bool throughEntry, bool async)
     {
         // One property is before the changed property in the model, the other is after it
         EntryTestContext.Seed(Model, _databaseName, NewAudited());
@@ -288,6 +294,25 @@ public class EntryEventsTest
                     ReferenceEquals(exception, fromEvent), $"SaveChangesFailed was raised with {fromEvent?.GetType().Name ?? "nothing"}.");
                 Assert.Equal(["Saving", "Failed"], interceptor.Log);
             });
+    }
+
+    // A canceled save isn't a failed one: the interceptor has a method of its own for it, and SaveChangesFailed isn't raised
+    [Fact]
+    public async Task Canceled_save_is_reported_to_the_interceptor_only()
+    {
+        var interceptor = new FailureInterceptor();
+        using var context = EntryTestContext.Create(Model, _databaseName, interceptor);
+        var failures = 0;
+        context.SaveChangesFailed += (_, _) => failures++;
+        var entry = context.Add(NewAudited());
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => context.SaveChangesAsync(new CancellationToken(canceled: true)));
+
+        Assert.Equal(["Saving", "Canceled"], interceptor.Log);
+        Assert.Equal(0, failures);
+        Assert.Equal(EntityState.Added, entry.State);
+        Assert.Equal(1, await context.SaveChangesAsync());
     }
 
     private class FailureInterceptor : SaveChangesInterceptor

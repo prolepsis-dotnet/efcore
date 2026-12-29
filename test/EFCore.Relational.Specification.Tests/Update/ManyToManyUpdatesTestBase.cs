@@ -138,6 +138,32 @@ public abstract class ManyToManyUpdatesTestBase(NonSharedFixture fixture) : Rela
         }
     }
 
+    [Theory, InlineData(JoinKind.PairKey), InlineData(JoinKind.OwnKey)]
+    public virtual Task Payload_survives_removing_and_adding_the_link_again(JoinKind kind)
+        => KnownFailure.Run(
+            "prolepsis-dotnet/efcore#264", "actual rows [1|1|n11 2|2|n22].",
+            () => Payload_survives_removing_and_adding_the_link_againTest(kind));
+
+    private async Task Payload_survives_removing_and_adding_the_link_againTest(JoinKind kind)
+    {
+        var factory = await InitializePostsAsync(kind);
+
+        using (var context = factory.CreateDbContext())
+        {
+            var post = await LoadPostAsync(context, 1);
+            var tag = post.Tags.Single(e => e.Id == 2);
+            post.Tags.Remove(tag);
+            context.ChangeTracker.DetectChanges();
+            post.Tags.Add(tag);
+            await context.SaveChangesAsync();
+        }
+
+        using (var context = factory.CreateDbContext())
+        {
+            AssertRows(["1|1|n11", "1|2|n12", "2|2|n22"], await ReadRowsAsync(context, "PostTag", "PostId", "TagId", "Note"));
+        }
+    }
+
     public enum JoinChange
     {
         ForeignKey,
@@ -182,6 +208,88 @@ public abstract class ManyToManyUpdatesTestBase(NonSharedFixture fixture) : Rela
             Assert.Same(tag3, join.Tag);
             Assert.DoesNotContain(post, tag2.Posts);
             Assert.Contains(post, tag3.Posts);
+        }
+    }
+
+    // EF Core doesn't support duplicates in a collection navigation, so the tag goes with the first of the two rows
+    [Theory, InlineData(true), InlineData(false)]
+    public virtual async Task Delete_one_of_two_join_rows_for_the_same_pair_takes_the_tag_out_of_the_collection(bool save)
+    {
+        var factory = await InitializePostsAsync(JoinKind.OwnKey);
+        await AddDuplicateLinkAsync(factory);
+
+        using (var context = factory.CreateDbContext())
+        {
+            var post = await LoadPostAsync(context, 1);
+            Assert.Equal(["1", "2"], TagIds(post));
+
+            context.Remove(context.ChangeTracker.Entries<PostTag>().Select(e => e.Entity).Single(e => e.Note == "duplicate"));
+            if (!save)
+            {
+                Assert.Equal(["1", "2"], TagIds(post));
+            }
+
+            await context.SaveChangesAsync();
+            Assert.Equal(["1"], TagIds(post));
+        }
+
+        using (var context = factory.CreateDbContext())
+        {
+            AssertRows(["1|1|n11", "1|2|n12", "2|2|n22"], await ReadRowsAsync(context, "PostTag", "PostId", "TagId", "Note"));
+            Assert.Equal(["1", "2"], TagIds(await LoadPostAsync(context, 1)));
+        }
+    }
+
+    // EF Core doesn't support duplicates in a collection navigation, so only one of the two rows is deleted
+    [Fact]
+    public virtual async Task Remove_tag_that_is_linked_by_two_join_rows_keeps_one_of_them()
+    {
+        var factory = await InitializePostsAsync(JoinKind.OwnKey);
+        await AddDuplicateLinkAsync(factory);
+
+        using (var context = factory.CreateDbContext())
+        {
+            var post = await LoadPostAsync(context, 1);
+            post.Tags.Remove(post.Tags.Single(e => e.Id == 2));
+            await context.SaveChangesAsync();
+            Assert.Equal(["1"], TagIds(post));
+        }
+
+        using (var context = factory.CreateDbContext())
+        {
+            AssertRows(["1|1", "1|2", "2|2"], await ReadRowsAsync(context, "PostTag", "PostId", "TagId"));
+            Assert.Equal(["1", "2"], TagIds(await LoadPostAsync(context, 1)));
+        }
+    }
+
+    [Theory, InlineData(JoinKind.SharedType), InlineData(JoinKind.PairKey), InlineData(JoinKind.OwnKey)]
+    public virtual Task Reset_IsModified_with_new_link_keeps_tracked_links_like_the_rows(JoinKind kind)
+        => KnownFailure.Run(
+            "prolepsis-dotnet/efcore#632", "1 links are tracked as saved, but there are 0 rows.",
+            () => Reset_IsModified_with_new_link_keeps_tracked_links_like_the_rowsTest(kind));
+
+    private async Task Reset_IsModified_with_new_link_keeps_tracked_links_like_the_rowsTest(JoinKind kind)
+    {
+        var factory = await InitializePostsAsync(kind);
+
+        using (var context = factory.CreateDbContext())
+        {
+            var post = await LoadPostAsync(context, 3);
+            var tag = await context.Set<Tag>().SingleAsync(e => e.Id == 1);
+            post.Tags.Add(tag);
+
+            var collection = context.Entry(post).Collection(e => e.Tags);
+            context.ChangeTracker.DetectChanges();
+            Assert.True(collection.IsModified);
+            collection.IsModified = false;
+            Assert.False(collection.IsModified);
+
+            // Whether the link is saved or not: a link tracked as saved must have a row
+            await context.SaveChangesAsync();
+            var tracked = context.ChangeTracker.Entries()
+                .Count(e => e.Metadata.FindProperty("TagId") != null && (int)e.Property("PostId").CurrentValue! == 3);
+            var rows = (await ReadRowsAsync(context, "PostTag", "PostId", "TagId")).Count(r => r.StartsWith('3'));
+            Assert.True(rows == tracked, $"{tracked} links are tracked as saved, but there are {rows} rows.");
         }
     }
 
@@ -556,6 +664,13 @@ public abstract class ManyToManyUpdatesTestBase(NonSharedFixture fixture) : Rela
     protected Task<ContextFactory<DbContext>> InitializePostsAsync(JoinKind kind)
         => InitializeAsync(mb => ConfigurePosts(mb, kind), context => SeedPostsAsync(context, kind));
 
+    private static async Task AddDuplicateLinkAsync(ContextFactory<DbContext> factory)
+    {
+        using var context = factory.CreateDbContext();
+        context.Add(new PostTag { PostId = 1, TagId = 2, Note = "duplicate" });
+        await context.SaveChangesAsync();
+    }
+
     private static async Task SeedPostsAsync(DbContext context, JoinKind kind)
     {
         var tags = new[] { new Tag { Id = 1 }, new Tag { Id = 2 }, new Tag { Id = 3 } };
@@ -618,6 +733,9 @@ public abstract class ManyToManyUpdatesTestBase(NonSharedFixture fixture) : Rela
                 }
             });
     }
+
+    private static List<string> TagIds(Post post)
+        => post.Tags.Select(e => Format(e.Id)).Order().ToList();
 
     protected static Task<Post> LoadPostAsync(DbContext context, int id)
         => context.Set<Post>().Include(e => e.Tags).SingleAsync(e => e.Id == id);
