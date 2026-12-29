@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Compiled against 11.0.0, the oldest version that it has to load with. A newer reference would not load there. -->
+  <PropertyGroup>
+    <NoWarn>$(NoWarn);EF1001;EF9100</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="11.0.0" />
+  </ItemGroup>
+</Project>

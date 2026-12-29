@@ -1,0 +1,22 @@
+<Project>
+  <!--
+    This folder is cut off from the repo's build settings on purpose: the programs compile against published EF Core packages, and nothing here
+    is shipped, signed, or part of the solution.
+  -->
+  <PropertyGroup>
+    <OutputFolder>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..', 'artifacts', 'save-check', 'build', '$(MSBuildProjectName)'))</OutputFolder>
+    <BaseOutputPath>$(OutputFolder)bin\</BaseOutputPath>
+    <BaseIntermediateOutputPath>$(OutputFolder)obj\</BaseIntermediateOutputPath>
+    <AssemblyName>EFCore.SaveCheck.$(MSBuildProjectName)</AssemblyName>
+    <RootNamespace>Microsoft.EntityFrameworkCore.SaveCheck</RootNamespace>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>14</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsPackable>false</IsPackable>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    <NuGetAudit>false</NuGetAudit>
+    <SuppressNETCoreSdkPreviewMessage>true</SuppressNETCoreSdkPreviewMessage>
+  </PropertyGroup>
+</Project>
