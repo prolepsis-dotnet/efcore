@@ -1,6 +1,9 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.Collections;
+using System.Collections.Immutable;
+using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace Microsoft.EntityFrameworkCore.Query;
@@ -163,26 +166,22 @@ public abstract class AdHocIssuesQueryRelationalTestBase(NonSharedFixture fixtur
     {
         var contextFactory = await InitializeNonSharedTest<ContextQueryableList>(seed: c => c.SeedAsync());
 
-        await KnownFailure.Run(
-            "prolepsis-dotnet/efcore#279", "Actual:   [1, 2]", async () =>
-            {
-                var allowed = new List<int> { 1, 2 };
+        var allowed = new List<int> { 1, 2 };
 
-                Assert.Equal([1, 2], await GetAllowedIds());
-                allowed.Remove(2);
-                Assert.Equal([1], await GetAllowedIds());
+        Assert.Equal([1, 2], await GetAllowedIds());
+        allowed.Remove(2);
+        Assert.Equal([1], await GetAllowedIds());
 
-                async Task<List<int>> GetAllowedIds()
-                {
-                    using var context = contextFactory.CreateDbContext();
+        async Task<List<int>> GetAllowedIds()
+        {
+            using var context = contextFactory.CreateDbContext();
 
-                    return await context.Set<ContextQueryableList.Order>()
-                        .Where(o => allowed.AsQueryable().Contains(o.Id))
-                        .Select(o => o.Id)
-                        .OrderBy(i => i)
-                        .ToListAsync();
-                }
-            });
+            return await context.Set<ContextQueryableList.Order>()
+                .Where(o => allowed.AsQueryable().Contains(o.Id))
+                .Select(o => o.Id)
+                .OrderBy(i => i)
+                .ToListAsync();
+        }
     }
 
     protected class ContextQueryableList(DbContextOptions options) : DbContext(options)
@@ -199,6 +198,534 @@ public abstract class AdHocIssuesQueryRelationalTestBase(NonSharedFixture fixtur
         public class Order
         {
             public int Id { get; set; }
+        }
+    }
+
+    #endregion
+
+    #region Same_filtered_include_with_a_database_function_can_be_written_twice
+
+    [Fact]
+    public virtual async Task Same_filtered_include_with_a_database_function_can_be_written_twice()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextFilteredInclude>(seed: c => c.SeedAsync());
+
+        // The query is right when the queryable is only made once.
+        var kept = new List<int> { 11 }.AsQueryable();
+        await Check(q => q
+            .Include(b => b.Posts.Where(p => ContextFilteredInclude.IsIn(p.Id, kept))).ThenInclude(p => p.Tags)
+            .Include(b => b.Posts.Where(p => ContextFilteredInclude.IsIn(p.Id, kept))).ThenInclude(p => p.Comments));
+
+        await KnownFailure.Run(
+            "prolepsis-dotnet/efcore#614", "The filters", async () =>
+            {
+                var ids = new List<int> { 11 };
+                await Check(q => q
+                    .Include(b => b.Posts.Where(p => ContextFilteredInclude.IsIn(p.Id, ids.AsQueryable()))).ThenInclude(p => p.Tags)
+                    .Include(b => b.Posts.Where(p => ContextFilteredInclude.IsIn(p.Id, ids.AsQueryable()))).ThenInclude(p => p.Comments));
+            });
+
+        async Task Check(Func<IQueryable<ContextFilteredInclude.Blog>, IQueryable<ContextFilteredInclude.Blog>> include)
+        {
+            using var context = contextFactory.CreateDbContext();
+
+            var blog = await include(context.Set<ContextFilteredInclude.Blog>()).AsNoTracking().SingleAsync();
+
+            var post = Assert.Single(blog.Posts);
+            Assert.Equal(11, post.Id);
+            Assert.Single(post.Tags);
+            Assert.Single(post.Comments);
+        }
+    }
+
+    protected class ContextFilteredInclude(DbContextOptions options) : DbContext(options)
+    {
+        public static bool IsIn(int id, IQueryable<int> ids)
+            => throw new NotSupportedException();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<Blog>().Property(e => e.Id).ValueGeneratedNever();
+            modelBuilder.Entity<Post>().Property(e => e.Id).ValueGeneratedNever();
+
+            var function = modelBuilder.HasDbFunction(typeof(ContextFilteredInclude).GetMethod(nameof(IsIn))!);
+            function.HasParameter("ids").HasStoreType("nvarchar(max)");
+            function.HasTranslation(
+                args => new InExpression(
+                    args[0],
+                    ((IEnumerable<int>)((SqlConstantExpression)args[1]).Value!)
+                    .Select(i => (SqlExpression)new SqlConstantExpression(i, args[0].TypeMapping)).ToList(),
+                    typeMapping: null!));
+        }
+
+        public Task SeedAsync()
+        {
+            Add(
+                new Blog
+                {
+                    Id = 1,
+                    Posts =
+                    [
+                        new Post { Id = 11, Tags = [new Tag()], Comments = [new Comment()] },
+                        new Post { Id = 12 }
+                    ]
+                });
+            return SaveChangesAsync();
+        }
+
+        public class Blog
+        {
+            public int Id { get; set; }
+            public List<Post> Posts { get; set; } = [];
+        }
+
+        public class Post
+        {
+            public int Id { get; set; }
+            public List<Tag> Tags { get; set; } = [];
+            public List<Comment> Comments { get; set; } = [];
+        }
+
+        public class Tag
+        {
+            public int Id { get; set; }
+        }
+
+        public class Comment
+        {
+            public int Id { get; set; }
+        }
+    }
+
+    #endregion
+
+    #region Changing_a_long_array_of_filter_names_changes_the_ignored_filters
+
+    [Fact]
+    public virtual async Task Changing_a_long_array_of_filter_names_changes_the_ignored_filters()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextNamedFilters>(seed: c => c.SeedAsync());
+        var names = new[] { "Tenant", "a", "b", "c", "d", "e", "f", "g", "h" };
+
+        Assert.Equal([1, 3], await GetIds());
+        names[0] = "Deleted";
+        Assert.Equal([1, 2], await GetIds());
+
+        async Task<List<int>> GetIds()
+        {
+            using var context = contextFactory.CreateDbContext();
+
+            return await context.Set<ContextNamedFilters.Blog>()
+                .IgnoreQueryFilters(names)
+                .Select(b => b.Id)
+                .OrderBy(i => i)
+                .ToListAsync();
+        }
+    }
+
+    [Fact]
+    public virtual async Task Changing_filter_names_does_not_change_a_query_that_was_built_before()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextNamedFilters>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+
+        var list = new List<string> { "Deleted" };
+        var queryWithList = context.Set<ContextNamedFilters.Blog>().IgnoreQueryFilters(list).Select(b => b.Id).OrderBy(i => i);
+        list.Add("Tenant");
+
+        var array = new[] { "Deleted" };
+        var queryWithArray = context.Set<ContextNamedFilters.Blog>().IgnoreQueryFilters(array).Select(b => b.Id).OrderBy(i => i);
+        array[0] = "Tenant";
+
+        Assert.Equal([1, 2], await queryWithList.ToListAsync());
+        Assert.Equal([1, 2], await queryWithArray.ToListAsync());
+        Assert.Equal(
+            [1, 2, 3],
+            await context.Set<ContextNamedFilters.Blog>().IgnoreQueryFilters(list).Select(b => b.Id).OrderBy(i => i).ToListAsync());
+    }
+
+    [Fact]
+    public virtual async Task Filter_names_can_be_in_a_collection_that_cannot_be_copied()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextNamedFilters>(seed: c => c.SeedAsync());
+
+        await KnownFailure.Run(
+            "prolepsis-dotnet/efcore#638", "CopyTo isn't supported.", async () =>
+            {
+                using var context = contextFactory.CreateDbContext();
+
+                Assert.Equal(
+                    [1, 2],
+                    await context.Set<ContextNamedFilters.Blog>()
+                        .IgnoreQueryFilters(new FilterNamesWithoutCopyTo("Deleted"))
+                        .Select(b => b.Id)
+                        .OrderBy(i => i)
+                        .ToListAsync());
+            });
+    }
+
+    private class FilterNamesWithoutCopyTo(params string[] names) : ICollection<string>, IReadOnlyCollection<string>
+    {
+        public int Count
+            => names.Length;
+
+        public bool IsReadOnly
+            => true;
+
+        public bool Contains(string item)
+            => names.Contains(item);
+
+        public void CopyTo(string[] array, int arrayIndex)
+            => throw new NotSupportedException("CopyTo isn't supported.");
+
+        public void Add(string item)
+            => throw new NotSupportedException();
+
+        public bool Remove(string item)
+            => throw new NotSupportedException();
+
+        public void Clear()
+            => throw new NotSupportedException();
+
+        public IEnumerator<string> GetEnumerator()
+            => names.AsEnumerable().GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator()
+            => GetEnumerator();
+    }
+
+    protected class ContextNamedFilters(DbContextOptions options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+            => modelBuilder.Entity<Blog>(
+                b =>
+                {
+                    b.Property(e => e.Id).ValueGeneratedNever();
+                    b.HasQueryFilter("Tenant", e => e.Tenant == 1);
+                    b.HasQueryFilter("Deleted", e => !e.Deleted);
+                });
+
+        public Task SeedAsync()
+        {
+            AddRange(
+                new Blog { Id = 1, Tenant = 1 },
+                new Blog { Id = 2, Tenant = 1, Deleted = true },
+                new Blog { Id = 3, Tenant = 2 });
+            return SaveChangesAsync();
+        }
+
+        public class Blog
+        {
+            public int Id { get; set; }
+            public int Tenant { get; set; }
+            public bool Deleted { get; set; }
+        }
+    }
+
+    #endregion
+
+    #region Constants_in_cached_queries
+
+    [Fact]
+    public virtual async Task Changing_a_long_static_array_changes_the_rows_that_ExecuteDelete_keeps()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextCachedConstants>(seed: c => c.SeedAsync());
+
+        await KnownFailure.Run(
+            "prolepsis-dotnet/efcore#612", "Actual:   [1, 2, 3]", async () =>
+            {
+                await DeleteOthers();
+                Assert.Equal([1, 2, 3], await GetIds());
+
+                using (var context = contextFactory.CreateDbContext())
+                {
+                    context.Add(new ContextCachedConstants.Item { Id = 10, Key = [10], Code = new("c10") });
+                    await context.SaveChangesAsync();
+                }
+
+                ContextCachedConstants.LongArray[0] = 10;
+                await DeleteOthers();
+                Assert.Equal([2, 3, 10], await GetIds());
+            });
+
+        async Task DeleteOthers()
+        {
+            using var context = contextFactory.CreateDbContext();
+            await context.Set<ContextCachedConstants.Item>().Where(i => !ContextCachedConstants.LongArray.Contains(i.Id))
+                .ExecuteDeleteAsync();
+        }
+
+        async Task<List<int>> GetIds()
+        {
+            using var context = contextFactory.CreateDbContext();
+            return await context.Set<ContextCachedConstants.Item>().Select(i => i.Id).OrderBy(i => i).ToListAsync();
+        }
+    }
+
+    [Fact]
+    public virtual async Task Changing_an_array_in_a_static_array_changes_the_result()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextCachedConstants>(seed: c => c.SeedAsync());
+
+        Assert.Equal([1, 2], await GetIds());
+        ContextCachedConstants.NestedArray[0][0] = 3;
+        Assert.Equal([2, 3], await GetIds());
+
+        async Task<List<int>> GetIds()
+        {
+            using var context = contextFactory.CreateDbContext();
+            return await context.Set<ContextCachedConstants.Item>().Where(i => ContextCachedConstants.NestedArray.Contains(i.Key))
+                .Select(i => i.Id).OrderBy(i => i).ToListAsync();
+        }
+    }
+
+    [Fact]
+    public virtual async Task List_and_array_with_equal_items_keep_their_own_values()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextCachedConstants>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+
+        // Equal, because both are the same instant.
+        var utc = new DateTimeOffset(2020, 1, 1, 8, 0, 0, TimeSpan.Zero);
+        var plus2 = new DateTimeOffset(2020, 1, 1, 10, 0, 0, TimeSpan.FromHours(2));
+
+        var values = await context.Set<ContextCachedConstants.Item>().Where(i => i.Id < 0).Select(i => i.First)
+            .Concat(new List<DateTimeOffset> { utc }).Concat(new[] { plus2 }).ToListAsync();
+
+        Assert.Equal([0, 2], values.Select(v => v.Offset.Hours).Order());
+    }
+
+    [Fact]
+    public virtual async Task ExecuteUpdate_stores_a_list_and_an_array_with_equal_items()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextCachedConstants>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+
+        var utc = new DateTimeOffset(2020, 1, 1, 8, 0, 0, TimeSpan.Zero);
+        var plus2 = new DateTimeOffset(2020, 1, 1, 10, 0, 0, TimeSpan.FromHours(2));
+
+        await context.Set<ContextCachedConstants.Item>().Where(i => i.Id == 1)
+            .ExecuteUpdateAsync(
+                s => s.SetProperty(i => i.Starts, new List<DateTimeOffset> { utc }).SetProperty(i => i.Ends, new[] { plus2 }));
+
+        var item = await context.Set<ContextCachedConstants.Item>().SingleAsync(i => i.Id == 1);
+
+        Assert.Equal(TimeSpan.Zero, Assert.Single(item.Starts).Offset);
+        Assert.Equal(TimeSpan.FromHours(2), Assert.Single(item.Ends).Offset);
+    }
+
+    [Fact]
+    public virtual async Task Long_static_array_can_start_with_an_item_without_a_hash_code()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextCachedConstants>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+
+        Assert.Equal(
+            [2, 3],
+            await context.Set<ContextCachedConstants.Item>().Where(i => ContextCachedConstants.Codes.Contains(i.Code))
+                .Select(i => i.Id).OrderBy(i => i).ToListAsync());
+    }
+
+    [Fact]
+    public virtual async Task Default_ImmutableArray_can_be_an_argument_of_a_client_method()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextCachedConstants>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+
+        Assert.Equal(
+            [true, true, true],
+            await context.Set<ContextCachedConstants.Item>()
+                .Select(i => ContextCachedConstants.IsDefault(ContextCachedConstants.DefaultImmutableArray)).ToListAsync());
+    }
+
+    [Fact]
+    public virtual async Task Array_with_two_dimensions_can_be_an_argument_of_a_client_method()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextCachedConstants>(seed: c => c.SeedAsync());
+
+        await KnownFailure.Run(
+            "prolepsis-dotnet/efcore#565", "Array was not a one-dimensional array", async () =>
+            {
+                using var context = contextFactory.CreateDbContext();
+
+                Assert.Equal(
+                    [10, 20, 30],
+                    await context.Set<ContextCachedConstants.Item>().OrderBy(i => i.Id)
+                        .Select(i => ContextCachedConstants.GetValue(ContextCachedConstants.Matrix, i.Id)).ToListAsync());
+            });
+    }
+
+    [Fact]
+    public virtual async Task Query_over_a_kept_queryable_uses_the_current_content_of_its_list()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextCachedConstants>(seed: c => c.SeedAsync());
+
+        await KnownFailure.Run(
+            "prolepsis-dotnet/efcore#559", "Actual:   [1]", async () =>
+            {
+                var list = new List<int> { 1 };
+                var allowed = list.AsQueryable();
+
+                Assert.Equal([1], await GetIds());
+                list.Add(2);
+                Assert.Equal([1, 2], await GetIds());
+
+                async Task<List<int>> GetIds()
+                {
+                    using var context = contextFactory.CreateDbContext();
+                    return await context.Set<ContextCachedConstants.Item>().Where(i => allowed.Contains(i.Id))
+                        .Select(i => i.Id).OrderBy(i => i).ToListAsync();
+                }
+            });
+    }
+
+    [Fact]
+    public virtual async Task ExecuteUpdate_stores_two_DateTimeOffsets_for_the_same_instant()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextCachedConstants>(seed: c => c.SeedAsync());
+
+        await KnownFailure.Run(
+            "prolepsis-dotnet/efcore#560", "Actual:   02:00:00", async () =>
+            {
+                var first = new DateTimeOffset(2020, 1, 1, 10, 0, 0, TimeSpan.FromHours(2));
+                var second = new DateTimeOffset(2020, 1, 1, 8, 0, 0, TimeSpan.Zero);
+
+                using var context = contextFactory.CreateDbContext();
+                await context.Set<ContextCachedConstants.Item>().Where(i => i.Id == 1)
+                    .ExecuteUpdateAsync(s => s.SetProperty(i => i.First, first).SetProperty(i => i.Second, second));
+
+                var item = await context.Set<ContextCachedConstants.Item>().SingleAsync(i => i.Id == 1);
+
+                Assert.Equal(TimeSpan.FromHours(2), item.First.Offset);
+                Assert.Equal(TimeSpan.Zero, item.Second.Offset);
+            });
+    }
+
+    [Fact]
+    public virtual async Task ExecuteUpdate_stores_two_collection_objects_with_the_same_items()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextCachedConstants>(seed: c => c.SeedAsync());
+
+        await KnownFailure.Run(
+            "prolepsis-dotnet/efcore#280", "Actual:   \"home\"", async () =>
+            {
+                var home = new ContextCachedConstants.Route("home");
+                var work = new ContextCachedConstants.Route("work");
+
+                using var context = contextFactory.CreateDbContext();
+                await context.Set<ContextCachedConstants.Item>().Where(i => i.Id == 1)
+                    .ExecuteUpdateAsync(s => s.SetProperty(i => i.Outward, home).SetProperty(i => i.Return, work));
+
+                var item = await context.Set<ContextCachedConstants.Item>().SingleAsync(i => i.Id == 1);
+
+                Assert.Equal("home", item.Outward.Name);
+                Assert.Equal("work", item.Return.Name);
+            });
+    }
+
+    [Fact]
+    public virtual async Task Lambda_parameters_without_names_are_told_apart()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextCachedConstants>(seed: c => c.SeedAsync());
+
+        await KnownFailure.Run(
+            "prolepsis-dotnet/efcore#561", "Actual:   [1, 1, 1]", async () =>
+            {
+                Assert.Equal([1, 1, 1], await GetIds(first: true));
+                Assert.Equal([1, 2, 3], await GetIds(first: false));
+
+                async Task<List<int>> GetIds(bool first)
+                {
+                    var a = Expression.Parameter(typeof(ContextCachedConstants.Item));
+                    var b = Expression.Parameter(typeof(ContextCachedConstants.Item));
+                    var selector = Expression.Lambda<Func<ContextCachedConstants.Item, ContextCachedConstants.Item, int>>(
+                        Expression.Property(first ? a : b, nameof(ContextCachedConstants.Item.Id)), a, b);
+
+                    using var context = contextFactory.CreateDbContext();
+                    var items = context.Set<ContextCachedConstants.Item>();
+                    var ids = await items.Where(i => i.Id == 1).Join(items, i => 1, i => 1, selector).ToListAsync();
+                    return ids.Order().ToList();
+                }
+            });
+    }
+
+    protected class ContextCachedConstants(DbContextOptions options) : DbContext(options)
+    {
+        // Each is used by one test only, because the test changes it.
+        public static readonly int[] LongArray = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+        public static readonly byte[][] NestedArray = [[1], [2]];
+        public static readonly int[,] Matrix = { { 10, 20, 30 } };
+        public static readonly ImmutableArray<int> DefaultImmutableArray = default;
+
+        public static readonly Code[] Codes =
+            [default, new("c2"), new("c3"), new("c4"), new("c5"), new("c6"), new("c7"), new("c8"), new("c9")];
+
+        public static bool IsDefault(ImmutableArray<int> array)
+            => array.IsDefault;
+
+        public static int GetValue(int[,] matrix, int id)
+            => matrix[0, id - 1];
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+            => modelBuilder.Entity<Item>(
+                b =>
+                {
+                    b.Property(e => e.Id).ValueGeneratedNever();
+
+                    var comparer = new ValueComparer<Route>((x, y) => x.Name == y.Name, r => r.Name.GetHashCode());
+                    b.Property(e => e.Outward).HasConversion(r => r.Name, n => new Route(n), comparer);
+                    b.Property(e => e.Return).HasConversion(r => r.Name, n => new Route(n), comparer);
+                    b.Property(e => e.Code).HasConversion(c => c.Value, v => new Code(v));
+                    b.PrimitiveCollection(e => e.Starts);
+                    b.PrimitiveCollection(e => e.Ends);
+                });
+
+        public Task SeedAsync()
+        {
+            AddRange(
+                new Item { Id = 1, Key = [1], Code = new("c1") },
+                new Item { Id = 2, Key = [2], Code = new("c2") },
+                new Item { Id = 3, Key = [3], Code = new("c3") });
+            return SaveChangesAsync();
+        }
+
+        public class Item
+        {
+            public int Id { get; set; }
+            public byte[] Key { get; set; }
+            public DateTimeOffset First { get; set; }
+            public DateTimeOffset Second { get; set; }
+            public Route Outward { get; set; } = new("");
+            public Route Return { get; set; } = new("");
+            public Code Code { get; set; }
+            public IList<DateTimeOffset> Starts { get; set; } = [];
+            public IList<DateTimeOffset> Ends { get; set; } = [];
+        }
+
+        // The default value has no hash code: GetHashCode throws.
+        public readonly struct Code(string value) : IEquatable<Code>
+        {
+            public string Value { get; } = value;
+
+            public bool Equals(Code other)
+                => Value == other.Value;
+
+            public override bool Equals(object obj)
+                => obj is Code other && Equals(other);
+
+            public override int GetHashCode()
+                => Value.GetHashCode();
+        }
+
+        public class Route(string name) : IEnumerable<string>
+        {
+            public string Name { get; } = name;
+
+            public IEnumerator<string> GetEnumerator()
+                => Enumerable.Empty<string>().GetEnumerator();
+
+            IEnumerator IEnumerable.GetEnumerator()
+                => GetEnumerator();
         }
     }
 
