@@ -358,17 +358,28 @@ public sealed class ExpressionEqualityComparer : IEqualityComparer<Expression?>
         {
             var (v1, v2) = (a.Value, b.Value);
 
-            return Equals(v1, v2)
-                || v1 switch
-                {
-                    IStructuralEquatable structuralEquatable1
-                        => structuralEquatable1.Equals(v2, StructuralComparisons.StructuralEqualityComparer),
+            if (Equals(v1, v2))
+            {
+                return true;
+            }
 
-                    IEnumerable enumerable1 when v2 is IEnumerable enumerable2
-                        => enumerable1.Cast<object?>().SequenceEqual(enumerable2.Cast<object?>()),
+            // Queryables are excluded from the hash code, so they can only be equal by reference (checked above).
+            // They must also not be compared element-wise here, since enumerating them can execute a query.
+            if (v1 is IQueryable || v2 is IQueryable)
+            {
+                return false;
+            }
 
-                    _ => false
-                };
+            return v1 switch
+            {
+                IStructuralEquatable structuralEquatable1
+                    => structuralEquatable1.Equals(v2, StructuralComparisons.StructuralEqualityComparer),
+
+                IEnumerable enumerable1 when v2 is IEnumerable enumerable2
+                    => enumerable1.Cast<object?>().SequenceEqual(enumerable2.Cast<object?>()),
+
+                _ => false
+            };
         }
 
         private bool CompareGoto(GotoExpression a, GotoExpression b)

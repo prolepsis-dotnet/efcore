@@ -107,6 +107,46 @@ public class ExpressionEqualityComparerTest
         Assert.NotEqual(expressionComparer.GetHashCode(e1), expressionComparer.GetHashCode(e3));
     }
 
+    [Fact]
+    public void Nested_array_constant_expressions_are_compared_by_their_elements()
+    {
+        var expressionComparer = ExpressionEqualityComparer.Instance;
+
+        var e1 = Constant(new[] { new byte[] { 1, 2 }, null });
+        var e2 = Constant(new[] { new byte[] { 1, 2 }, null });
+        var e3 = Constant(new[] { new byte[] { 1, 3 }, null });
+
+        Assert.True(expressionComparer.Equals(e1, e2));
+        Assert.False(expressionComparer.Equals(e1, e3));
+
+        Assert.Equal(expressionComparer.GetHashCode(e1), expressionComparer.GetHashCode(e2));
+        Assert.NotEqual(expressionComparer.GetHashCode(e1), expressionComparer.GetHashCode(e3));
+    }
+
+    [Fact]
+    public void Multidimensional_array_constant_expressions_are_not_supported()
+    {
+        var expressionComparer = ExpressionEqualityComparer.Instance;
+
+        // Comparing only the elements would make arrays of different shapes equal.
+        var e1 = Constant(new[,] { { 1, 2, 3 }, { 4, 5, 6 } });
+        var e2 = Constant(new[,] { { 1, 2 }, { 3, 4 }, { 5, 6 } });
+
+        Assert.Throws<ArgumentException>(() => expressionComparer.GetHashCode(e1));
+        Assert.Throws<ArgumentException>(() => expressionComparer.Equals(e1, e2));
+    }
+
+    [Fact]
+    public void Queryable_constant_expressions_are_not_compared_by_their_elements()
+    {
+        var expressionComparer = ExpressionEqualityComparer.Instance;
+
+        var queryable = new[] { 1, 2, 3 }.AsQueryable();
+
+        Assert.True(expressionComparer.Equals(Constant(queryable), Constant(queryable)));
+        Assert.False(expressionComparer.Equals(Constant(queryable), Constant(new[] { 1, 2, 3 }.AsQueryable())));
+    }
+
     [Fact] // #30697
     public void Lambda_parameters_names_are_taken_into_account()
     {
