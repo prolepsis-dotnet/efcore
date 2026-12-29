@@ -904,6 +904,29 @@ public abstract class NonSharedModelUpdatesTestBase(NonSharedFixture fixture)
             _ => { },
             async);
 
+    // The row keeps its old type, because the discriminator is only set when no property was marked before.
+    [Theory, MemberData(nameof(IsAsyncData))]
+    public virtual Task Replacing_TPH_entity_marked_as_modified_after_one_of_its_properties_updates_discriminator(bool async)
+        => KnownFailure.Run(
+            "prolepsis-dotnet/efcore#558",
+            nameof(CommandA38300),
+            () => Replace_TPH_entity(
+                mb => mb.Entity<Command38300>().HasDiscriminator<int>("Kind")
+                    .HasValue<CommandA38300>(1)
+                    .HasValue<CommandB38300>(2),
+                (context, oldCommand) =>
+                {
+                    var entry = context.Entry(new CommandB38300 { Id = oldCommand.Id, Label = "New", OnlyB = "B" });
+                    entry.Property(c => c.Label).IsModified = true;
+                    entry.State = EntityState.Modified;
+                },
+                command =>
+                {
+                    Assert.Equal("New", command.Label);
+                    Assert.Equal("B", Assert.IsType<CommandB38300>(command).OnlyB);
+                },
+                async));
+
     private Task Replace_TPH_entity_with_partly_modified_different_type(
         Action<ModelBuilder> configureDiscriminator,
         Action<Command38300> configureReplacement,
