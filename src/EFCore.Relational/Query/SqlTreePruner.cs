@@ -65,6 +65,9 @@ public class SqlTreePruner : ExpressionVisitor
                     Visit(relationalSplitCollectionShaperExpression.InnerShaper));
 
             case DeleteExpression deleteExpression:
+                // The table that is deleted from has to stay, even if no column references it.
+                _referencedColumnMap.GetOrAddNew(deleteExpression.Table.Alias);
+
                 return deleteExpression.Update(deleteExpression.Table, PruneTopLevelSelect(deleteExpression.SelectExpression));
 
             case UpdateExpression updateExpression:

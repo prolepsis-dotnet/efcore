@@ -1159,7 +1159,7 @@ public abstract class AdHocIssuesQueryRelationalTestBase(NonSharedFixture fixtur
                 {
                     b.Property(e => e.Id).ValueGeneratedNever();
                     b.HasOne(e => e.Author).WithMany().OnDelete(DeleteBehavior.NoAction);
-                    b.HasOne(e => e.Reviewer).WithMany().OnDelete(DeleteBehavior.NoAction);
+                    b.HasOne(e => e.Reviewer).WithMany().IsRequired().OnDelete(DeleteBehavior.NoAction);
                 });
         }
 
@@ -1185,7 +1185,7 @@ public abstract class AdHocIssuesQueryRelationalTestBase(NonSharedFixture fixtur
             public int Points { get; set; }
             public int AuthorId { get; set; }
             public Person Author { get; set; }
-            public int ReviewerId { get; set; }
+            public int? ReviewerId { get; set; }
             public Person Reviewer { get; set; }
         }
     }
