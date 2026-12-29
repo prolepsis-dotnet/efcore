@@ -613,6 +613,7 @@ public abstract class KeyTypeRelationshipUpdatesTestBase(NonSharedFixture fixtur
     public enum CaseKey
     {
         String,
+        Wrapped,
         WrappedWithProviderComparer
     }
 
@@ -623,6 +624,12 @@ public abstract class KeyTypeRelationshipUpdatesTestBase(NonSharedFixture fixtur
      InlineData(CaseKey.String, DeleteBehavior.Cascade, true),
      InlineData(CaseKey.String, DeleteBehavior.ClientCascade, true),
      InlineData(CaseKey.String, DeleteBehavior.ClientSetNull, true),
+     InlineData(CaseKey.Wrapped, DeleteBehavior.Cascade, false),
+     InlineData(CaseKey.Wrapped, DeleteBehavior.ClientCascade, false),
+     InlineData(CaseKey.Wrapped, DeleteBehavior.ClientSetNull, false),
+     InlineData(CaseKey.Wrapped, DeleteBehavior.Cascade, true),
+     InlineData(CaseKey.Wrapped, DeleteBehavior.ClientCascade, true),
+     InlineData(CaseKey.Wrapped, DeleteBehavior.ClientSetNull, true),
      InlineData(CaseKey.WrappedWithProviderComparer, DeleteBehavior.Cascade, false),
      InlineData(CaseKey.WrappedWithProviderComparer, DeleteBehavior.ClientCascade, false),
      InlineData(CaseKey.WrappedWithProviderComparer, DeleteBehavior.ClientSetNull, false),
@@ -642,17 +649,19 @@ public abstract class KeyTypeRelationshipUpdatesTestBase(NonSharedFixture fixtur
 
         return kind == CaseKey.String
             ? MoveAndDeleteIgnoringCaseAsync<string>(
-                behavior, byNavigation, v => v, v => v, p => p.Metadata.SetValueComparer(text))
+                kind, behavior, byNavigation, v => v, v => v, p => p.Metadata.SetValueComparer(text))
             : MoveAndDeleteIgnoringCaseAsync<CodeName>(
+                kind,
                 behavior,
                 byNavigation,
                 v => new CodeName(v),
                 v => v.Value,
                 p => p.HasConversion(
-                    v => v.Value, v => new CodeName(v), wrapped, text));
+                    v => v.Value, v => new CodeName(v), wrapped, kind == CaseKey.WrappedWithProviderComparer ? text : null));
     }
 
     private async Task MoveAndDeleteIgnoringCaseAsync<TKey>(
+        CaseKey kind,
         DeleteBehavior behavior,
         bool byNavigation,
         Func<string, TKey> create,
@@ -689,6 +698,26 @@ public abstract class KeyTypeRelationshipUpdatesTestBase(NonSharedFixture fixtur
                 await c.SaveChangesAsync();
             });
 
+        Func<Task> test = () => MoveAndDeleteIgnoringCaseTest(factory, behavior, byNavigation, create, read);
+
+        // The mark is put here, so that it doesn't cover the seeding
+        await (kind == CaseKey.Wrapped
+            ? KnownFailure.Run(
+                "prolepsis-dotnet/efcore#626",
+                "Moving a tag and deleting its old label failed: "
+                + (behavior == DeleteBehavior.Cascade ? "the tag to update was not there." : "a foreign key was violated."),
+                test)
+            : test());
+    }
+
+    private async Task MoveAndDeleteIgnoringCaseTest<TKey>(
+        ContextFactory<DbContext> factory,
+        DeleteBehavior behavior,
+        bool byNavigation,
+        Func<string, TKey> create,
+        Func<TKey, string> read)
+        where TKey : class
+    {
         using (var context = factory.CreateDbContext())
         {
             var labels = await context.Set<Label<TKey>>().Include(e => e.Tags).ToListAsync();

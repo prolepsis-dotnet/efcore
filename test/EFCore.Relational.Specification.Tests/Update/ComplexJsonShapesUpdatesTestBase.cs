@@ -56,6 +56,67 @@ public abstract class ComplexJsonShapesUpdatesTestBase(NonSharedFixture fixture)
             return [box];
         };
 
+    // 'a' and 'b' are two instances, so the letters that repeat are the same instance several times. '-' is a null element.
+    [Theory, InlineData("aa", false), InlineData("aba", false), InlineData("aa-", false), InlineData("-aa", false),
+     InlineData("aab", true), InlineData("aba", true)]
+    public virtual async Task Same_instance_several_times_in_a_collection(string shape, bool attach)
+    {
+        var factory = await InitializeShapes(ConfigureBox);
+        var a = CreatePart("a", 1, 1);
+        var b = CreatePart("b", 2);
+        var items = new List<Part?>(shape.Select(c => c == 'a' ? a : c == 'b' ? b : null));
+
+        Func<Box[]> Expected(string now, int number)
+            => () =>
+            [
+                new Box
+                {
+                    Id = 1,
+                    Parts = now.Select(c => c == 'a' ? CreatePart("a", number, 1) : c == 'b' ? CreatePart("b", 2) : null!)
+                        .ToList()
+                }
+            ];
+
+        await using var context = factory.CreateDbContext();
+        var box = new Box { Id = 1, Parts = items! };
+        if (attach)
+        {
+            await Insert(factory, Expected(shape, 1)()[0]);
+            context.Attach(box);
+        }
+        else
+        {
+            context.Add(box);
+            await context.SaveChangesAsync();
+        }
+
+        // The first 'a' or 'b' that has no match of its own is at this position.
+        var unmatched = shape is "aba" or "-aa" ? 2 : 1;
+        await KnownFailure.Run(
+            "prolepsis-dotnet/efcore#634",
+#if DEBUG
+            $"Expected the entry at {unmatched} to have been removed or matched with a null entry.",
+#else
+            "An untouched entity has changes.",
+#endif
+            async () =>
+            {
+                context.ChangeTracker.DetectChanges();
+                Assert.False(context.ChangeTracker.HasChanges(), "An untouched entity has changes.");
+                await Check(factory, context, Expected(shape, 1));
+
+                a.Number = 10;
+                Assert.True(context.ChangeTracker.HasChanges());
+                await context.SaveChangesAsync();
+                await Check(factory, context, Expected(shape, 10));
+
+                var last = shape.LastIndexOf('a');
+                items.RemoveAt(last);
+                await context.SaveChangesAsync();
+                await Check(factory, context, Expected(shape.Remove(last, 1), 10));
+            });
+    }
+
     // The steps are separated by spaces: rN removes element N, a appends a new element, iN inserts a new element at N, mNM moves element N
     // to M, nN sets element N to null, vN replaces element N with a new instance, cN changes element N, x clears, N sets the collection to
     // null, E sets it to a new empty list, L sets it to a new list with the same elements, b appends the instance that was removed last,

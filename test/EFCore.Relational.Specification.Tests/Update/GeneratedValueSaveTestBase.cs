@@ -134,6 +134,82 @@ public abstract class GeneratedValueSaveTestBase(NonSharedFixture fixture) : Sav
             => details == null ? "-" : $"{details.Note} {details.Level}";
     }
 
+    [Theory]
+    [InlineData(typeof(byte), false)]
+    [InlineData(typeof(byte), true)]
+    [InlineData(typeof(sbyte), false)]
+    [InlineData(typeof(sbyte), true)]
+    [InlineData(typeof(short), false)]
+    [InlineData(typeof(short), true)]
+    [InlineData(typeof(ushort), false)]
+    [InlineData(typeof(ushort), true)]
+    [InlineData(typeof(int), false)]
+    [InlineData(typeof(int), true)]
+    [InlineData(typeof(uint), false)]
+    [InlineData(typeof(uint), true)]
+    [InlineData(typeof(long), false)]
+    [InlineData(typeof(long), true)]
+    [InlineData(typeof(ulong), false)]
+    [InlineData(typeof(ulong), true)]
+    [InlineData(typeof(char), false)]
+    [InlineData(typeof(char), true)]
+    public virtual Task Track_a_new_entity_and_a_stored_one_whose_key_looks_temporary(Type keyType, bool newFirst)
+        // A temporary value is only a placeholder, so it must not clash with the key of a row of the database
+        => KnownFailure.Run(
+            "prolepsis-dotnet/efcore#629", "cannot be tracked because another instance with the key value",
+            () => keyType switch
+            {
+                _ when keyType == typeof(byte) => TrackBothAsync<byte>(v => (byte)(v - 1), newFirst),
+                _ when keyType == typeof(sbyte) => TrackBothAsync<sbyte>(v => (sbyte)(v + 1), newFirst),
+                _ when keyType == typeof(short) => TrackBothAsync<short>(v => (short)(v + 1), newFirst),
+                _ when keyType == typeof(ushort) => TrackBothAsync<ushort>(v => (ushort)(v + 1), newFirst),
+                _ when keyType == typeof(int) => TrackBothAsync<int>(v => v + 1, newFirst),
+                _ when keyType == typeof(uint) => TrackBothAsync<uint>(v => v + 1, newFirst),
+                _ when keyType == typeof(long) => TrackBothAsync<long>(v => v + 1, newFirst),
+                _ when keyType == typeof(ulong) => TrackBothAsync<ulong>(v => v + 1, newFirst),
+                _ => TrackBothAsync<char>(v => (char)(v - 1), newFirst)
+            });
+
+    private async Task TrackBothAsync<TKey>(Func<TKey, TKey> nextTemporaryValue, bool newFirst)
+        where TKey : struct
+    {
+        if (typeof(TKey) == typeof(char) && IsSqliteStore)
+        {
+            Assert.Skip("SQLite can't generate values for a column of text");
+        }
+
+        var factory = await CreateFactoryAsync(
+            b => b.Entity<Numbered<TKey>>(
+                e =>
+                {
+                    e.ToTable("Numbered");
+                    e.Property(n => n.Id).ValueGeneratedOnAdd();
+                }));
+
+        using var context = factory.CreateDbContext();
+
+        // A first entity shows where the temporary values are
+        var first = context.Add(new Numbered<TKey> { Name = "first" });
+        var firstValue = first.Property(n => n.Id).CurrentValue;
+        first.State = EntityState.Detached;
+
+        var added = new Numbered<TKey> { Name = "new" };
+        var stored = new Numbered<TKey> { Id = nextTemporaryValue(firstValue), Name = "stored" };
+        if (newFirst)
+        {
+            context.Add(added);
+            context.Attach(stored);
+        }
+        else
+        {
+            context.Attach(stored);
+            context.Add(added);
+        }
+
+        Assert.Equal(EntityState.Added, context.Entry(added).State);
+        Assert.Equal(EntityState.Unchanged, context.Entry(stored).State);
+    }
+
     private Task<ContextFactory<DbContext>> CreateFactoryAsync(Action<ModelBuilder> onModelCreating)
         => InitializeNonSharedTest<DbContext>(onModelCreating);
 
@@ -142,6 +218,12 @@ public abstract class GeneratedValueSaveTestBase(NonSharedFixture fixture) : Sav
         public string Code { get; set; } = null!;
         public int Amount { get; set; }
         public int Doubled { get; set; }
+    }
+
+    protected class Numbered<TKey>
+    {
+        public TKey Id { get; set; } = default!;
+        public string? Name { get; set; }
     }
 
     protected class Card

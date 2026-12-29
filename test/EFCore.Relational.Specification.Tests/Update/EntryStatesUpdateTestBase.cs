@@ -927,6 +927,25 @@ public abstract class EntryStatesUpdateTestBase(NonSharedFixture fixture)
         }
     }
 
+    // Nothing is promised for the services of an entity whose context was disposed
+    [Fact]
+    public virtual async Task Entity_keeps_a_context_that_was_returned_to_the_pool()
+    {
+        var contextFactory = await InitializeNonSharedTest<DbContext>(
+            onModelCreating: b => b.Entity<LazyParent>().Property(e => e.Id).ValueGeneratedNever());
+
+        var first = contextFactory.CreateDbContext();
+        var parent = first.Attach(new LazyParent { Id = 1 }).Entity;
+        Assert.Same(first, parent.Context);
+        await first.DisposeAsync();
+
+        // The next user gets the same context
+        using var second = contextFactory.CreateDbContext();
+        Assert.Same(first, second);
+        Assert.Same(second, parent.Context);
+        Assert.Empty(second.ChangeTracker.Entries());
+    }
+
     [Theory, InlineData(30), InlineData(31), InlineData(61)]
     public virtual async Task Single_changed_value_of_a_wide_entity_is_saved(int count)
     {

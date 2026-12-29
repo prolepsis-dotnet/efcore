@@ -148,21 +148,7 @@ public abstract class DetailSaveTestBase(NonSharedFixture fixture) : SavingTestB
     [InlineData(true)]
     public virtual async Task Take_a_unique_value_that_differs_only_for_dotnet(bool space)
     {
-        var factory = await CreateFactoryAsync(
-            b => b.Entity<Entry>(
-                e =>
-                {
-                    e.ToTable("Entries");
-                    e.Property(x => x.Id).ValueGeneratedNever();
-                    e.Property(x => x.Code).HasMaxLength(10).UseCollation(space ? Collations.IgnoresSpaces : Collations.IgnoresCase);
-                    e.HasIndex(x => x.Code).IsUnique();
-                }),
-            async context =>
-            {
-                context.Add(new Entry { Id = 1, Code = "abc" });
-                context.Add(new Entry { Id = 2, Code = "xyz" });
-                await context.SaveChangesAsync();
-            });
+        var factory = await CreateEntriesAsync(space, takerFirst: false);
 
         var taken = space ? "abc " : "ABC";
 
@@ -177,6 +163,53 @@ public abstract class DetailSaveTestBase(NonSharedFixture fixture) : SavingTestB
         await AssertStoreAsync(factory, c => c.Set<Entry>().OrderBy(e => e.Code == "other").Select(e => e.Code), taken, "other");
         await AssertTrackedAsStoredAsync(context);
     }
+
+    // EF Core doesn't know the collation, and .NET takes the two values to be different. So it doesn't know that the row that gives up the
+    // value has to be saved first. Two saves avoid the exception.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public virtual async Task Take_a_unique_value_that_differs_only_for_dotnet_in_two_saves_when_the_taker_is_saved_first(bool space)
+    {
+        var factory = await CreateEntriesAsync(space, takerFirst: true);
+        var taken = space ? "abc " : "ABC";
+
+        using var context = factory.CreateDbContext();
+        var giver = await context.Set<Entry>().SingleAsync(e => e.Code == "abc");
+        var taker = await context.Set<Entry>().SingleAsync(e => e.Code == "xyz");
+        giver.Code = "other";
+        taker.Code = taken;
+
+        var exception = Assert.Throws<DbUpdateException>(() => context.SaveChanges());
+        Assert.Contains(
+            IsSqliteStore ? "UNIQUE constraint failed: Entries.Code" : "with unique index 'IX_Entries_Code'",
+            exception.InnerException!.Message);
+
+        taker.Code = "xyz";
+        context.SaveChanges();
+        taker.Code = taken;
+        context.SaveChanges();
+
+        await AssertStoreAsync(factory, c => c.Set<Entry>().OrderBy(e => e.Code == "other").Select(e => e.Code), taken, "other");
+        await AssertTrackedAsStoredAsync(context);
+    }
+
+    private Task<ContextFactory<DbContext>> CreateEntriesAsync(bool space, bool takerFirst)
+        => CreateFactoryAsync(
+            b => b.Entity<Entry>(
+                e =>
+                {
+                    e.ToTable("Entries");
+                    e.Property(x => x.Id).ValueGeneratedNever();
+                    e.Property(x => x.Code).HasMaxLength(10).UseCollation(space ? Collations.IgnoresSpaces : Collations.IgnoresCase);
+                    e.HasIndex(x => x.Code).IsUnique();
+                }),
+            async context =>
+            {
+                context.Add(new Entry { Id = takerFirst ? 2 : 1, Code = "abc" });
+                context.Add(new Entry { Id = takerFirst ? 1 : 2, Code = "xyz" });
+                await context.SaveChangesAsync();
+            });
 
     [Theory]
     [InlineData(typeof(float), "negative zero")]

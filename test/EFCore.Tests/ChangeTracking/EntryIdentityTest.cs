@@ -471,6 +471,24 @@ public class EntryIdentityTest
             => bindingList ? set.Local.ToBindingList() : set.Local.ToObservableCollection();
     }
 
+    // Nothing is promised for a list that was taken before Clear
+    [Fact]
+    public void List_of_the_local_view_taken_before_Clear_still_adds_to_the_context()
+    {
+        using var context = EntryTestContext.Create(KeysModel, _databaseName);
+        var set = context.Set<ManyKeys>();
+        set.Attach(NewKeys(1));
+        var oldList = set.Local.ToObservableCollection();
+
+        context.ChangeTracker.Clear();
+        var added = NewKeys(2);
+        oldList.Add(added);
+
+        var entry = Assert.Single(context.ChangeTracker.Entries());
+        Assert.Same(added, entry.Entity);
+        Assert.Equal(EntityState.Added, entry.State);
+    }
+
     [Fact]
     public void Cleared_context_saves_only_later_changes()
     {

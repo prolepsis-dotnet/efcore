@@ -145,8 +145,37 @@ public abstract class InheritanceShapesUpdatesTestBase(NonSharedFixture fixture)
 
         await Check(factory, context, () => new[] { CreateAnimal(to, name: "new") });
 
-        // Nothing of the old entity is left in the tables.
-        if (strategy != "TPH")
+        // Nothing of the old entity is left in the tables, or in the columns that only its type has.
+        if (strategy == "TPH")
+        {
+            var oldColumns = (from, to) switch
+            {
+                ("Cat", _) => new[] { "Lives", "Doc", "Toy_Text", "Den_Depth", "Marks" },
+                ("Puppy", "Cat" or "Animal") => ["Bark", "Log", "Age"],
+                ("Dog", "Cat" or "Animal") => ["Bark", "Log"],
+                ("Puppy", "Dog") => ["Age"],
+                _ => []
+            };
+
+            var left = new List<string>();
+            foreach (var column in oldColumns)
+            {
+                if (Assert.Single(await ReadColumn(factory, "Animals", column)) != null)
+                {
+                    left.Add(column);
+                }
+            }
+
+            if (oldColumns.Length > 0)
+            {
+                // The den is an owned entity that is deleted with the cat, which clears its column
+                var columns = string.Join(", ", oldColumns.Where(c => c != "Den_Depth"));
+                KnownFailure.Run(
+                    "prolepsis-dotnet/efcore#633", $"Old values left in: {columns}.",
+                    () => Assert.True(left.Count == 0, $"Old values left in: {string.Join(", ", left)}."));
+            }
+        }
+        else
         {
             Assert.Equal(to == "Cat" ? 1 : 0, await CountRows(factory, "Cats"));
             Assert.Equal(to is "Dog" || (strategy == "TPT" && to == "Puppy") ? 1 : 0, await CountRows(factory, "Dogs"));

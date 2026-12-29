@@ -649,6 +649,8 @@ public abstract class PendingChangeRelationshipUpdatesTestBase(NonSharedFixture 
     // Post 10 is saved in blog 1 and then moved to blog 2, which is new or saved. Blog 2 is then removed or detached in a way
     // that doesn't allow EF to delete post 10, so its row must still be there, whether saving succeeds or throws
     [Theory,
+     InlineData(true, Removal.EntryDetached, NoCascade.DetachedWithCascade, CascadeTiming.Immediate),
+     InlineData(true, Removal.EntryDetached, NoCascade.DetachedWithCascade, CascadeTiming.OnSaveChanges),
      InlineData(false, Removal.EntryDetached, NoCascade.DetachedWithCascade, CascadeTiming.Immediate),
      InlineData(false, Removal.EntryDetached, NoCascade.DetachedWithCascade, CascadeTiming.OnSaveChanges),
      InlineData(true, Removal.Remove, NoCascade.CascadeNever, CascadeTiming.Never),
@@ -666,7 +668,8 @@ public abstract class PendingChangeRelationshipUpdatesTestBase(NonSharedFixture 
         Func<Task> test = () => Taking_away_a_principal_without_allowed_cascade_keeps_the_stored_dependentTest(
             newPrincipal, removal, noCascade, timing);
 
-        // With a new principal, the dependent is deleted although Never and Restrict rule that out
+        // With a new principal, the dependent is deleted although Never and Restrict rule that out, and although detaching deletes
+        // nothing
         return newPrincipal
             ? KnownFailure.Run("prolepsis-dotnet/efcore#483", "Expected rows [10|1], actual rows [].", test)
             : test();
@@ -783,20 +786,38 @@ public abstract class PendingChangeRelationshipUpdatesTestBase(NonSharedFixture 
     {
         ForeignKey,
         Reference,
-        Collection
+        Collection,
+        EntryForeignKey
     }
 
     // Blog 1 is removed first, and only then is one of its posts given to blog 2
     [Theory,
+     InlineData(GivenNewParentBy.ForeignKey, CascadeTiming.Immediate, true),
      InlineData(GivenNewParentBy.Reference, CascadeTiming.Immediate, true),
      InlineData(GivenNewParentBy.Collection, CascadeTiming.Immediate, true),
+     InlineData(GivenNewParentBy.EntryForeignKey, CascadeTiming.Immediate, true),
      InlineData(GivenNewParentBy.ForeignKey, CascadeTiming.OnSaveChanges, true),
      InlineData(GivenNewParentBy.Reference, CascadeTiming.OnSaveChanges, true),
      InlineData(GivenNewParentBy.Collection, CascadeTiming.OnSaveChanges, true),
      InlineData(GivenNewParentBy.ForeignKey, CascadeTiming.Immediate, false),
      InlineData(GivenNewParentBy.Reference, CascadeTiming.Immediate, false),
      InlineData(GivenNewParentBy.Collection, CascadeTiming.Immediate, false)]
-    public virtual async Task Dependent_given_a_new_parent_after_its_principal_was_removed_is_kept(
+    public virtual Task Dependent_given_a_new_parent_after_its_principal_was_removed_is_kept(
+        GivenNewParentBy by,
+        CascadeTiming timing,
+        bool required)
+    {
+        Func<Task> test = () => Dependent_given_a_new_parent_after_its_principal_was_removed_is_keptTest(by, timing, required);
+
+        // The post is already marked as deleted when its foreign key is set. A navigation brings it back, the key doesn't
+        return required
+            && timing == CascadeTiming.Immediate
+            && by is GivenNewParentBy.ForeignKey or GivenNewParentBy.EntryForeignKey
+                ? KnownFailure.Run("prolepsis-dotnet/efcore#627", "Expected rows [10|2 20|2], actual rows [20|2].", test)
+                : test();
+    }
+
+    private async Task Dependent_given_a_new_parent_after_its_principal_was_removed_is_keptTest(
         GivenNewParentBy by,
         CascadeTiming timing,
         bool required)
@@ -819,8 +840,11 @@ public abstract class PendingChangeRelationshipUpdatesTestBase(NonSharedFixture 
                 case GivenNewParentBy.Reference:
                     post.Blog = two;
                     break;
-                default:
+                case GivenNewParentBy.Collection:
                     two.Posts.Add(post);
+                    break;
+                default:
+                    context.Entry(post).Property(e => e.BlogId).CurrentValue = 2;
                     break;
             }
 

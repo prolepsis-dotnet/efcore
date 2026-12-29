@@ -251,7 +251,22 @@ public abstract class AggregateOrderUpdatesTestBase(NonSharedFixture fixture) : 
         };
     }
 
-    private async Task TakeBackRemoval(ContextFactory<DbContext> factory, string parts, string undo, CascadeTiming timing)
+    // Setting the state of an entity doesn't change the state of others, and that is so for owned parts too: they were deleted with the
+    // order and stay deleted. CascadeDeleteTiming.OnSaveChanges keeps them, as above (dotnet/efcore#19786).
+    [Theory, InlineData("Unchanged"), InlineData("Modified"), InlineData("Update"), InlineData("Reload")]
+    public virtual async Task Parts_in_tables_stay_deleted_when_the_removal_of_their_entity_is_taken_back(string undo)
+    {
+        var factory = await InitializeOrders(json: false);
+
+        await TakeBackRemoval(factory, "tables", undo, CascadeTiming.Immediate, partsStayDeleted: true);
+    }
+
+    private async Task TakeBackRemoval(
+        ContextFactory<DbContext> factory,
+        string parts,
+        string undo,
+        CascadeTiming timing,
+        bool partsStayDeleted = false)
     {
         using var context = factory.CreateDbContext();
         context.ChangeTracker.CascadeDeleteTiming = timing;
@@ -293,6 +308,11 @@ public abstract class AggregateOrderUpdatesTestBase(NonSharedFixture fixture) : 
         if (parts == "JSON, no lines")
         {
             expected.Lines.Clear();
+        }
+
+        if (partsStayDeleted)
+        {
+            RemoveParts(expected);
         }
 
         if (undo == "Detached, Unchanged" && timing == CascadeTiming.Immediate)

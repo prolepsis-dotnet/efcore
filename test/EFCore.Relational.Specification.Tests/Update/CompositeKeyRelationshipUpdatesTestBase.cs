@@ -294,6 +294,40 @@ public abstract class CompositeKeyRelationshipUpdatesTestBase(NonSharedFixture f
         }
     }
 
+    // Cascade also deletes when the relationship is severed, even if a part of the foreign key can be null
+    [Theory, InlineData(DeleteBehavior.Cascade), InlineData(DeleteBehavior.ClientCascade)]
+    public virtual async Task Sever_composite_relationship_with_cascade_and_one_nullable_part_deletes_the_dependent(DeleteBehavior behavior)
+    {
+        var factory = await InitializeAsync(
+            b =>
+            {
+                b.Entity<Area>().Ignore(e => e.Shops);
+                b.Entity<Area>().HasKey(e => new { e.Region, e.Code });
+                b.Entity<Area>().Property(e => e.Region).ValueGeneratedNever();
+                b.Entity<Area>().Property(e => e.Code).ValueGeneratedNever();
+                b.Entity<Kiosk>().Property(e => e.Id).ValueGeneratedNever();
+                b.Entity<Kiosk>().HasOne(e => e.Area).WithMany()
+                    .HasForeignKey(e => new { e.Region, e.Code })
+                    .OnDelete(behavior);
+            },
+            async c =>
+            {
+                c.Add(new Kiosk { Id = 10, Area = new Area { Region = sbyte.MinValue, Code = uint.MaxValue } });
+
+                await c.SaveChangesAsync();
+            });
+
+        using (var context = factory.CreateDbContext())
+        {
+            (await context.Set<Kiosk>().Include(e => e.Area).SingleAsync()).Area = null;
+
+            await context.SaveChangesAsync();
+
+            AssertRows([], await ReadRowsAsync(context, "Kiosk", "Id", "Region", "Code"));
+            await VerifySavedAsync(context);
+        }
+    }
+
     public enum SeverBy
     {
         Reference,
@@ -567,12 +601,14 @@ public abstract class CompositeKeyRelationshipUpdatesTestBase(NonSharedFixture f
     {
         BeforeRemove,
         BetweenRemoveAndAdd,
-        AfterAdd
+        AfterAdd,
+        ByFixupAlone
     }
 
     private const string LinesNulled = "Expected rows [10|A-ü'1 11|A-ü'1], actual rows [10|null 11|null].";
     private const string LinesDeleted = "Expected rows [10|A-ü'1 11|A-ü'1], actual rows [].";
 
+    // With ByFixupAlone nobody assigns the lines, they have the new account only by their key value
     [Theory,
      InlineData(DeleteBehavior.ClientSetNull, CascadeTiming.Immediate, Given.AfterAdd, true, LinesNulled),
      InlineData(DeleteBehavior.ClientSetNull, CascadeTiming.Immediate, Given.AfterAdd, false, null),
@@ -581,7 +617,8 @@ public abstract class CompositeKeyRelationshipUpdatesTestBase(NonSharedFixture f
      InlineData(DeleteBehavior.ClientSetNull, CascadeTiming.OnSaveChanges, Given.BeforeRemove, false, null),
      InlineData(DeleteBehavior.Cascade, CascadeTiming.OnSaveChanges, Given.BeforeRemove, true, LinesDeleted),
      InlineData(DeleteBehavior.Cascade, CascadeTiming.OnSaveChanges, Given.BetweenRemoveAndAdd, true, LinesDeleted),
-     InlineData(DeleteBehavior.Cascade, CascadeTiming.OnSaveChanges, Given.BetweenRemoveAndAdd, false, null)]
+     InlineData(DeleteBehavior.Cascade, CascadeTiming.OnSaveChanges, Given.BetweenRemoveAndAdd, false, null),
+     InlineData(DeleteBehavior.ClientCascade, CascadeTiming.OnSaveChanges, Given.ByFixupAlone, true, LinesDeleted)]
     public virtual Task Move_children_to_new_principal_with_same_key(
         DeleteBehavior behavior,
         CascadeTiming timing,
@@ -830,6 +867,14 @@ public abstract class CompositeKeyRelationshipUpdatesTestBase(NonSharedFixture f
     {
         public int Id { get; set; }
         public sbyte? Region { get; set; }
+        public uint? Code { get; set; }
+        public Area? Area { get; set; }
+    }
+
+    protected class Kiosk
+    {
+        public int Id { get; set; }
+        public sbyte Region { get; set; }
         public uint? Code { get; set; }
         public Area? Area { get; set; }
     }

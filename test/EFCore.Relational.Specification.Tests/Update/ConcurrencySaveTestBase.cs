@@ -284,6 +284,18 @@ public abstract class ConcurrencySaveTestBase(NonSharedFixture fixture) : Saving
                 {
                     Assert.Equal((9, "x"), (stamp, extra));
                 }
+                else if (oldKind == TicketKind.Stamped)
+                {
+                    // The row keeps the values of the columns that only the old type has
+                    KnownFailure.Run(
+                        "prolepsis-dotnet/efcore#633", "Columns of the replaced row: Stamp 5, Extra x",
+                        () => Assert.True(
+                            stamp == null && extra == null, $"Columns of the replaced row: Stamp {stamp}, Extra {extra}"));
+                }
+                else
+                {
+                    Assert.Equal((null, null), (stamp, extra));
+                }
 
                 Assert.Equal(
                     newKind == TicketKind.Sealed ? 9 : (int?)null,

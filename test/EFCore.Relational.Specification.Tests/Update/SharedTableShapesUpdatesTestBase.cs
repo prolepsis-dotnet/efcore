@@ -67,8 +67,8 @@ public abstract class SharedTableShapesUpdatesTestBase(NonSharedFixture fixture)
                     () => [CreateProduct(p => Array.ForEach(changes[..(i + 1)], c => c(p)))])).ToArray());
     }
 
-    [Theory, InlineData("name"), InlineData("stock")]
-    public virtual async Task Concurrency_token_in_one_table_of_a_split_entity(string token)
+    [Theory, InlineData("name", "stock"), InlineData("name", "name"), InlineData("stock", "name"), InlineData("stock", "stock")]
+    public virtual async Task Concurrency_token_in_one_table_of_a_split_entity(string token, string changed)
     {
         var factory = await InitializeShapes(
             mb =>
@@ -95,7 +95,7 @@ public abstract class SharedTableShapesUpdatesTestBase(NonSharedFixture fixture)
             await other.SaveChangesAsync();
         }
 
-        if (token == "name")
+        if (changed == "name")
         {
             product.Name = "mine";
         }
@@ -104,7 +104,25 @@ public abstract class SharedTableShapesUpdatesTestBase(NonSharedFixture fixture)
             product.Stock = 7;
         }
 
-        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => context.SaveChangesAsync());
+        Func<Task> test = async () =>
+        {
+            var thrown = false;
+            try
+            {
+                await context.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                thrown = true;
+            }
+
+            Assert.True(thrown, "Saved although the token in the other table has changed.");
+        };
+
+        // A token is only checked when its table is written.
+        await (token == changed
+            ? test()
+            : KnownFailure.Run("prolepsis-dotnet/efcore#628", "Saved although the token in the other table has changed.", test));
     }
 
     [Theory, InlineData("values"), InlineData("nulls"), InlineData("same")]

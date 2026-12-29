@@ -210,6 +210,77 @@ public abstract class AcceptLaterOrderUpdatesTestBase(NonSharedFixture fixture) 
         await VerifySavedAsync(context);
     }
 
+    // Whether the database gives a key that was rolled back to the next row
+    protected virtual bool ReusesRolledBackKeys
+        => false;
+
+    // The application copied the key of a post that was rolled back afterwards, and EF Core saves the value that was set. The database
+    // refuses it, or it is the key of another post by now.
+    [Theory, InlineData(false, false), InlineData(false, true), InlineData(true, false), InlineData(true, true)]
+    public virtual async Task Foreign_key_that_was_copied_before_rollback_is_saved_as_it_is(bool move, bool existing)
+    {
+        var factory = await InitializeBlogs();
+
+        using var context = factory.CreateDbContext();
+        var added = NewBlog("mine");
+        if (existing)
+        {
+            (await context.Set<Blog>().Include(e => e.Posts).SingleAsync()).Posts.AddRange(added.Posts);
+        }
+        else
+        {
+            context.Add(added);
+        }
+
+        var comment = move ? added.Posts[0].Comments[0] : new Comment { Text = "c3" };
+        int copiedKey;
+        using (var transaction = await context.Database.BeginTransactionAsync())
+        {
+            await context.SaveChangesAsync(acceptAllChangesOnSuccess: false);
+
+            copiedKey = context.Entry(added.Posts[1]).Property(e => e.Id).CurrentValue;
+            if (move)
+            {
+                context.Entry(comment).Property(e => e.PostId).CurrentValue = copiedKey;
+            }
+            else
+            {
+                comment.PostId = copiedKey;
+                context.Add(comment);
+            }
+
+            context.ChangeTracker.DetectChanges();
+            await transaction.RollbackAsync();
+        }
+
+        using (var other = factory.CreateDbContext())
+        {
+            other.Add(NewBlog("other"));
+            await other.SaveChangesAsync();
+        }
+
+        if (ReusesRolledBackKeys)
+        {
+            await SaveOrFailAsync(context, acceptAllChanges: true);
+
+            var posts = move ? "p1(c2)[L1] p2()[]" : "p1(c1,c2)[L1] p2()[]";
+            await AssertStored(
+                factory,
+                $"other{{p1(c1,c2)[L1] p2({comment.Text})[] header info}}",
+                existing ? "seed{p0()[] " + posts + "}" : "mine{" + posts + " header info}",
+                existing ? null : Seeded);
+        }
+        else
+        {
+            var exception = await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+
+            Assert.Contains("FK_Comment_Post_PostId", exception.InnerException!.Message);
+            Assert.Equal(
+                copiedKey, exception.Entries.Single(e => e.Entity == comment).Property(nameof(Comment.PostId)).CurrentValue);
+            await AssertStored(factory, Other, Seeded);
+        }
+    }
+
     public static IEnumerable<object[]> AcceptData
         => from read in new[] { "nothing", "DetectChanges", "Entry" }
            from change in new[] { "add", "modify and delete" }

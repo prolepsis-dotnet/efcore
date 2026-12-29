@@ -121,6 +121,35 @@ public class EntryStateTransitionTest
     }
 
     [Theory, InlineData(false), InlineData(true)]
+    public void Changed_entity_that_was_Deleted_and_set_to_Unchanged_has_the_values_of_the_database(bool detect)
+    {
+        Seed(NewItem());
+
+        KnownFailure.Run(
+            "prolepsis-dotnet/efcore#622", "Expected: \"Name\"" + Environment.NewLine + "Actual:   null", () =>
+            {
+                using var context = CreateContext();
+                var item = context.Set<Item>().Single();
+                var entry = context.Entry(item);
+                ChangeAll(item);
+                if (detect)
+                {
+                    context.ChangeTracker.DetectChanges();
+                }
+
+                entry.State = EntityState.Deleted;
+                entry.State = EntityState.Unchanged;
+
+                // As from Modified, and as documented for Unchanged: no value differs from the database
+                AssertItem(NewItem(), item);
+                Assert.False(context.ChangeTracker.HasChanges());
+                Assert.Equal(0, context.SaveChanges());
+                AssertInSync(entry);
+                AssertStored(NewItem());
+            });
+    }
+
+    [Theory, InlineData(false), InlineData(true)]
     public void Changed_entity_that_was_Deleted_is_deleted(bool detect)
     {
         Seed(NewItem());

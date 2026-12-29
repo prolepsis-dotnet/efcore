@@ -149,6 +149,31 @@ public abstract class SaveAgainTestBase(NonSharedFixture fixture) : SavingTestBa
         }
     }
 
+    // The original values of an added entity have no effect on the data, so they keep what the database had generated
+    [Fact]
+    public virtual async Task Original_values_of_added_entity_after_failed_save_are_the_rolled_back_ones()
+    {
+        var interceptor = new FailingCommandInterceptor { FailWhen = IsBlockerCommand };
+        var factory = await CreateBlockedFactoryAsync(interceptor);
+
+        using var context = factory.CreateDbContext();
+        var item = new Item { Name = "a" };
+        var entry = context.Add(item);
+        var temporaryId = entry.Property(i => i.Id).CurrentValue;
+
+        var rolledBack = await SaveBlockedAsync(context, interceptor, item);
+
+        Assert.Equal(temporaryId, entry.Property(i => i.Id).CurrentValue);
+        Assert.Equal(0, entry.Property(i => i.Revision).CurrentValue);
+        Assert.Equal(rolledBack, entry.Property(i => i.Id).OriginalValue);
+        Assert.Equal(7, entry.Property(i => i.Revision).OriginalValue);
+
+        context.ChangeTracker.Entries<Blocker>().Single().Entity.Code = "free";
+        context.SaveChanges();
+        await AssertStoreAsync(factory, c => c.Set<Item>().Select(i => i.Name + " " + i.Revision), "a 7");
+        await AssertTrackedAsStoredAsync(context);
+    }
+
     private static bool IsBlockerCommand(string sql)
         => sql.Contains("\"Blockers\"") || sql.Contains("[Blockers]");
 

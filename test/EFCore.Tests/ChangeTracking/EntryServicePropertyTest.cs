@@ -217,6 +217,19 @@ public class EntryServicePropertyTest
             newContext.Set<Parent>().OrderBy(e => e.Id).ToList().Select(e => (e.Id, e.Name)));
     }
 
+    // Nothing is promised for an entry that was taken before Clear
+    [Fact]
+    public void Entry_obtained_before_clearing_the_tracker_keeps_its_state()
+    {
+        using var context = EntryTestContext.Create(Model, _databaseName);
+        var entry = context.Attach(new Parent { Id = 1 });
+
+        context.ChangeTracker.Clear();
+
+        Assert.Equal(EntityState.Detached, context.Entry(entry.Entity).State);
+        Assert.Equal(EntityState.Unchanged, entry.State);
+    }
+
     private void Seed()
         => EntryTestContext.Seed(
             Model, _databaseName,
