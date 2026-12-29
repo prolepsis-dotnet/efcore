@@ -2948,7 +2948,8 @@ public static class EntityFrameworkQueryableExtensions
                 Expression.Call(
                     instance: null,
                     method: new Func<IQueryable<TEntity>, IReadOnlyCollection<string>, IQueryable<TEntity>>(IgnoreQueryFilters).Method,
-                    arguments: [source.Expression, Expression.Constant(filterKeys)]))
+                    // Copied, because the query and the query cache keep the constant, and the caller can change the collection.
+                    arguments: [source.Expression, Expression.Constant(filterKeys.ToArray())]))
             : source;
 
     #endregion
