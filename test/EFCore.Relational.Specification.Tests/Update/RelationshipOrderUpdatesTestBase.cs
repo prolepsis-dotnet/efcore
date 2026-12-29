@@ -80,9 +80,8 @@ public abstract class RelationshipOrderUpdatesTestBase(NonSharedFixture fixture)
             "tag unlinked and linked again" or "tag unlinked at the tag, linked at the player" when detected
                 => (links, Stored(SeededPlayers, SeededLockers, ["1|y", "3|y"])),
             "tags cleared, one linked again" when detected => (links, Stored(SeededPlayers, SeededLockers, ["3|y"])),
-            "locker taken and given back" when required && mode != "end"
-                => (mode == "save" ? "prolepsis-dotnet/efcore#396" : "prolepsis-dotnet/efcore#396, prolepsis-dotnet/efcore#125",
-                    Stored(SeededPlayers, ["20|2"], SeededLinks)),
+            "locker taken and given back" when required && mode is not ("end" or "save")
+                => ("prolepsis-dotnet/efcore#125", Stored(SeededPlayers, ["20|2"], SeededLinks)),
             _ => null
         };
     }
@@ -499,7 +498,7 @@ public abstract class RelationshipOrderUpdatesTestBase(NonSharedFixture fixture)
         {
             "tag unlinked" => ("prolepsis-dotnet/efcore#264", Stored(SeededPlayers, SeededLockers, ["1|y", "3|y"])),
             "locker taken" when required
-                => ("prolepsis-dotnet/efcore#396, prolepsis-dotnet/efcore#125", Stored(SeededPlayers, ["20|2"], SeededLinks)),
+                => ("prolepsis-dotnet/efcore#125", Stored(SeededPlayers, ["20|2"], SeededLinks)),
             _ => null
         };
 

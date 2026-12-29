@@ -565,12 +565,9 @@ public abstract class ReparentingUpdatesTestBase(NonSharedFixture fixture) : Rel
      InlineData(true, CascadeTiming.OnSaveChanges),
      InlineData(false, CascadeTiming.OnSaveChanges)]
     public virtual Task Put_required_one_to_one_dependent_back(bool fromPrincipal, CascadeTiming timing)
-        => fromPrincipal
+        => fromPrincipal && timing == CascadeTiming.Immediate
             ? KnownFailure.Run(
-                timing == CascadeTiming.Immediate
-                    ? "prolepsis-dotnet/efcore#396, prolepsis-dotnet/efcore#125"
-                    : "prolepsis-dotnet/efcore#396",
-                "actual rows [2|2|s2].",
+                "prolepsis-dotnet/efcore#125", "actual rows [2|2|s2].",
                 () => Put_required_one_to_one_dependent_backTest(fromPrincipal, timing))
             : Put_required_one_to_one_dependent_backTest(fromPrincipal, timing);
 
@@ -661,12 +658,7 @@ public abstract class ReparentingUpdatesTestBase(NonSharedFixture fixture) : Rel
     }
 
     [Fact]
-    public virtual Task Deleted_principal_stays_deleted_when_its_reference_is_set()
-        => KnownFailure.Run(
-            "prolepsis-dotnet/efcore#125", "The deleted parent is now Modified.",
-            () => Deleted_principal_stays_deleted_when_its_reference_is_setTest());
-
-    private async Task Deleted_principal_stays_deleted_when_its_reference_is_setTest()
+    public virtual async Task Deleted_principal_stays_deleted_when_its_reference_is_set()
     {
         var factory = await InitializeFamilyAsync();
 

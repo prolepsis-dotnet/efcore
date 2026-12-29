@@ -229,8 +229,14 @@ public class NavigationFixer : INavigationFixer
                     }
 
                     SetForeignKeyProperties(newTargetEntry, entry, foreignKey, setModified: true, fromQuery: false);
-                    UndeleteDependent(entry, newTargetEntry);
                     SetNavigation(newTargetEntry, inverse, entry, fromQuery: false);
+                }
+
+                // Without this, setting the old value again later isn't detected as a change.
+                if (newValue == null
+                    || newTargetEntry != null)
+                {
+                    entry.SetRelationshipSnapshotValue(navigation, newValue);
                 }
             }
 

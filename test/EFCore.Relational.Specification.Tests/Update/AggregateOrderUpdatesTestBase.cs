@@ -50,30 +50,29 @@ public abstract class AggregateOrderUpdatesTestBase(NonSharedFixture fixture) : 
         // With owned types in JSON, the row is right after some steps but the entity has lost the part
         var found = json && mode is "detect" or "query" ? "Tracked is " : "Stored is ";
 
-        // Setting a reference to null and back isn't found as a change, and the part that was deleted isn't restored
-        var putBack = mode == "save" ? "prolepsis-dotnet/efcore#396" : "prolepsis-dotnet/efcore#396, prolepsis-dotnet/efcore#125";
-        const string replacedBack = "prolepsis-dotnet/efcore#125";
+        // The part that was deleted isn't restored
+        const string putBack = "prolepsis-dotnet/efcore#125";
 
         // The query takes the change away
         const string queried = "prolepsis-dotnet/efcore#258";
 
         switch (scenario)
         {
-            case "price null, back" or "price null, back and changed" when mode != "end":
+            case "price null, back" or "price null, back and changed" when mode is not ("end" or "save"):
                 return (putBack, Found(found, o => o.Price = null));
             case "price replaced, back" or "price null, new, back" when mode == "detect":
-                return (replacedBack, Found(found, o => o.Price = null));
+                return (putBack, Found(found, o => o.Price = null));
             case "price replaced, back" when mode == "query":
                 return (queried, "No change of Price is pending after step 1.");
             case "price null, new, back" when mode == "query":
                 return (queried, "No change of Price is pending after step 2.");
-            case "ship null, back" when mode != "end":
+            case "ship null, back" when mode is not ("end" or "save"):
             case "ship replaced, null, back" when mode == "detect":
                 return (putBack, Found(found, o => o.Ship = null));
             case "ship replaced, null, back" when mode == "query":
             case "ship replaced by one with the old spot" when mode == "query":
                 return (queried, "No change of Shipping is pending after step 1.");
-            case "all parts taken away, all back" when mode != "end":
+            case "all parts taken away, all back" when mode is not ("end" or "save"):
                 return (putBack, Found(found, o => (o.Price, o.Ship) = (null, null)));
             case "line replaced with same key, back" when !json && mode == "query":
                 return (queried, "No change of Line is pending after step 1.");
