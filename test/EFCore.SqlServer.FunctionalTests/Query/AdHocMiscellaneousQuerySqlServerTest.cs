@@ -3602,4 +3602,139 @@ ORDER BY [s0].[PickupStatusId]
     [Fact]
     public virtual void Check_all_tests_overridden()
         => TestHelpers.AssertAllMethodsOverridden(GetType());
+
+    public override async Task Conditional_bool_over_a_comparison_is_null_for_null()
+    {
+        await base.Conditional_bool_over_a_comparison_is_null_for_null();
+
+        AssertSql(
+            """
+SELECT CASE
+    WHEN [i].[Score] IS NOT NULL THEN CASE
+        WHEN [i].[Score] > 5 THEN CAST(1 AS bit)
+        ELSE CAST(0 AS bit)
+    END
+END
+FROM [Item] AS [i]
+ORDER BY [i].[Id]
+""",
+            //
+            """
+SELECT CASE
+    WHEN [i].[Score] IS NULL THEN NULL
+    WHEN [i].[Score] > 5 THEN CAST(1 AS bit)
+    ELSE CAST(0 AS bit)
+END
+FROM [Item] AS [i]
+ORDER BY [i].[Id]
+""",
+            //
+            """
+SELECT CASE
+    WHEN [i].[Score] IS NOT NULL THEN CASE
+        WHEN [i].[Score] <= 5 THEN CAST(1 AS bit)
+        ELSE CAST(0 AS bit)
+    END
+END
+FROM [Item] AS [i]
+ORDER BY [i].[Id]
+""",
+            //
+            """
+SELECT CASE
+    WHEN [i].[Score] IS NOT NULL AND [i].[Name] IS NOT NULL THEN CASE
+        WHEN [i].[Score] > 5 AND [i].[Name] = N'b' THEN CAST(1 AS bit)
+        ELSE CAST(0 AS bit)
+    END
+END
+FROM [Item] AS [i]
+ORDER BY [i].[Id]
+""",
+            //
+            """
+SELECT CASE
+    WHEN [i].[Score] IS NOT NULL AND [i].[Name] IS NOT NULL THEN CASE
+        WHEN [i].[Score] > CAST(LEN([i].[Name]) AS int) + 4 THEN CAST(1 AS bit)
+        ELSE CAST(0 AS bit)
+    END
+END
+FROM [Item] AS [i]
+ORDER BY [i].[Id]
+""");
+    }
+
+    public override async Task Conditional_bool_over_a_comparison_in_a_filter()
+    {
+        await base.Conditional_bool_over_a_comparison_in_a_filter();
+
+        AssertSql(
+            """
+SELECT [i].[Id]
+FROM [Item] AS [i]
+WHERE [i].[Score] IS NULL
+ORDER BY [i].[Id]
+""",
+            //
+            """
+SELECT [i].[Id]
+FROM [Item] AS [i]
+WHERE CASE
+    WHEN [i].[Score] IS NOT NULL THEN CASE
+        WHEN [i].[Score] > 5 THEN CAST(1 AS bit)
+        ELSE CAST(0 AS bit)
+    END
+END = CAST(0 AS bit)
+ORDER BY [i].[Id]
+""",
+            //
+            """
+@nullOrTrue1='True'
+
+SELECT [i].[Id]
+FROM [Item] AS [i]
+WHERE CASE
+    WHEN [i].[Score] IS NOT NULL THEN CASE
+        WHEN [i].[Score] > 5 THEN CAST(1 AS bit)
+        ELSE CAST(0 AS bit)
+    END
+END IS NULL OR CASE
+    WHEN [i].[Score] IS NOT NULL THEN CASE
+        WHEN [i].[Score] > 5 THEN CAST(1 AS bit)
+        ELSE CAST(0 AS bit)
+    END
+END = @nullOrTrue1
+ORDER BY [i].[Id]
+""",
+            //
+            """
+SELECT [i].[Id]
+FROM [Item] AS [i]
+WHERE [i].[Score] IS NOT NULL AND [i].[Score] > 5
+ORDER BY [i].[Id]
+""");
+    }
+
+    public override async Task ExecuteUpdate_stores_null_for_a_conditional_bool_over_a_comparison()
+    {
+        await base.ExecuteUpdate_stores_null_for_a_conditional_bool_over_a_comparison();
+
+        AssertSql(
+            """
+SET NOCOUNT OFF;
+UPDATE [i]
+SET [i].[High] = CASE
+    WHEN [i].[Score] IS NOT NULL THEN CASE
+        WHEN [i].[Score] > 5 THEN CAST(1 AS bit)
+        ELSE CAST(0 AS bit)
+    END
+END
+FROM [Item] AS [i]
+""",
+            //
+            """
+SELECT [i].[High]
+FROM [Item] AS [i]
+ORDER BY [i].[Id]
+""");
+    }
 }
