@@ -167,7 +167,13 @@ public class SqlServerOpenJsonExpression : TableValuedFunctionExpression
     public override TableExpressionBase Clone(string? alias, ExpressionVisitor cloningExpressionVisitor)
     {
         var newJsonExpression = (SqlExpression)cloningExpressionVisitor.Visit(Json);
-        var clone = new SqlServerOpenJsonExpression(alias!, newJsonExpression, Path, ColumnInfos);
+
+        // An array index in the path can refer to columns of other cloned tables, so it must get their new aliases too.
+        var newPath = Path?.Select(
+                s => s.ArrayIndex is null ? s : new PathSegment((SqlExpression)cloningExpressionVisitor.Visit(s.ArrayIndex)))
+            .ToArray();
+
+        var clone = new SqlServerOpenJsonExpression(alias!, newJsonExpression, newPath, ColumnInfos);
 
         foreach (var annotation in GetAnnotations())
         {
