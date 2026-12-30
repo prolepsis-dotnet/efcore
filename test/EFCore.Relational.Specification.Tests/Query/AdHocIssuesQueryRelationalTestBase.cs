@@ -730,4 +730,98 @@ public abstract class AdHocIssuesQueryRelationalTestBase(NonSharedFixture fixtur
     }
 
     #endregion
+
+    #region Conditional_with_a_null_check_over_a_comparison
+
+    [Fact]
+    public virtual async Task Conditional_bool_over_a_comparison_is_null_for_null()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextNullableBool>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+        var items = context.Set<ContextNullableBool.Item>().OrderBy(i => i.Id);
+
+        Assert.Equal(
+            [null, false, true], await items.Select(i => i.Score != null ? (bool?)(i.Score > 5) : null).ToListAsync());
+        Assert.Equal(
+            [null, false, true], await items.Select(i => i.Score == null ? null : (bool?)(i.Score > 5)).ToListAsync());
+        Assert.Equal(
+            [null, true, false], await items.Select(i => i.Score != null ? (bool?)!(i.Score > 5) : null).ToListAsync());
+        Assert.Equal(
+            [null, false, true],
+            await items.Select(i => i.Score != null && i.Name != null ? (bool?)(i.Score > 5 && i.Name == "b") : null).ToListAsync());
+        Assert.Equal(
+            [null, false, true],
+            await items.Select(i => i.Score != null && i.Name != null ? (bool?)(i.Score > i.Name.Length + 4) : null).ToListAsync());
+    }
+
+    [Fact]
+    public virtual async Task Conditional_bool_over_a_comparison_in_a_filter()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextNullableBool>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+        var items = context.Set<ContextNullableBool.Item>().OrderBy(i => i.Id);
+        bool?[] nullOrTrue = [null, true];
+
+        Assert.Equal(
+            [1], await items.Where(i => (i.Score != null ? (bool?)(i.Score > 5) : null) == null).Select(i => i.Id).ToListAsync());
+        Assert.Equal(
+            [2], await items.Where(i => (i.Score != null ? (bool?)(i.Score > 5) : null) == false).Select(i => i.Id).ToListAsync());
+        Assert.Equal(
+            [1, 3],
+            await items.Where(i => nullOrTrue.Contains(i.Score != null ? (bool?)(i.Score > 5) : null)).Select(i => i.Id).ToListAsync());
+        Assert.Equal([3], await items.Where(i => i.Score != null && i.Score > 5).Select(i => i.Id).ToListAsync());
+    }
+
+    [Fact]
+    public virtual async Task ExecuteUpdate_stores_null_for_a_conditional_bool_over_a_comparison()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextNullableBool>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+        var items = context.Set<ContextNullableBool.Item>();
+
+        await items.ExecuteUpdateAsync(s => s.SetProperty(i => i.High, i => i.Score != null ? (bool?)(i.Score > 5) : null));
+
+        Assert.Equal([null, false, true], await items.OrderBy(i => i.Id).Select(i => i.High).ToListAsync());
+    }
+
+    [Fact]
+    public virtual async Task Conditional_text_with_a_null_check_in_a_list_with_null()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextNullableBool>(seed: c => c.SeedAsync());
+
+        await KnownFailure.Run(
+            "prolepsis-dotnet/efcore#596", "Actual:   [2]", async () =>
+            {
+                using var context = contextFactory.CreateDbContext();
+                string[] list = [null, "a!"];
+
+                Assert.Equal(
+                    [1, 2],
+                    await context.Set<ContextNullableBool.Item>().OrderBy(i => i.Id)
+                        .Where(i => list.Contains(i.Name != null ? i.Name + "!" : null)).Select(i => i.Id).ToListAsync());
+            });
+    }
+
+    protected class ContextNullableBool(DbContextOptions options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+            => modelBuilder.Entity<Item>().Property(e => e.Id).ValueGeneratedNever();
+
+        public Task SeedAsync()
+        {
+            AddRange(new Item { Id = 1 }, new Item { Id = 2, Score = 3, Name = "a" }, new Item { Id = 3, Score = 8, Name = "b" });
+            return SaveChangesAsync();
+        }
+
+        public class Item
+        {
+            public int Id { get; set; }
+            public int Group { get; set; }
+            public int? Score { get; set; }
+            public string Name { get; set; }
+            public bool? High { get; set; }
+        }
+    }
+
+    #endregion
 }

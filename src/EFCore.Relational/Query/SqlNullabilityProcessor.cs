@@ -525,7 +525,7 @@ public class SqlNullabilityProcessor : ExpressionVisitor
                 ? (clause.Test, clause.Result)
                 : (_sqlExpressionFactory.Not(clause.Test), elseResult);
 
-            DetectNullPropagatingNodes(expr, nullPropagatedOperands);
+            DetectNullPropagatingNodes(expr, nullPropagatedOperands, comparisonsPropagateNull: allowOptimizedExpansion);
             test = DropNotNullChecks(test, nullPropagatedOperands);
 
             if (IsTrue(test))
@@ -562,7 +562,12 @@ public class SqlNullabilityProcessor : ExpressionVisitor
             };
 
         // TODO: unify nullability computations
-        static void DetectNullPropagatingNodes(SqlExpression expression, HashSet<SqlExpression> operands)
+        // A comparison with null is unknown, but not every database can return that as a value: SQL Server has to convert it to a bit, and
+        // gives false. So a comparison only propagates null if it is itself the condition, where unknown and false are the same.
+        static void DetectNullPropagatingNodes(
+            SqlExpression expression,
+            HashSet<SqlExpression> operands,
+            bool comparisonsPropagateNull = false)
         {
             if (!operands.Add(expression))
             {
@@ -582,6 +587,17 @@ public class SqlNullabilityProcessor : ExpressionVisitor
 
                 case SqlUnaryExpression { OperatorType: not (ExpressionType.Equal or ExpressionType.NotEqual) } unary:
                     DetectNullPropagatingNodes(unary.Operand, operands);
+                    break;
+
+                case SqlBinaryExpression
+                {
+                    OperatorType: ExpressionType.Equal
+                    or ExpressionType.NotEqual
+                    or ExpressionType.GreaterThan
+                    or ExpressionType.GreaterThanOrEqual
+                    or ExpressionType.LessThan
+                    or ExpressionType.LessThanOrEqual
+                } when !comparisonsPropagateNull:
                     break;
 
                 case SqlBinaryExpression

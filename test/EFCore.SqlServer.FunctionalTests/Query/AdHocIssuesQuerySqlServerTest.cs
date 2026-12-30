@@ -1,6 +1,9 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+
 namespace Microsoft.EntityFrameworkCore.Query;
 
 #nullable disable
@@ -10,42 +13,194 @@ public class AdHocIssuesQuerySqlServerTest(NonSharedFixture fixture) : AdHocIssu
     protected override ITestStoreFactory NonSharedTestStoreFactory
         => SqlServerTestStoreFactory.Instance;
 
-    #region Conditional_bool_over_a_comparison_is_null_for_null
+    #region Conditional_bool_over_a_comparison
+
+    // Accepted limits of the fix for prolepsis-dotnet/efcore#245, listed in prolepsis-dotnet/efcore#645: these were right while the
+    // conditional gave false for null.
 
     [Fact]
-    public virtual async Task Conditional_bool_over_a_comparison_is_null_for_null()
+    public virtual async Task Conditional_bool_over_a_comparison_as_group_key_with_a_collection_for_each_group()
     {
         var contextFactory = await InitializeNonSharedTest<ContextNullableBool>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+        var groups = context.Set<ContextNullableBool.Item>().GroupBy(i => i.Score != null ? (bool?)(i.Score > 5) : null);
 
         await KnownFailure.Run(
-            "prolepsis-dotnet/efcore#245", "Actual:   [False, True]", async () =>
+            "prolepsis-dotnet/efcore#645", "Actual:   [2, 3]", async () =>
             {
-                using var context = contextFactory.CreateDbContext();
+                var ids = await groups.Select(g => g.Select(i => i.Id).ToList()).ToListAsync();
 
-                var result = await context.Set<ContextNullableBool.Item>()
-                    .OrderBy(i => i.Id)
-                    .Select(i => i.Score != null ? (bool?)(i.Score > 5) : null)
-                    .ToListAsync();
+                Assert.Equal([1, 2, 3], ids.SelectMany(i => i).Order().ToList());
+            });
 
-                Assert.Equal([null, true], result);
+        await KnownFailure.Run(
+            "prolepsis-dotnet/efcore#645", "Actual:   [null, 2, 3]", async () =>
+            {
+                var items = await groups.Select(g => g.OrderBy(i => i.Id).First()).ToListAsync();
+
+                Assert.Equal([1, 2, 3], items.Select(i => i?.Id).Order().ToList());
             });
     }
 
-    protected class ContextNullableBool(DbContextOptions options) : DbContext(options)
+    [Fact]
+    public virtual async Task Conditional_bool_over_a_comparison_in_a_distinct_count_of_a_group()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextNullableBool>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+
+        // The scores are null and 8, so the values are null and true
+        var groups = context.Set<ContextNullableBool.Item>().Where(i => i.Id != 2).GroupBy(i => i.Group);
+
+        await KnownFailure.Run(
+            "prolepsis-dotnet/efcore#645", "Actual:   [1]", async () => Assert.Equal(
+                [2],
+                await groups.Select(g => g.Select(i => i.Score != null ? (bool?)(i.Score > 5) : null).Distinct().Count()).ToListAsync()));
+
+        await KnownFailure.Run(
+            "prolepsis-dotnet/efcore#645", "Actual:   [1]", async () => Assert.Equal(
+                [2L],
+                await groups.Select(g => g.Select(i => i.Score != null ? (bool?)(i.Score > 5) : null).Distinct().LongCount())
+                    .ToListAsync()));
+
+        await KnownFailure.Run(
+            "prolepsis-dotnet/efcore#645", "Actual:   []", async () => Assert.Equal(
+                [0],
+                await groups.Where(g => g.Select(i => i.Score != null ? (bool?)(i.Score > 5) : null).Distinct().Count() > 1)
+                    .Select(g => g.Key).ToListAsync()));
+    }
+
+    [Fact]
+    public virtual async Task Conditional_bool_over_a_comparison_in_Convert()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextNullableBool>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+        var items = context.Set<ContextNullableBool.Item>().OrderBy(i => i.Id);
+
+        await KnownFailure.Run(
+            "prolepsis-dotnet/efcore#645", "Cannot read the Value property of a Nullable object that has no value", async () => Assert.Equal(
+                [0, 0, 1], await items.Select(i => Convert.ToInt32(i.Score != null ? (bool?)(i.Score > 5) : null)).ToListAsync()));
+
+        await KnownFailure.Run(
+            "prolepsis-dotnet/efcore#645", "Cannot read the Value property of a Nullable object that has no value", async () => Assert.Equal(
+                [false, false, true],
+                await items.Select(i => Convert.ToBoolean(i.Score != null ? (bool?)(i.Score > 5) : null)).ToListAsync()));
+
+        await KnownFailure.Run(
+            "prolepsis-dotnet/efcore#645", "Actual:   [2]", async () => Assert.Equal(
+                [1, 2],
+                await items.Where(i => Convert.ToInt32(i.Score != null ? (bool?)(i.Score > 5) : null) == 0).Select(i => i.Id)
+                    .ToListAsync()));
+
+        // Items 1 and 3: the average of 0 and 1
+        await KnownFailure.Run(
+            "prolepsis-dotnet/efcore#645", "Actual:   1", async () => Assert.Equal(
+                0.5,
+                await context.Set<ContextNullableBool.Item>().Where(i => i.Id != 2)
+                    .AverageAsync(i => Convert.ToInt32(i.Score != null ? (bool?)(i.Score > 5) : null))));
+    }
+
+    [Fact]
+    public virtual async Task Conditional_bool_over_a_comparison_as_key_of_a_final_GroupBy()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextNullableBool>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+
+        await KnownFailure.Run(
+            "prolepsis-dotnet/efcore#645", "Cannot read the Value property of a Nullable object that has no value", async () =>
+            {
+                var groups = await context.Set<ContextNullableBool.Item>().GroupBy(i => i.Score != null ? (bool?)(i.Score > 5) : null)
+                    .ToListAsync();
+
+                Assert.Equal([null, false, true], groups.Select(g => g.Key).Order().ToList());
+            });
+    }
+
+    [Fact]
+    public virtual async Task Conditional_bool_over_a_comparison_in_a_list_with_null_and_relational_nulls()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextNullableBool>(
+            onConfiguring: b => new SqlServerDbContextOptionsBuilder(b).UseRelationalNulls(), seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+        bool?[] nullOrFalse = [null, false];
+
+        // With this option null isn't equal to null, so item 1 isn't found
+        Assert.Equal(
+            [2],
+            await context.Set<ContextNullableBool.Item>()
+                .Where(i => nullOrFalse.Contains(i.Score != null ? (bool?)(i.Score > 5) : null)).Select(i => i.Id).ToListAsync());
+    }
+
+    [Fact]
+    public virtual async Task Conditional_bool_over_a_comparison_in_nested_conditionals()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextNullableBool>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+        var items = context.Set<ContextNullableBool.Item>().OrderBy(i => i.Id);
+
+        // The null check and the comparison take two levels, and SQL Server allows ten
+        Assert.Equal([null, false, true], await items.Select(NestedConditionals(8)).ToListAsync());
+
+        var exception = await Assert.ThrowsAsync<SqlException>(() => items.Select(NestedConditionals(9)).ToListAsync());
+        Assert.Contains("Case expressions may only be nested to level 10.", exception.Message);
+
+        static Expression<Func<ContextNullableBool.Item, bool?>> NestedConditionals(int levels)
+        {
+            Expression<Func<ContextNullableBool.Item, bool?>> conditional = i => i.Score != null ? (bool?)(i.Score > 5) : null;
+            var body = conditional.Body;
+            for (var level = 1; level <= levels; level++)
+            {
+                body = Expression.Condition(
+                    Expression.GreaterThan(
+                        Expression.Property(conditional.Parameters[0], nameof(ContextNullableBool.Item.Id)), Expression.Constant(-level)),
+                    body,
+                    Expression.Constant(level % 2 == 0, typeof(bool?)));
+            }
+
+            return Expression.Lambda<Func<ContextNullableBool.Item, bool?>>(body, conditional.Parameters);
+        }
+    }
+
+    [Fact]
+    public virtual async Task Null_check_of_a_conditional_bool_over_a_comparison_that_SQL_Server_cannot_do()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextIncomparable>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+        var items = context.Set<ContextIncomparable.Item>().OrderBy(i => i.Id);
+
+        var exception = await Assert.ThrowsAsync<SqlException>(
+            () => items.Where(i => (i.Name != null && i.Code != null ? (bool?)(i.Name == i.Code) : null) != null).ToListAsync());
+        Assert.Contains("Cannot resolve the collation conflict", exception.Message);
+
+        exception = await Assert.ThrowsAsync<SqlException>(
+            () => items.Where(i => (i.Answer != null ? (bool?)(i.Answer == i.Flag) : null) != null).ToListAsync());
+        Assert.Contains("Conversion failed when converting the nvarchar value", exception.Message);
+    }
+
+    protected class ContextIncomparable(DbContextOptions options) : DbContext(options)
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder)
-            => modelBuilder.Entity<Item>().Property(e => e.Id).ValueGeneratedNever();
+            => modelBuilder.Entity<Item>(
+                b =>
+                {
+                    b.Property(e => e.Id).ValueGeneratedNever();
+                    b.Property(e => e.Name).UseCollation("Latin1_General_CI_AS");
+                    b.Property(e => e.Code).UseCollation("Latin1_General_BIN2");
+                    b.Property(e => e.Answer).HasConversion(new BoolToStringConverter("N", "Y"));
+                });
 
         public Task SeedAsync()
         {
-            AddRange(new Item { Id = 1 }, new Item { Id = 2, Score = 8 });
+            AddRange(new Item { Id = 1 }, new Item { Id = 2, Name = "a", Code = "a", Answer = true, Flag = true });
             return SaveChangesAsync();
         }
 
         public class Item
         {
             public int Id { get; set; }
-            public int? Score { get; set; }
+            public string Name { get; set; }
+            public string Code { get; set; }
+            public bool? Answer { get; set; }
+            public bool Flag { get; set; }
         }
     }
 
