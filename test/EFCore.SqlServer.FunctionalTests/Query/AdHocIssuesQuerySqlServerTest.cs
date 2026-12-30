@@ -13,11 +13,6 @@ public class AdHocIssuesQuerySqlServerTest(NonSharedFixture fixture) : AdHocIssu
     protected override ITestStoreFactory NonSharedTestStoreFactory
         => SqlServerTestStoreFactory.Instance;
 
-#if !DEBUG
-    protected override string TooManyRowValuesError
-        => "has more columns than were specified in the column list";
-#endif
-
     #region Conditional_bool_over_a_comparison
 
     // Accepted limits of the fix for prolepsis-dotnet/efcore#245, listed in prolepsis-dotnet/efcore#645: these were right while the
@@ -404,6 +399,34 @@ public class AdHocIssuesQuerySqlServerTest(NonSharedFixture fixture) : AdHocIssu
             Assert.Equal(
                 ["Ann", "Bob"], await context.Set<ContextInlineCollectionColumns.Person>().Select(p => p.Name).Order().ToListAsync());
         }
+    }
+
+    // Without the JSON functions, a list with more values than a query can have parameters is written as constants.
+    [Theory, InlineData(0, 3), InlineData(1, 0), InlineData(2997, 5)]
+    public virtual async Task Only_the_order_of_a_big_parameter_collection_is_used_without_JSON_functions(int skip, int take)
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextInlineCollectionColumns>(
+            onConfiguring: b => b.UseSqlServerCompatibilityLevel(120), seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+        var ids = Enumerable.Range(1, 3000).ToArray();
+
+        Assert.Equal(
+            [ids.Skip(skip).Take(take).Count()], await context.Set<ContextInlineCollectionColumns.Post>()
+                .Select(p => ids.Where(i => p.Points > 0).Skip(skip).Take(take).Count()).ToListAsync());
+    }
+
+    // SQLite doesn't translate this query, because it has no APPLY
+    [Fact]
+    public virtual async Task Only_the_order_of_a_parameter_collection_is_used_with_DefaultIfEmpty_in_a_projected_list()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextInlineCollectionColumns>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+        int[] ids = [1, 2, 3];
+
+        await KnownFailure.Run(
+            "prolepsis-dotnet/efcore#705", "Actual:   []", async () => Assert.Equal(
+                [0], await context.Set<ContextInlineCollectionColumns.Post>()
+                    .Select(p => ids.Where(i => p.Points > 100).Skip(1).Select(i => p.Points).DefaultIfEmpty().ToList()).SingleAsync()));
     }
 
     protected class ContextOptionalReviewer(DbContextOptions options) : ContextInlineCollectionColumns(options)

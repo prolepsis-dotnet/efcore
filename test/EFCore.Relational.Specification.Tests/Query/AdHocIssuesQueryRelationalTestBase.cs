@@ -1098,20 +1098,67 @@ public abstract class AdHocIssuesQueryRelationalTestBase(NonSharedFixture fixtur
                 .Select(p => new[] { p.Points, p.Author.Level }.Skip(1).Count()).ToListAsync());
     }
 
-    [Fact]
-    public virtual async Task Only_the_order_of_a_parameter_collection_is_used()
+    [Theory, InlineData(0, 0), InlineData(0, 1), InlineData(1, 0), InlineData(1, 1), InlineData(1, 5), InlineData(3, 1)]
+    public virtual async Task Only_the_order_of_a_parameter_collection_is_used(int skip, int take)
     {
         var contextFactory = await InitializeNonSharedTest<ContextInlineCollectionColumns>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+        var posts = context.Set<ContextInlineCollectionColumns.Post>();
+        int[] ids = [1, 2, 3];
+        int?[] idsWithNull = [null, 2, null];
+        int[] noIds = [];
+        var page = ids.Skip(skip).Take(take).Count();
+
+        // The filter doesn't read the items of the list.
+        Assert.Equal(
+            [page], await posts.Select(p => ids.Where(i => p.Points > 0).Skip(skip).Take(take).Count()).ToListAsync());
+        Assert.Equal(
+            [page > 0], await posts.Select(p => ids.Where(i => p.Points > 0).Skip(skip).Take(take).Any()).ToListAsync());
+        Assert.Equal(
+            [page], await posts.Select(p => idsWithNull.Where(i => p.Points > 0).Skip(skip).Take(take).Count()).ToListAsync());
+        Assert.Equal(
+            [0], await posts.Select(p => noIds.Where(i => p.Points > 0).Skip(skip).Take(take).Count()).ToListAsync());
+        Assert.Equal(
+            [page], await posts.Select(p => EF.Constant(ids).Where(i => p.Points > 0).Skip(skip).Take(take).Count()).ToListAsync());
+        Assert.Equal(
+            [ids.Skip(skip).Count()], await posts.Select(p => ids.Where(i => p.Points > 0).Skip(skip).Count()).ToListAsync());
+        Assert.Equal(
+            [ids.Take(take).Count()], await posts.Select(p => ids.Where(i => p.Points > 0).Take(take).Count()).ToListAsync());
+    }
+
+    [Fact]
+    public virtual async Task Only_the_order_of_a_parameter_collection_is_used_in_ExecuteUpdate()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextInlineCollectionColumns>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+        var posts = context.Set<ContextInlineCollectionColumns.Post>();
+        int[] ids = [1, 2, 3];
+
+        await posts.Where(p => ids.Where(i => p.Points > 0).Skip(1).Count() == 2)
+            .ExecuteUpdateAsync(s => s.SetProperty(p => p.Points, p => ids.Where(i => p.Points > 0).Skip(1).Count() + 5));
+
+        Assert.Equal([7], await posts.Select(p => p.Points).ToListAsync());
+    }
+
+    [Fact]
+    public virtual async Task Only_the_order_of_a_parameter_collection_is_used_with_a_value_converter_in_the_filter()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextInlineCollectionColumns>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+        var posts = context.Set<ContextInlineCollectionColumns.Post>();
+        int[] ids = [1, 2, 3];
+
+        // The level and the converted level of the author are both 10, but the converted level is 1000 in the database.
+        await KnownFailure.Run(
+            "dotnet/efcore#35515", "Actual:   [2]", async () => Assert.Equal(
+                [0], await posts.Select(p => ids.Where(i => p.Author.Level < p.Author.ConvertedLevel).Skip(1).Count()).ToListAsync()));
 
         await KnownFailure.Run(
-            "prolepsis-dotnet/efcore#615", TooManyRowValuesError, async () =>
+            "dotnet/efcore#35515", "Actual:   []", async () =>
             {
-                using var context = contextFactory.CreateDbContext();
-                int[] ids = [1, 2, 3];
+                await posts.Where(p => ids.Where(i => p.Author.Level < p.Author.ConvertedLevel).Skip(1).Any()).ExecuteDeleteAsync();
 
-                Assert.Equal(
-                    [2], await context.Set<ContextInlineCollectionColumns.Post>()
-                        .Select(p => ids.Where(i => p.Points > 0).Skip(1).Count()).ToListAsync());
+                Assert.Equal([1], await posts.Select(p => p.Id).ToListAsync());
             });
     }
 
@@ -1135,14 +1182,6 @@ public abstract class AdHocIssuesQueryRelationalTestBase(NonSharedFixture fixtur
                 Assert.Equal([1], await posts.Select(p => p.Id).ToListAsync());
             });
     }
-
-    // A debug build stops at an assertion before the error
-    protected virtual string TooManyRowValuesError
-#if DEBUG
-        => "All row values must have a value count";
-#else
-        => nameof(ArgumentOutOfRangeException);
-#endif
 
     protected class ContextInlineCollectionColumns(DbContextOptions options) : DbContext(options)
     {
