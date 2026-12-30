@@ -1183,7 +1183,9 @@ public partial class RelationalQueryableMethodTranslatingExpressionVisitor : Que
         // Note that some providers propagate NULL arguments (SQLite, MySQL), while others only return NULL if all arguments evaluate to
         // NULL (SQL Server, PostgreSQL). If the argument is a nullable value type, don't translate to GREATEST() if it propagates NULLs,
         // to match the .NET behavior.
-        return TryExtractBareInlineCollectionValues(source, out var values)
+        // GREATEST() is over the elements themselves, so don't use it when the selector returns something else.
+        return SelectsElements(selector)
+            && TryExtractBareInlineCollectionValues(source, out var values)
             && _sqlTranslator.GenerateGreatest(values, resultType.UnwrapNullableType()) is SqlFunctionExpression greatestExpression
             && (Nullable.GetUnderlyingType(resultType) is null
                 || greatestExpression.ArgumentsPropagateNullability?.All(a => !a) == true)
@@ -1199,7 +1201,8 @@ public partial class RelationalQueryableMethodTranslatingExpressionVisitor : Que
         selectExpression.IsDistinct = false;
 
         // See comments above in TranslateMax()
-        return TryExtractBareInlineCollectionValues(source, out var values)
+        return SelectsElements(selector)
+            && TryExtractBareInlineCollectionValues(source, out var values)
             && _sqlTranslator.GenerateLeast(values, resultType.UnwrapNullableType()) is SqlFunctionExpression leastExpression
             && (Nullable.GetUnderlyingType(resultType) is null
                 || leastExpression.ArgumentsPropagateNullability?.All(a => !a) == true)
@@ -2474,6 +2477,14 @@ public partial class RelationalQueryableMethodTranslatingExpressionVisitor : Que
         projection = null;
         return false;
     }
+
+    // Whether an aggregate with the given selector is over the elements themselves, at most converted to their nullable type.
+    private static bool SelectsElements(LambdaExpression? selector)
+        => selector is null
+            || selector.Body == selector.Parameters[0]
+            || (selector.Body is UnaryExpression { NodeType: ExpressionType.Convert } convert
+                && convert.Operand == selector.Parameters[0]
+                && Nullable.GetUnderlyingType(convert.Type) == convert.Operand.Type);
 
     private bool TryExtractBareInlineCollectionValues(ShapedQueryExpression shapedQuery, [NotNullWhen(true)] out SqlExpression[]? values)
         => TryExtractBareInlineCollectionValues(shapedQuery, out values, out _);
