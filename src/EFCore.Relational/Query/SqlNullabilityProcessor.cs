@@ -269,7 +269,8 @@ public class SqlNullabilityProcessor : ExpressionVisitor
 
     /// <summary>
     ///     If we still have _ord column here (it was not removed by other optimizations),
-    ///     we need to add value for it.
+    ///     we need to add value for it. If it's the only column that is left, the values themselves were removed, and only the order is
+    ///     written.
     /// </summary>
     /// <param name="valuesExpression">Expression where to look for ordering column.</param>
     /// <param name="expressions">Expressions for <see cref="RowValueExpression" />.</param>
@@ -282,10 +283,14 @@ public class SqlNullabilityProcessor : ExpressionVisitor
         IReadOnlyList<SqlExpression> expressions,
         IntTypeMapping intTypeMapping,
         ref int counter)
-        => RelationalQueryableMethodTranslatingExpressionVisitor.ValuesOrderingColumnName.Equals(
-            valuesExpression.ColumnNames[0], StringComparison.Ordinal)
-            ? [_sqlExpressionFactory.Constant(counter++, intTypeMapping), .. expressions]
-            : expressions;
+        => valuesExpression.ColumnNames switch
+        {
+            [RelationalQueryableMethodTranslatingExpressionVisitor.ValuesOrderingColumnName]
+                => [_sqlExpressionFactory.Constant(counter++, intTypeMapping)],
+            [RelationalQueryableMethodTranslatingExpressionVisitor.ValuesOrderingColumnName, ..]
+                => [_sqlExpressionFactory.Constant(counter++, intTypeMapping), .. expressions],
+            _ => expressions
+        };
 
     /// <summary>
     ///     Visits a <see cref="SelectExpression" />.
