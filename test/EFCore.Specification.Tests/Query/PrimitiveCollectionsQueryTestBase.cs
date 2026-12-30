@@ -212,6 +212,30 @@ public abstract class PrimitiveCollectionsQueryTestBase<TFixture>(TFixture fixtu
     }
 
     [Fact]
+    public virtual async Task Inline_collection_Max_with_selector()
+        => await AssertQuery(ss => ss.Set<PrimitiveCollectionsEntity>().Where(c => new[] { 30, c.Int }.Max(i => -i) == -30));
+
+    [Fact]
+    public virtual async Task Inline_collection_Min_with_selector()
+        => await AssertQuery(ss => ss.Set<PrimitiveCollectionsEntity>().Where(c => new[] { 30, c.Int }.Min(i => -i) == -30));
+
+    [Fact]
+    public virtual async Task Inline_collection_Max_with_identity_selector()
+        => await AssertQuery(ss => ss.Set<PrimitiveCollectionsEntity>().Where(c => new[] { 30, c.Int }.Max(i => i) == 30));
+
+    [Fact]
+    public virtual async Task Inline_collection_Min_with_identity_selector()
+        => await AssertQuery(ss => ss.Set<PrimitiveCollectionsEntity>().Where(c => new[] { 30, c.Int }.Min(i => i) == 30));
+
+    [Fact]
+    public virtual async Task Inline_collection_Max_with_selector_converting_to_nullable()
+        => await AssertQuery(ss => ss.Set<PrimitiveCollectionsEntity>().Where(c => new[] { 30, c.Int }.Max(i => (int?)i) == 30));
+
+    [Fact]
+    public virtual async Task Inline_collection_Max_with_selector_of_different_type()
+        => await AssertQuery(ss => ss.Set<PrimitiveCollectionsEntity>().Where(c => new[] { "a", c.String }.Max(s => s.Length) == 2));
+
+    [Fact]
     public virtual Task Inline_collection_with_single_parameter_element_Contains()
     {
         var i = 2;

@@ -471,6 +471,90 @@ WHERE ((
 """);
     }
 
+    public override async Task Inline_collection_Max_with_selector()
+    {
+        await base.Inline_collection_Max_with_selector();
+
+        AssertSql(
+            """
+SELECT VALUE c
+FROM root c
+WHERE ((
+    SELECT VALUE MAX(-(a))
+    FROM a IN (SELECT VALUE [30, c["Int"]])) = -30)
+""");
+    }
+
+    public override async Task Inline_collection_Min_with_selector()
+    {
+        await base.Inline_collection_Min_with_selector();
+
+        AssertSql(
+            """
+SELECT VALUE c
+FROM root c
+WHERE ((
+    SELECT VALUE MIN(-(a))
+    FROM a IN (SELECT VALUE [30, c["Int"]])) = -30)
+""");
+    }
+
+    public override async Task Inline_collection_Max_with_identity_selector()
+    {
+        await base.Inline_collection_Max_with_identity_selector();
+
+        AssertSql(
+            """
+SELECT VALUE c
+FROM root c
+WHERE ((
+    SELECT VALUE MAX(a)
+    FROM a IN (SELECT VALUE [30, c["Int"]])) = 30)
+""");
+    }
+
+    public override async Task Inline_collection_Min_with_identity_selector()
+    {
+        await base.Inline_collection_Min_with_identity_selector();
+
+        AssertSql(
+            """
+SELECT VALUE c
+FROM root c
+WHERE ((
+    SELECT VALUE MIN(a)
+    FROM a IN (SELECT VALUE [30, c["Int"]])) = 30)
+""");
+    }
+
+    public override async Task Inline_collection_Max_with_selector_converting_to_nullable()
+    {
+        await base.Inline_collection_Max_with_selector_converting_to_nullable();
+
+        AssertSql(
+            """
+SELECT VALUE c
+FROM root c
+WHERE ((
+    SELECT VALUE MAX(a)
+    FROM a IN (SELECT VALUE [30, c["Int"]])) = 30)
+""");
+    }
+
+    public override async Task Inline_collection_Max_with_selector_of_different_type()
+    {
+        await base.Inline_collection_Max_with_selector_of_different_type();
+
+        AssertSql(
+            """
+SELECT VALUE c
+FROM root c
+WHERE ((
+    SELECT VALUE MAX(LENGTH(a))
+    FROM a IN (SELECT VALUE ["a", c["String"]])) = 2)
+""");
+    }
+
     public override async Task Inline_collection_with_single_parameter_element_Contains()
     {
         await base.Inline_collection_with_single_parameter_element_Contains();
