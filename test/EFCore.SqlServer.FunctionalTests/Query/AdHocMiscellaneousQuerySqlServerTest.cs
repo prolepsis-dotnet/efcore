@@ -3966,4 +3966,124 @@ FROM [Post] AS [p]
 
         Assert.Equal(["Ann", "Bob"], await context.Set<ContextJsonIndex.Person>().Select(p => p.Name).Order().ToListAsync());
     }
+
+#nullable disable
+
+    [Fact]
+    public virtual async Task ExecuteDelete_over_an_optional_navigation_deletes_the_related_row()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextDeleteNavigation>(seed: c => c.SeedAsync());
+
+        using (var context = contextFactory.CreateDbContext())
+        {
+            await context.Set<ContextDeleteNavigation.Post>().Where(p => p.Id == 1).Select(p => p.Reviewer).ExecuteDeleteAsync();
+        }
+
+        using (var context = contextFactory.CreateDbContext())
+        {
+            Assert.Equal([2], await context.Set<ContextDeleteNavigation.Reviewer>().Select(r => r.Id).ToListAsync());
+        }
+    }
+
+    [Fact]
+    public virtual async Task ExecuteDelete_over_a_navigation_to_a_table_named_as_its_alias_deletes_only_the_related_row()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextDeleteNavigation>(seed: c => c.SeedAsync());
+
+        using (var context = contextFactory.CreateDbContext())
+        {
+            await context.Set<ContextDeleteNavigation.Post>().Where(p => p.Id == 1).Select(p => p.Editor).ExecuteDeleteAsync();
+        }
+
+        using (var context = contextFactory.CreateDbContext())
+        {
+            Assert.Equal([2], await context.Set<ContextDeleteNavigation.Editor>().Select(e => e.Id).ToListAsync());
+        }
+    }
+
+    protected class ContextDeleteNavigation(DbContextOptions options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<Post>(
+                b =>
+                {
+                    b.Property(e => e.Id).ValueGeneratedNever();
+                    b.HasOne(e => e.Reviewer).WithMany().OnDelete(DeleteBehavior.SetNull);
+                    b.HasOne(e => e.Editor).WithMany().IsRequired();
+                });
+            modelBuilder.Entity<Reviewer>().Property(e => e.Id).ValueGeneratedNever();
+            modelBuilder.Entity<Editor>(
+                b =>
+                {
+                    b.ToTable("E");
+                    b.Property(e => e.Id).ValueGeneratedNever();
+                });
+        }
+
+        public Task SeedAsync()
+        {
+            AddRange(
+                new Post { Id = 1, Reviewer = new Reviewer { Id = 1 }, Editor = new Editor { Id = 1 } },
+                new Post { Id = 2, Reviewer = new Reviewer { Id = 2 }, Editor = new Editor { Id = 2 } });
+            return SaveChangesAsync();
+        }
+
+        public class Post
+        {
+            public int Id { get; set; }
+            public Reviewer Reviewer { get; set; }
+            public Editor Editor { get; set; }
+        }
+
+        public class Reviewer
+        {
+            public int Id { get; set; }
+        }
+
+        public class Editor
+        {
+            public int Id { get; set; }
+        }
+    }
+
+    // Without a condition on the target, nothing but the delete itself needs the join to it. If the join to the author or the owner were
+    // removed as well, the target would get its alias, and the condition would read the wrong person.
+    // The reviewer is optional in these tests, because the join for a required navigation is never removed when it follows another join.
+    [Fact]
+    public virtual async Task ExecuteDelete_without_a_condition_on_its_target_reads_an_inline_collection_from_the_right_table()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextOptionalReviewer>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+
+        await context.Set<ContextInlineCollectionColumns.Post>()
+            .Where(p => new[] { p.Points, p.Author.Level }.Sum() == 21).Select(p => p.Reviewer).ExecuteDeleteAsync();
+
+        Assert.Equal(["Ann", "Bob"], await context.Set<ContextInlineCollectionColumns.Person>().Select(p => p.Name).Order().ToListAsync());
+    }
+
+    [Fact]
+    public virtual async Task ExecuteDelete_without_a_condition_on_its_target_reads_a_JSON_index_from_the_right_table()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextJsonIndex>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+        var items = context.Set<ContextJsonIndex.Item>();
+        await items.Where(i => i.Id == 1).ExecuteDeleteAsync();
+
+        await items.Where(i => i.Phases[i.Owner.Phase].Steps.Any(s => s.Points > 1)).Select(i => i.Reviewer).ExecuteDeleteAsync();
+
+        Assert.Equal(["Ann", "Bob"], await context.Set<ContextJsonIndex.Person>().Select(p => p.Name).Order().ToListAsync());
+    }
+
+    protected class ContextOptionalReviewer(DbContextOptions options) : ContextInlineCollectionColumns(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            base.OnModelCreating(modelBuilder);
+
+            modelBuilder.Entity<Post>().HasOne(e => e.Reviewer).WithMany().IsRequired(false).OnDelete(DeleteBehavior.SetNull);
+        }
+    }
+
+#nullable restore
 }

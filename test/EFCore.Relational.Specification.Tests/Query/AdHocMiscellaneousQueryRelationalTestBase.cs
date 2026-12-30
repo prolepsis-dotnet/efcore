@@ -2345,7 +2345,7 @@ namespace Microsoft.EntityFrameworkCore.Query
                     {
                         b.Property(e => e.Id).ValueGeneratedNever();
                         b.HasOne(e => e.Author).WithMany().OnDelete(DeleteBehavior.NoAction);
-                        b.HasOne(e => e.Reviewer).WithMany().OnDelete(DeleteBehavior.NoAction);
+                        b.HasOne(e => e.Reviewer).WithMany().IsRequired().OnDelete(DeleteBehavior.NoAction);
                     });
             }
 
@@ -2370,7 +2370,7 @@ namespace Microsoft.EntityFrameworkCore.Query
                 public int Points { get; set; }
                 public int AuthorId { get; set; }
                 public Person Author { get; set; }
-                public int ReviewerId { get; set; }
+                public int? ReviewerId { get; set; }
                 public Person Reviewer { get; set; }
             }
         }
