@@ -218,19 +218,15 @@ public class AdHocIssuesQuerySqlServerTest(NonSharedFixture fixture) : AdHocIssu
     {
         var contextFactory = await InitializeNonSharedTest<ContextDeleteNavigation>(seed: c => c.SeedAsync());
 
-        await KnownFailure.Run(
-            "prolepsis-dotnet/efcore#251", "Invalid object name 'r'", async () =>
-            {
-                using (var context = contextFactory.CreateDbContext())
-                {
-                    await context.Set<ContextDeleteNavigation.Post>().Where(p => p.Id == 1).Select(p => p.Reviewer).ExecuteDeleteAsync();
-                }
+        using (var context = contextFactory.CreateDbContext())
+        {
+            await context.Set<ContextDeleteNavigation.Post>().Where(p => p.Id == 1).Select(p => p.Reviewer).ExecuteDeleteAsync();
+        }
 
-                using (var context = contextFactory.CreateDbContext())
-                {
-                    Assert.Equal([2], await context.Set<ContextDeleteNavigation.Reviewer>().Select(r => r.Id).ToListAsync());
-                }
-            });
+        using (var context = contextFactory.CreateDbContext())
+        {
+            Assert.Equal([2], await context.Set<ContextDeleteNavigation.Reviewer>().Select(r => r.Id).ToListAsync());
+        }
     }
 
     [Fact]
@@ -238,19 +234,15 @@ public class AdHocIssuesQuerySqlServerTest(NonSharedFixture fixture) : AdHocIssu
     {
         var contextFactory = await InitializeNonSharedTest<ContextDeleteNavigation>(seed: c => c.SeedAsync());
 
-        await KnownFailure.Run(
-            "prolepsis-dotnet/efcore#251", "Actual:   []", async () =>
-            {
-                using (var context = contextFactory.CreateDbContext())
-                {
-                    await context.Set<ContextDeleteNavigation.Post>().Where(p => p.Id == 1).Select(p => p.Editor).ExecuteDeleteAsync();
-                }
+        using (var context = contextFactory.CreateDbContext())
+        {
+            await context.Set<ContextDeleteNavigation.Post>().Where(p => p.Id == 1).Select(p => p.Editor).ExecuteDeleteAsync();
+        }
 
-                using (var context = contextFactory.CreateDbContext())
-                {
-                    Assert.Equal([2], await context.Set<ContextDeleteNavigation.Editor>().Select(e => e.Id).ToListAsync());
-                }
-            });
+        using (var context = contextFactory.CreateDbContext())
+        {
+            Assert.Equal([2], await context.Set<ContextDeleteNavigation.Editor>().Select(e => e.Id).ToListAsync());
+        }
     }
 
     protected class ContextDeleteNavigation(DbContextOptions options) : DbContext(options)
@@ -342,5 +334,85 @@ public class AdHocIssuesQuerySqlServerTest(NonSharedFixture fixture) : AdHocIssu
                 await context.Set<ContextJsonIndex.Item>().OrderBy(i => i.Id)
                     .SelectMany(i => i.Phases[i.Owner.Phase].Steps.Where(s => s.Points > 1).Select(s => (int?)s.Points).DefaultIfEmpty()
                         .Select(v => new { i.Id, Value = v })).ToListAsync()));
+    }
+
+    // Without a condition on the target, nothing but the delete itself needs the join to it. If the join to the author or the owner were
+    // removed as well, the target would get its alias, and the condition would read the wrong person.
+    // The reviewer is optional in these tests, because the join for a required navigation is never removed when it follows another join.
+    [Fact]
+    public virtual async Task ExecuteDelete_without_a_condition_on_its_target_reads_an_inline_collection_from_the_right_table()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextOptionalReviewer>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+
+        await context.Set<ContextInlineCollectionColumns.Post>()
+            .Where(p => new[] { p.Points, p.Author.Level }.Sum() == 21).Select(p => p.Reviewer).ExecuteDeleteAsync();
+
+        Assert.Equal(["Ann", "Bob"], await context.Set<ContextInlineCollectionColumns.Person>().Select(p => p.Name).Order().ToListAsync());
+    }
+
+    [Fact]
+    public virtual async Task ExecuteDelete_without_a_condition_on_its_target_reads_a_JSON_index_from_the_right_table()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextJsonIndex>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+        var items = context.Set<ContextJsonIndex.Item>();
+        await items.Where(i => i.Id == 1).ExecuteDeleteAsync();
+
+        await items.Where(i => i.Phases[i.Owner.Phase].Steps.Any(s => s.Points > 1)).Select(i => i.Reviewer).ExecuteDeleteAsync();
+
+        Assert.Equal(["Ann", "Bob"], await context.Set<ContextJsonIndex.Person>().Select(p => p.Name).Order().ToListAsync());
+    }
+
+    [Fact]
+    public virtual async Task ExecuteDelete_without_a_condition_on_its_target_and_with_a_value_converter()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextJsonIndex>(seed: c => c.SeedAsync());
+        using (var context = contextFactory.CreateDbContext())
+        {
+            var items = context.Set<ContextJsonIndex.Item>();
+            await items.Where(i => i.Id == 2).ExecuteDeleteAsync();
+
+            // The first item has no such step in the phase of its owner, but it has one in the next phase.
+            await KnownFailure.Run(
+                "prolepsis-dotnet/efcore#650", "Actual:   [\"Ann\"]", async () =>
+                {
+                    await items.Where(i => i.Phases[i.Owner.ConvertedPhase].Steps.Any(s => s.Points == 1)).Select(i => i.Reviewer)
+                        .ExecuteDeleteAsync();
+
+                    Assert.Equal(["Ann", "Bob"], await context.Set<ContextJsonIndex.Person>().Select(p => p.Name).Order().ToListAsync());
+                });
+        }
+
+        await KnownFailure.Run(
+            "prolepsis-dotnet/efcore#575", "Actual:   [\"Ann\"]", ()
+                => DeleteNoReviewerAsync(posts => posts.Where(p => new[] { p.Points, p.Author.ConvertedLevel }.Sum() > 100)));
+
+        await KnownFailure.Run(
+            "dotnet/efcore#35515", "Actual:   [\"Ann\"]", ()
+                => DeleteNoReviewerAsync(posts => posts.Where(p => p.Author.Level < p.Author.ConvertedLevel)));
+
+        // The level and the converted level of the author are both 10, so neither condition finds a post.
+        async Task DeleteNoReviewerAsync(
+            Func<IQueryable<ContextInlineCollectionColumns.Post>, IQueryable<ContextInlineCollectionColumns.Post>> filter)
+        {
+            var optionalContextFactory = await InitializeNonSharedTest<ContextOptionalReviewer>(seed: c => c.SeedAsync());
+            using var context = optionalContextFactory.CreateDbContext();
+
+            await filter(context.Set<ContextInlineCollectionColumns.Post>()).Select(p => p.Reviewer).ExecuteDeleteAsync();
+
+            Assert.Equal(
+                ["Ann", "Bob"], await context.Set<ContextInlineCollectionColumns.Person>().Select(p => p.Name).Order().ToListAsync());
+        }
+    }
+
+    protected class ContextOptionalReviewer(DbContextOptions options) : ContextInlineCollectionColumns(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            base.OnModelCreating(modelBuilder);
+
+            modelBuilder.Entity<Post>().HasOne(e => e.Reviewer).WithMany().IsRequired(false).OnDelete(DeleteBehavior.SetNull);
+        }
     }
 }
