@@ -3602,4 +3602,368 @@ ORDER BY [s0].[PickupStatusId]
     [Fact]
     public virtual void Check_all_tests_overridden()
         => TestHelpers.AssertAllMethodsOverridden(GetType());
+
+    public override async Task Query_with_an_index_into_a_JSON_list_from_another_table()
+    {
+        await base.Query_with_an_index_into_a_JSON_list_from_another_table();
+
+        AssertSql(
+            """
+SELECT [i].[Id]
+FROM [Item] AS [i]
+INNER JOIN [Person] AS [p] ON [i].[OwnerId] = [p].[Id]
+WHERE EXISTS (
+    SELECT 1
+    FROM OPENJSON([i].[Phases], '$[' + CAST([p].[Phase] AS nvarchar(max)) + '].Steps') WITH ([Points] int '$.Points') AS [s]
+    WHERE [s].[Points] > 1)
+""",
+            //
+            """
+SELECT [p0].[Name]
+FROM [Item] AS [i]
+INNER JOIN [Person] AS [p] ON [i].[OwnerId] = [p].[Id]
+LEFT JOIN [Person] AS [p0] ON [i].[ReviewerId] = [p0].[Id]
+WHERE EXISTS (
+    SELECT 1
+    FROM OPENJSON([i].[Phases], '$[' + CAST([p].[Phase] AS nvarchar(max)) + '].Steps') WITH ([Points] int '$.Points') AS [s]
+    WHERE [s].[Points] > 1)
+""");
+    }
+
+    public override async Task Query_with_an_index_into_a_JSON_list_from_a_subquery()
+    {
+        await base.Query_with_an_index_into_a_JSON_list_from_a_subquery();
+
+        AssertSql(
+            """
+@p='9'
+
+SELECT [p1].[Id]
+FROM (
+    SELECT TOP(@p) [p].[Id], [p].[Phase]
+    FROM [Person] AS [p]
+    ORDER BY [p].[Id]
+) AS [p1]
+WHERE EXISTS (
+    SELECT 1
+    FROM [Item] AS [i]
+    INNER JOIN [Person] AS [p0] ON [i].[OwnerId] = [p0].[Id]
+    WHERE [p0].[Id] = [p1].[Id] AND EXISTS (
+        SELECT 1
+        FROM OPENJSON([i].[Phases], '$[' + CAST([p1].[Phase] AS nvarchar(max)) + '].Steps') WITH ([Points] int '$.Points') AS [s]
+        WHERE [s].[Points] > 1))
+ORDER BY [p1].[Id]
+""");
+    }
+
+    public override async Task ExecuteUpdate_with_an_index_into_a_JSON_list_from_another_table()
+    {
+        await base.ExecuteUpdate_with_an_index_into_a_JSON_list_from_another_table();
+
+        AssertSql(
+            """
+@p='changed' (Size = 4000)
+
+SET NOCOUNT OFF;
+UPDATE [p0]
+SET [p0].[Name] = @p
+FROM [Item] AS [i]
+INNER JOIN [Person] AS [p] ON [i].[OwnerId] = [p].[Id]
+LEFT JOIN [Person] AS [p0] ON [i].[ReviewerId] = [p0].[Id]
+WHERE EXISTS (
+    SELECT 1
+    FROM OPENJSON([i].[Phases], '$[' + CAST([p].[Phase] AS nvarchar(max)) + '].Steps') WITH ([Points] int '$.Points') AS [s]
+    WHERE [s].[Points] > 1)
+""",
+            //
+            """
+SELECT [p].[Name]
+FROM [Person] AS [p]
+ORDER BY [p].[Id]
+""");
+    }
+
+    public override async Task Inline_collection_with_an_index_into_a_JSON_list_from_another_table()
+    {
+        await base.Inline_collection_with_an_index_into_a_JSON_list_from_another_table();
+
+        AssertSql(
+            """
+SELECT (
+    SELECT ISNULL(SUM([v].[Value]), 0)
+    FROM (VALUES ([p].[Phase]), ((
+        SELECT COUNT(*)
+        FROM [Item] AS [i]
+        INNER JOIN [Person] AS [p0] ON [i].[OwnerId] = [p0].[Id]
+        LEFT JOIN [Person] AS [p1] ON [i].[ReviewerId] = [p1].[Id]
+        WHERE EXISTS (
+            SELECT 1
+            FROM OPENJSON([i].[Phases], '$[' + CAST([p0].[Phase] AS nvarchar(max)) + '].Steps') WITH ([Points] int '$.Points') AS [s]
+            WHERE [s].[Points] > 1) AND ([p1].[Name] = [p].[Name] OR ([p1].[Name] IS NULL AND [p].[Name] IS NULL))))) AS [v]([Value]))
+FROM [Person] AS [p]
+ORDER BY [p].[Id]
+""");
+    }
+
+    public override async Task ExecuteUpdate_with_an_index_into_a_JSON_list_in_an_inline_collection()
+    {
+        await base.ExecuteUpdate_with_an_index_into_a_JSON_list_in_an_inline_collection();
+
+        AssertSql(
+            """
+@p='changed' (Size = 4000)
+
+SET NOCOUNT OFF;
+UPDATE [p]
+SET [p].[Name] = @p
+FROM [Person] AS [p]
+WHERE (
+    SELECT ISNULL(SUM([v].[Value]), 0)
+    FROM (VALUES ([p].[Phase]), ((
+        SELECT COUNT(*)
+        FROM [Item] AS [i]
+        INNER JOIN [Person] AS [p0] ON [i].[OwnerId] = [p0].[Id]
+        LEFT JOIN [Person] AS [p1] ON [i].[ReviewerId] = [p1].[Id]
+        WHERE EXISTS (
+            SELECT 1
+            FROM OPENJSON([i].[Phases], '$[' + CAST([p0].[Phase] AS nvarchar(max)) + '].Steps') WITH ([Points] int '$.Points') AS [s]
+            WHERE [s].[Points] > 1) AND ([p1].[Name] = [p].[Name] OR ([p1].[Name] IS NULL AND [p].[Name] IS NULL))))) AS [v]([Value])) = 2
+""",
+            //
+            """
+SELECT [p].[Name]
+FROM [Person] AS [p]
+ORDER BY [p].[Id]
+""");
+    }
+
+    public override async Task Index_into_a_JSON_list_that_counts_a_part_of_an_inline_collection()
+    {
+        await base.Index_into_a_JSON_list_that_counts_a_part_of_an_inline_collection();
+
+        AssertSql(
+            """
+SELECT (
+    SELECT ISNULL(SUM([s].[Points]), 0)
+    FROM OPENJSON([i].[Phases], '$[' + CAST((
+        SELECT COUNT(*)
+        FROM (
+            SELECT TOP(1) 1 AS empty
+            FROM (VALUES (0), (1)) AS [v]([_ord])
+            ORDER BY [v].[_ord]
+        ) AS [v0]) AS nvarchar(max)) + '].Steps') WITH ([Points] int '$.Points') AS [s])
+FROM [Item] AS [i]
+ORDER BY [i].[Id]
+""",
+            //
+            """
+SELECT (
+    SELECT ISNULL(SUM([s].[Points]), 0)
+    FROM OPENJSON([i].[Phases], '$[' + CAST(CASE
+        WHEN EXISTS (
+            SELECT 1 AS empty
+            FROM (VALUES (0), (1)) AS [v]([_ord])
+            ORDER BY [v].[_ord]
+            OFFSET 1 ROWS) THEN 0
+        ELSE 1
+    END AS nvarchar(max)) + '].Steps') WITH ([Points] int '$.Points') AS [s])
+FROM [Item] AS [i]
+ORDER BY [i].[Id]
+""");
+    }
+
+    public override async Task First_item_of_a_group_after_a_filter_with_an_index_into_a_JSON_list()
+    {
+        await base.First_item_of_a_group_after_a_filter_with_an_index_into_a_JSON_list();
+
+        AssertSql(
+            """
+SELECT (
+    SELECT TOP(1) [i0].[Id]
+    FROM [Item] AS [i0]
+    INNER JOIN [Person] AS [p0] ON [i0].[OwnerId] = [p0].[Id]
+    WHERE EXISTS (
+        SELECT 1
+        FROM OPENJSON([i0].[Phases], '$[' + CAST([p0].[Phase] AS nvarchar(max)) + '].Steps') WITH ([Points] int '$.Points') AS [s0]
+        WHERE [s0].[Points] > 1) AND ([p].[Name] = [p0].[Name] OR ([p].[Name] IS NULL AND [p0].[Name] IS NULL))
+    ORDER BY [i0].[Id])
+FROM [Item] AS [i]
+INNER JOIN [Person] AS [p] ON [i].[OwnerId] = [p].[Id]
+WHERE EXISTS (
+    SELECT 1
+    FROM OPENJSON([i].[Phases], '$[' + CAST([p].[Phase] AS nvarchar(max)) + '].Steps') WITH ([Points] int '$.Points') AS [s]
+    WHERE [s].[Points] > 1)
+GROUP BY [p].[Name]
+""");
+    }
+
+    public override async Task ExecuteDelete_with_an_order_and_an_index_into_a_JSON_list()
+    {
+        await base.ExecuteDelete_with_an_order_and_an_index_into_a_JSON_list();
+
+        AssertSql(
+            """
+@p='5'
+
+SET NOCOUNT OFF;
+DELETE FROM [i]
+FROM [Item] AS [i]
+WHERE [i].[Id] IN (
+    SELECT TOP(@p) [i0].[Id]
+    FROM [Item] AS [i0]
+    INNER JOIN [Person] AS [p] ON [i0].[OwnerId] = [p].[Id]
+    LEFT JOIN [Person] AS [p0] ON [i0].[ReviewerId] = [p0].[Id]
+    WHERE EXISTS (
+        SELECT 1
+        FROM OPENJSON([i0].[Phases], '$[' + CAST([p].[Phase] AS nvarchar(max)) + '].Steps') WITH ([Points] int '$.Points') AS [s]
+        WHERE [s].[Points] > 1)
+    ORDER BY [p0].[Name]
+)
+""",
+            //
+            """
+SELECT [i].[Id]
+FROM [Item] AS [i]
+""");
+    }
+
+    public override async Task ExecuteDelete_finds_its_rows_with_an_inline_collection_that_reads_another_navigation()
+    {
+        await base.ExecuteDelete_finds_its_rows_with_an_inline_collection_that_reads_another_navigation();
+
+        AssertSql(
+            """
+SET NOCOUNT OFF;
+DELETE FROM [p1]
+FROM [Post] AS [p]
+INNER JOIN [Person] AS [p0] ON [p].[AuthorId] = [p0].[Id]
+INNER JOIN [Person] AS [p1] ON [p].[ReviewerId] = [p1].[Id]
+WHERE (
+    SELECT ISNULL(SUM([v].[Value]), 0)
+    FROM (VALUES ([p].[Points]), ([p0].[Level])) AS [v]([Value])) = 21 AND ([p1].[Name] <> N'x' OR [p1].[Name] IS NULL)
+""",
+            //
+            """
+SELECT [p].[Name]
+FROM [Person] AS [p]
+ORDER BY [p].[Name]
+""");
+    }
+
+    public override async Task ExecuteUpdate_finds_its_rows_with_an_inline_collection_that_reads_another_navigation()
+    {
+        await base.ExecuteUpdate_finds_its_rows_with_an_inline_collection_that_reads_another_navigation();
+
+        AssertSql(
+            """
+@p='changed' (Size = 4000)
+
+SET NOCOUNT OFF;
+UPDATE [p1]
+SET [p1].[Name] = @p
+FROM [Post] AS [p]
+INNER JOIN [Person] AS [p0] ON [p].[AuthorId] = [p0].[Id]
+INNER JOIN [Person] AS [p1] ON [p].[ReviewerId] = [p1].[Id]
+WHERE (
+    SELECT ISNULL(SUM([v].[Value]), 0)
+    FROM (VALUES ([p].[Points]), ([p0].[Level])) AS [v]([Value])) = 21
+""",
+            //
+            """
+SELECT [p].[Name]
+FROM [Person] AS [p]
+ORDER BY [p].[Name]
+""",
+            //
+            """
+@p='changed' (Size = 4000)
+
+SET NOCOUNT OFF;
+UPDATE [p1]
+SET [p1].[Name] = @p
+FROM [Post] AS [p]
+INNER JOIN [Person] AS [p0] ON [p].[AuthorId] = [p0].[Id]
+INNER JOIN [Person] AS [p1] ON [p].[ReviewerId] = [p1].[Id]
+WHERE (
+    SELECT ISNULL(SUM([v].[Value]), 0)
+    FROM (VALUES ([p].[Points]), ([p0].[Level])) AS [v]([Value])) = 11
+""",
+            //
+            """
+SELECT [p].[Name]
+FROM [Person] AS [p]
+ORDER BY [p].[Name]
+""");
+    }
+
+    public override async Task Query_finds_its_rows_with_an_inline_collection_that_reads_another_navigation()
+    {
+        await base.Query_finds_its_rows_with_an_inline_collection_that_reads_another_navigation();
+
+        AssertSql(
+            """
+SELECT [p1].[Name]
+FROM [Post] AS [p]
+INNER JOIN [Person] AS [p0] ON [p].[AuthorId] = [p0].[Id]
+INNER JOIN [Person] AS [p1] ON [p].[ReviewerId] = [p1].[Id]
+WHERE (
+    SELECT ISNULL(SUM([v].[Value]), 0)
+    FROM (VALUES ([p].[Points]), ([p0].[Level])) AS [v]([Value])) = 21
+""",
+            //
+            """
+SELECT [p1].[Name]
+FROM [Post] AS [p]
+INNER JOIN [Person] AS [p0] ON [p].[AuthorId] = [p0].[Id]
+INNER JOIN [Person] AS [p1] ON [p].[ReviewerId] = [p1].[Id]
+WHERE (
+    SELECT ISNULL(SUM([v].[Value]), 0)
+    FROM (VALUES ([p].[Points]), ([p0].[Level])) AS [v]([Value])) = 11
+""",
+            //
+            """
+SELECT CASE
+    WHEN NOT EXISTS (
+        SELECT 1
+        FROM (VALUES ([p0].[Level])) AS [v]([Value])
+        WHERE [v].[Value] <= 0) THEN CAST(1 AS bit)
+    ELSE CAST(0 AS bit)
+END
+FROM [Post] AS [p]
+INNER JOIN [Person] AS [p0] ON [p].[AuthorId] = [p0].[Id]
+""");
+    }
+
+    public override async Task Only_the_order_of_an_inline_collection_is_used()
+    {
+        await base.Only_the_order_of_an_inline_collection_is_used();
+
+        AssertSql(
+            """
+SELECT (
+    SELECT COUNT(*)
+    FROM (
+        SELECT 1 AS empty
+        FROM (VALUES (0), (1)) AS [v]([_ord])
+        ORDER BY [v].[_ord]
+        OFFSET 1 ROWS
+    ) AS [v0])
+FROM [Post] AS [p]
+""");
+    }
+
+    [Fact]
+    public virtual async Task ExecuteDelete_with_an_index_into_a_JSON_list_from_another_table()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextJsonIndex>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+        var items = context.Set<ContextJsonIndex.Item>();
+        await items.Where(i => i.Id == 1).ExecuteDeleteAsync();
+
+        // The second item has no such step in the phase of its owner, but it has one in the phase of its reviewer.
+        await items.Where(i => i.Phases[i.Owner.Phase].Steps.Any(s => s.Points > 1))
+            .Select(i => i.Reviewer).Where(r => r.Name != "x").ExecuteDeleteAsync();
+
+        Assert.Equal(["Ann", "Bob"], await context.Set<ContextJsonIndex.Person>().Select(p => p.Name).Order().ToListAsync());
+    }
 }

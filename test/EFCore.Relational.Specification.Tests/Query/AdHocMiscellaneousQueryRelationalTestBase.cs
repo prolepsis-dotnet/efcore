@@ -2094,6 +2094,290 @@ namespace Microsoft.EntityFrameworkCore.Query
         }
 
         #endregion
+
+#nullable disable
+
+        #region Index_into_a_JSON_list_from_another_table
+
+        [Fact]
+        public virtual async Task Query_with_an_index_into_a_JSON_list_from_another_table()
+        {
+            var contextFactory = await InitializeNonSharedTest<ContextJsonIndex>(seed: c => c.SeedAsync());
+            using var context = contextFactory.CreateDbContext();
+
+            // Only the first item has a step with more than one point in the phase of its owner.
+            var matching = context.Set<ContextJsonIndex.Item>().Where(i => i.Phases[i.Owner.Phase].Steps.Any(s => s.Points > 1));
+
+            Assert.Equal([1], await matching.Select(i => i.Id).ToListAsync());
+            Assert.Equal(["Bob"], await matching.Select(i => i.Reviewer.Name).ToListAsync());
+        }
+
+        [Fact]
+        public virtual async Task Query_with_an_index_into_a_JSON_list_from_a_subquery()
+        {
+            var contextFactory = await InitializeNonSharedTest<ContextJsonIndex>(seed: c => c.SeedAsync());
+            using var context = contextFactory.CreateDbContext();
+            var items = context.Set<ContextJsonIndex.Item>();
+
+            Assert.Equal(
+                [1],
+                await context.Set<ContextJsonIndex.Person>().OrderBy(p => p.Id).Take(9)
+                    .Where(p => items.Any(i => i.Owner.Id == p.Id && i.Phases[p.Phase].Steps.Any(s => s.Points > 1)))
+                    .Select(p => p.Id).ToListAsync());
+        }
+
+        [Fact]
+        public virtual async Task ExecuteUpdate_with_an_index_into_a_JSON_list_from_another_table()
+        {
+            var contextFactory = await InitializeNonSharedTest<ContextJsonIndex>(seed: c => c.SeedAsync());
+            using var context = contextFactory.CreateDbContext();
+
+            await context.Set<ContextJsonIndex.Item>().Where(i => i.Phases[i.Owner.Phase].Steps.Any(s => s.Points > 1))
+                .Select(i => i.Reviewer).ExecuteUpdateAsync(s => s.SetProperty(r => r.Name, "changed"));
+
+            Assert.Equal(
+                ["Ann", "changed"], await context.Set<ContextJsonIndex.Person>().OrderBy(p => p.Id).Select(p => p.Name).ToListAsync());
+        }
+
+        [Fact]
+        public virtual async Task Inline_collection_with_an_index_into_a_JSON_list_from_another_table()
+        {
+            var contextFactory = await InitializeNonSharedTest<ContextJsonIndex>(seed: c => c.SeedAsync());
+            using var context = contextFactory.CreateDbContext();
+            var items = context.Set<ContextJsonIndex.Item>();
+
+            // Bob reviews the first item, which has a step with more than one point in the phase of its owner. Ann reviews the second one,
+            // which has such a step in the phase of its reviewer only.
+            Assert.Equal(
+                [0, 2],
+                await context.Set<ContextJsonIndex.Person>().OrderBy(p => p.Id)
+                    .Select(p => new[]
+                    {
+                        p.Phase, items.Count(i => i.Phases[i.Owner.Phase].Steps.Any(s => s.Points > 1) && i.Reviewer.Name == p.Name)
+                    }.Sum())
+                    .ToListAsync());
+        }
+
+        [Fact]
+        public virtual async Task ExecuteUpdate_with_an_index_into_a_JSON_list_in_an_inline_collection()
+        {
+            var contextFactory = await InitializeNonSharedTest<ContextJsonIndex>(seed: c => c.SeedAsync());
+            using var context = contextFactory.CreateDbContext();
+            var items = context.Set<ContextJsonIndex.Item>();
+
+            await context.Set<ContextJsonIndex.Person>()
+                .Where(p => new[]
+                {
+                    p.Phase, items.Count(i => i.Phases[i.Owner.Phase].Steps.Any(s => s.Points > 1) && i.Reviewer.Name == p.Name)
+                }.Sum() == 2)
+                .ExecuteUpdateAsync(s => s.SetProperty(p => p.Name, "changed"));
+
+            Assert.Equal(
+                ["Ann", "changed"], await context.Set<ContextJsonIndex.Person>().OrderBy(p => p.Id).Select(p => p.Name).ToListAsync());
+        }
+
+        [Fact]
+        public virtual async Task Index_into_a_JSON_list_that_counts_a_part_of_an_inline_collection()
+        {
+            var contextFactory = await InitializeNonSharedTest<ContextJsonIndex>(seed: c => c.SeedAsync());
+            using var context = contextFactory.CreateDbContext();
+            var items = context.Set<ContextJsonIndex.Item>().OrderBy(i => i.Id);
+
+            // Only the order of the inline collection is used, not its values. The phases have 5 points and 1 point.
+            Assert.Equal(
+                [1, 1],
+                await items.Select(i => i.Phases[new[] { i.Id, i.Owner.Phase }.Take(1).Count()].Steps.Sum(s => s.Points)).ToListAsync());
+            Assert.Equal(
+                [5, 5],
+                await items.Select(i => i.Phases[new[] { i.Id, i.Owner.Phase }.Skip(1).Any() ? 0 : 1].Steps.Sum(s => s.Points))
+                    .ToListAsync());
+        }
+
+        [Fact]
+        public virtual async Task First_item_of_a_group_after_a_filter_with_an_index_into_a_JSON_list()
+        {
+            var contextFactory = await InitializeNonSharedTest<ContextJsonIndex>(seed: c => c.SeedAsync());
+            using var context = contextFactory.CreateDbContext();
+            var matching = context.Set<ContextJsonIndex.Item>().Where(i => i.Phases[i.Owner.Phase].Steps.Any(s => s.Points > 1));
+
+            Assert.Equal(
+                [1], await matching.GroupBy(i => i.Owner.Name).Select(g => g.OrderBy(i => i.Id).First().Id).ToListAsync());
+        }
+
+        [Fact]
+        public virtual async Task ExecuteDelete_with_an_order_and_an_index_into_a_JSON_list()
+        {
+            var contextFactory = await InitializeNonSharedTest<ContextJsonIndex>(seed: c => c.SeedAsync());
+            using var context = contextFactory.CreateDbContext();
+            var items = context.Set<ContextJsonIndex.Item>();
+
+            // The first item has such a step in the phase of its owner, the second one only in the phase of its reviewer.
+            await items.Where(i => i.Phases[i.Owner.Phase].Steps.Any(s => s.Points > 1))
+                .OrderBy(i => i.Reviewer.Name).Take(5).ExecuteDeleteAsync();
+
+            Assert.Equal([2], await items.Select(i => i.Id).ToListAsync());
+        }
+
+        protected class ContextJsonIndex(DbContextOptions options) : DbContext(options)
+        {
+            protected override void OnModelCreating(ModelBuilder modelBuilder)
+            {
+                modelBuilder.Entity<Person>().Property(e => e.Id).ValueGeneratedNever();
+                modelBuilder.Entity<Item>(
+                    b =>
+                    {
+                        b.Property(e => e.Id).ValueGeneratedNever();
+                        b.HasOne(e => e.Owner).WithMany().IsRequired().OnDelete(DeleteBehavior.NoAction);
+                        b.HasOne(e => e.Reviewer).WithMany().OnDelete(DeleteBehavior.SetNull);
+                        b.ComplexCollection(e => e.Phases, p => p.ToJson());
+                    });
+            }
+
+            public Task SeedAsync()
+            {
+                var ann = new Person { Id = 1, Name = "Ann", Phase = 0 };
+                var bob = new Person { Id = 2, Name = "Bob", Phase = 1 };
+                AddRange(
+                    new Item { Id = 1, Owner = ann, Reviewer = bob, Phases = CreatePhases() },
+                    new Item { Id = 2, Owner = bob, Reviewer = ann, Phases = CreatePhases() });
+                return SaveChangesAsync();
+
+                static List<Phase> CreatePhases()
+                    => [new Phase { Steps = [new Step { Points = 5 }] }, new Phase { Steps = [new Step { Points = 1 }] }];
+            }
+
+            public class Person
+            {
+                public int Id { get; set; }
+                public string Name { get; set; }
+                public int Phase { get; set; }
+            }
+
+            public class Item
+            {
+                public int Id { get; set; }
+                public Person Owner { get; set; }
+                public Person Reviewer { get; set; }
+                public List<Phase> Phases { get; set; }
+            }
+
+            public class Phase
+            {
+                public List<Step> Steps { get; set; }
+            }
+
+            public class Step
+            {
+                public int Points { get; set; }
+            }
+        }
+
+        #endregion
+
+        #region Inline_collection_reads_a_column_through_a_navigation
+
+        [Fact]
+        public virtual async Task ExecuteDelete_finds_its_rows_with_an_inline_collection_that_reads_another_navigation()
+        {
+            var contextFactory = await InitializeNonSharedTest<ContextInlineCollectionColumns>(seed: c => c.SeedAsync());
+            using var context = contextFactory.CreateDbContext();
+
+            // Points is 1 and the level of the author is 10, so no post matches. The level of the reviewer is 20.
+            await context.Set<ContextInlineCollectionColumns.Post>()
+                .Where(p => new[] { p.Points, p.Author.Level }.Sum() == 21)
+                .Select(p => p.Reviewer).Where(r => r.Name != "x").ExecuteDeleteAsync();
+
+            Assert.Equal(
+                ["Ann", "Bob"], await context.Set<ContextInlineCollectionColumns.Person>().Select(p => p.Name).Order().ToListAsync());
+        }
+
+        [Fact]
+        public virtual async Task ExecuteUpdate_finds_its_rows_with_an_inline_collection_that_reads_another_navigation()
+        {
+            var contextFactory = await InitializeNonSharedTest<ContextInlineCollectionColumns>(seed: c => c.SeedAsync());
+            using var context = contextFactory.CreateDbContext();
+
+            var posts = context.Set<ContextInlineCollectionColumns.Post>();
+            var people = context.Set<ContextInlineCollectionColumns.Person>().Select(p => p.Name).Order();
+
+            await posts.Where(p => new[] { p.Points, p.Author.Level }.Sum() == 21).Select(p => p.Reviewer)
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.Name, "changed"));
+            Assert.Equal(["Ann", "Bob"], await people.ToListAsync());
+
+            await posts.Where(p => new[] { p.Points, p.Author.Level }.Sum() == 11).Select(p => p.Reviewer)
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.Name, "changed"));
+            Assert.Equal(["Ann", "changed"], await people.ToListAsync());
+        }
+
+        [Fact]
+        public virtual async Task Query_finds_its_rows_with_an_inline_collection_that_reads_another_navigation()
+        {
+            var contextFactory = await InitializeNonSharedTest<ContextInlineCollectionColumns>(seed: c => c.SeedAsync());
+            using var context = contextFactory.CreateDbContext();
+            var posts = context.Set<ContextInlineCollectionColumns.Post>();
+
+            Assert.Empty(
+                await posts.Where(p => new[] { p.Points, p.Author.Level }.Sum() == 21).Select(p => p.Reviewer.Name).ToListAsync());
+            Assert.Equal(
+                ["Bob"], await posts.Where(p => new[] { p.Points, p.Author.Level }.Sum() == 11).Select(p => p.Reviewer.Name).ToListAsync());
+            Assert.Equal(
+                [true], await posts.Select(p => new[] { (int?)p.Author.Level ?? -1 }.All(i => i > 0)).ToListAsync());
+        }
+
+        [Fact]
+        public virtual async Task Only_the_order_of_an_inline_collection_is_used()
+        {
+            var contextFactory = await InitializeNonSharedTest<ContextInlineCollectionColumns>(seed: c => c.SeedAsync());
+            using var context = contextFactory.CreateDbContext();
+
+            Assert.Equal(
+                [1], await context.Set<ContextInlineCollectionColumns.Post>()
+                    .Select(p => new[] { p.Points, p.Author.Level }.Skip(1).Count()).ToListAsync());
+        }
+
+        protected class ContextInlineCollectionColumns(DbContextOptions options) : DbContext(options)
+        {
+            protected override void OnModelCreating(ModelBuilder modelBuilder)
+            {
+                modelBuilder.Entity<Person>().Property(e => e.Id).ValueGeneratedNever();
+                modelBuilder.Entity<Post>(
+                    b =>
+                    {
+                        b.Property(e => e.Id).ValueGeneratedNever();
+                        b.HasOne(e => e.Author).WithMany().OnDelete(DeleteBehavior.NoAction);
+                        b.HasOne(e => e.Reviewer).WithMany().OnDelete(DeleteBehavior.NoAction);
+                    });
+            }
+
+            public Task SeedAsync()
+            {
+                var ann = new Person { Id = 1, Name = "Ann", Level = 10 };
+                var bob = new Person { Id = 2, Name = "Bob", Level = 20 };
+                AddRange(ann, bob, new Post { Id = 1, Points = 1, Author = ann, Reviewer = bob });
+                return SaveChangesAsync();
+            }
+
+            public class Person
+            {
+                public int Id { get; set; }
+                public string Name { get; set; }
+                public int Level { get; set; }
+            }
+
+            public class Post
+            {
+                public int Id { get; set; }
+                public int Points { get; set; }
+                public int AuthorId { get; set; }
+                public Person Author { get; set; }
+                public int ReviewerId { get; set; }
+                public Person Reviewer { get; set; }
+            }
+        }
+
+        #endregion
+
+#nullable restore
     }
 }
 
