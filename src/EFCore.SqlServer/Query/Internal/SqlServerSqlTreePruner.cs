@@ -25,7 +25,9 @@ public class SqlServerSqlTreePruner : SqlTreePruner
         switch (node)
         {
             case SqlServerOpenJsonExpression { ColumnInfos: { } columnInfos } openJson:
-                var visitedJson = (SqlExpression)Visit(openJson.Json);
+                // This visits the path as well as the JSON. An array index in the path can refer to columns, and these must be registered
+                // before the tables that provide them are considered for pruning.
+                openJson = (SqlServerOpenJsonExpression)base.VisitExtension(openJson);
 
                 if (ReferencedColumnMap.TryGetValue(openJson.Alias, out var referencedAliases))
                 {
@@ -48,11 +50,11 @@ public class SqlServerSqlTreePruner : SqlTreePruner
                     }
 
                     // Not that if we pruned everything, the WITH clause gets removed entirely
-                    return openJson.Update(visitedJson, openJson.Path, newColumnInfos ?? openJson.ColumnInfos);
+                    return openJson.Update(openJson.Json, openJson.Path, newColumnInfos ?? openJson.ColumnInfos);
                 }
 
                 // There are no references to the OPENJSON expression; remove the WITH clause entirely
-                return openJson.Update(visitedJson, openJson.Path);
+                return openJson.Update(openJson.Json, openJson.Path);
 
             default:
                 return base.VisitExtension(node);

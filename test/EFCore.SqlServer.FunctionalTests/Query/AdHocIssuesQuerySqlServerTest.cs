@@ -13,6 +13,11 @@ public class AdHocIssuesQuerySqlServerTest(NonSharedFixture fixture) : AdHocIssu
     protected override ITestStoreFactory NonSharedTestStoreFactory
         => SqlServerTestStoreFactory.Instance;
 
+#if !DEBUG
+    protected override string TooManyRowValuesError
+        => "has more columns than were specified in the column list";
+#endif
+
     #region Conditional_bool_over_a_comparison
 
     // Accepted limits of the fix for prolepsis-dotnet/efcore#245, listed in prolepsis-dotnet/efcore#645: these were right while the
@@ -295,4 +300,47 @@ public class AdHocIssuesQuerySqlServerTest(NonSharedFixture fixture) : AdHocIssu
     }
 
     #endregion
+
+    [Fact]
+    public virtual async Task ExecuteDelete_with_an_index_into_a_JSON_list_from_another_table()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextJsonIndex>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+        var items = context.Set<ContextJsonIndex.Item>();
+        await items.Where(i => i.Id == 1).ExecuteDeleteAsync();
+
+        // The second item has no such step in the phase of its owner, but it has one in the phase of its reviewer.
+        await items.Where(i => i.Phases[i.Owner.Phase].Steps.Any(s => s.Points > 1))
+            .Select(i => i.Reviewer).Where(r => r.Name != "x").ExecuteDeleteAsync();
+
+        Assert.Equal(["Ann", "Bob"], await context.Set<ContextJsonIndex.Person>().Select(p => p.Name).Order().ToListAsync());
+    }
+
+    // SQLite doesn't translate these queries, because it has no APPLY
+    [Fact]
+    public virtual async Task DefaultIfEmpty_and_a_projection_over_an_inline_collection_that_reads_a_navigation()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextInlineCollectionColumns>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+
+        await KnownFailure.Run(
+            "dotnet/efcore#38813", "Actual:   [null]", async () => Assert.Equal(
+                [new { Id = 1, Value = (int?)null }], await context.Set<ContextInlineCollectionColumns.Post>()
+                    .SelectMany(p => new[] { p.Points, p.Author.Level }.Where(v => v > 100).Select(v => (int?)v).DefaultIfEmpty()
+                        .Select(v => new { p.Id, Value = v })).ToListAsync()));
+    }
+
+    [Fact]
+    public virtual async Task DefaultIfEmpty_and_a_projection_over_a_JSON_list_with_an_index_from_another_table()
+    {
+        var contextFactory = await InitializeNonSharedTest<ContextJsonIndex>(seed: c => c.SeedAsync());
+        using var context = contextFactory.CreateDbContext();
+
+        await KnownFailure.Run(
+            "dotnet/efcore#38813", "Actual:   [{ Id = 1, Value = 5 }, null]", async () => Assert.Equal(
+                [new { Id = 1, Value = (int?)5 }, new { Id = 2, Value = (int?)null }],
+                await context.Set<ContextJsonIndex.Item>().OrderBy(i => i.Id)
+                    .SelectMany(i => i.Phases[i.Owner.Phase].Steps.Where(s => s.Points > 1).Select(s => (int?)s.Points).DefaultIfEmpty()
+                        .Select(v => new { i.Id, Value = v })).ToListAsync()));
+    }
 }

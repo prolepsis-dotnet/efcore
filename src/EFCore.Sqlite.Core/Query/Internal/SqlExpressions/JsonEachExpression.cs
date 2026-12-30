@@ -120,7 +120,13 @@ public class JsonEachExpression(
     public override TableExpressionBase Clone(string? alias, ExpressionVisitor cloningExpressionVisitor)
     {
         var newJsonExpression = (SqlExpression)cloningExpressionVisitor.Visit(Json);
-        var clone = new JsonEachExpression(alias!, newJsonExpression, Path);
+
+        // An array index in the path can refer to columns of other cloned tables, so it must get their new aliases too.
+        var newPath = Path?.Select(
+                s => s.ArrayIndex is null ? s : new PathSegment((SqlExpression)cloningExpressionVisitor.Visit(s.ArrayIndex)))
+            .ToArray();
+
+        var clone = new JsonEachExpression(alias!, newJsonExpression, newPath);
 
         foreach (var annotation in GetAnnotations())
         {
